@@ -78,6 +78,7 @@ class LooperProcessor extends AudioWorkletProcessor {
     } else if (m.t === "load") this.load(m);
     else if (m.t === "get") this.send(m);
     else if (m.t === "clearAll") { for (let i = 0; i < 5; i++) this.clear(i); this.running = false; }
+    else if (m.t === "bounceSet") this.bounceSet(m);
   }
 
   setRhythm(on) {
@@ -115,7 +116,7 @@ class LooperProcessor extends AudioWorkletProcessor {
     if (!t) return;
     if (b === "rp") this.recPlay(t);
     else if (b === "stop") this.stopBtn(t);
-    else if (b === "clear") this.clear(i);
+    else if (b === "clear") this.clear(i, true);
     else if (b === "undo") this.undoBtn(t);
     else if (b === "play") { if (t.st === "stop") this.recPlay(t); }
   }
@@ -230,10 +231,39 @@ class LooperProcessor extends AudioWorkletProcessor {
     t.gTo = 0; t.gStep = 1 / Math.max(1, quick ? this.declick : t.fadeOut * this.sr); t.afterFade = "stop";
   }
 
-  clear(i) {
+  clear(i, undoable) {
     const t = this.tracks[i], keep = {};
     for (const k of ["sync", "reverse", "oneShot", "speed", "dubMode", "fb", "startMode", "stopMode", "fadeIn", "fadeOut", "measures", "bounce", "input"]) keep[k] = t[k];
-    this.tracks[i] = Object.assign(this.newTrack(), keep);
+    const u = this.tracks[i] = Object.assign(this.newTrack(), keep);
+    // a cleared loop can come back with UNDO/REDO (the track is left in the "redo" state)
+    if (undoable && t.L > 0 && t.st !== "rec") {
+      u.undo = { full: true, data: { cl: t.cl, cr: t.cr, L: t.L, n: t.n, anchor: t.anchor, recBpm: t.recBpm, free: t.free, st: "stop", fph: t.fph } };
+      u.undoSt = 2;
+    }
+  }
+
+  /* BOUNCE: the page mixed several tracks into one (see lpBounceMix in looper.js); put the mix on the target
+     track and empty the sources. Each source can come back with UNDO/REDO, and UNDO on the target takes the mix away. */
+  bounceSet(m) {
+    const dst = m.dst | 0, D = this.tracks[dst];
+    if (!D || !m.L || !m.L.length) return;
+    const src = (m.src || []).filter((i) => this.tracks[i]);
+    const wasPlaying = src.concat([dst]).some((i) => { const t = this.tracks[i]; return t.L > 0 && (t.st === "play" || t.st === "dub"); });
+    for (const i of src) if (i !== dst) this.clear(i, true);
+    const keep = {};
+    for (const k of ["sync", "dubMode", "fb", "startMode", "stopMode", "fadeIn", "fadeOut", "measures", "bounce", "input"]) keep[k] = D[k];
+    const u = this.tracks[dst] = Object.assign(this.newTrack(), keep);
+    const Lt = m.L.length;
+    this.ensure(u, Lt);
+    for (let c = 0; c < u.cl.length; c++) {
+      u.cl[c].set(m.L.subarray(c << LP_SH, Math.min(Lt, (c + 1) << LP_SH)));
+      u.cr[c].set(m.R.subarray(c << LP_SH, Math.min(Lt, (c + 1) << LP_SH)));
+    }
+    Object.assign(u, { L: Lt, n: m.n || 0, anchor: m.n ? m.anchor || 0 : 0, recBpm: this.bpm, free: !m.n, fph: 0 });
+    // UNDO on the target gives back what it held before (or empties it), REDO puts the mix back
+    u.undo = D.L > 0 && D.st !== "rec" ? { full: true, swap: { cl: D.cl, cr: D.cr, L: D.L, n: D.n, anchor: D.anchor, recBpm: D.recBpm, free: D.free, fph: D.fph } } : { full: true };
+    u.undoSt = 1;
+    if (wasPlaying && this.running) { u.st = "play"; u.g = 1; u.gTo = 1; } else { u.st = "stop"; u.g = 0; u.gTo = 0; }
   }
 
   undoBtn(t) {
@@ -241,6 +271,12 @@ class LooperProcessor extends AudioWorkletProcessor {
     if (t.st === "rec") { this.clear(this.tracks.indexOf(t)); return; }
     const u = t.undo;
     if (!u || !t.undoSt) return;
+    if (u.full && u.swap) { // two versions of the loop: swap them
+      const cur = { cl: t.cl, cr: t.cr, L: t.L, n: t.n, anchor: t.anchor, recBpm: t.recBpm, free: t.free, fph: t.fph };
+      Object.assign(t, u.swap); u.swap = cur; t.undoSt = t.undoSt === 1 ? 2 : 1;
+      if (t.st === "empty") t.st = "stop";
+      return;
+    }
     if (u.full) {
       if (t.undoSt === 1) { // take the whole recording away
         u.data = { cl: t.cl, cr: t.cr, L: t.L, n: t.n, anchor: t.anchor, recBpm: t.recBpm, free: t.free, st: t.st, fph: t.fph };
@@ -518,6 +554,13 @@ class LoopFxProcessor extends AudioWorkletProcessor {
     this.env = 0; this.t = 0;
     this.f = Array.from({ length: 16 }, () => ({ ic1: 0, ic2: 0 }));
     if (this.mode === "roll") { this.rl = new Float32Array(this.sr * 4); this.rr = new Float32Array(this.sr * 4); this.w = 0; this.rStart = -1; }
+    // a stereo history buffer for the effects that read the past: seconds kept per mode
+    const keep = { vibrato: 0.1, freeze: 2, revdelay: 6, moddelay: 4.2, granular: 3, warp: 4, twist: 4, scatter: 9, beatshift: 9, vinyl: 0.1, pbend: 0.2 }[this.mode];
+    if (keep) { this.BL = new Float32Array(Math.ceil(this.sr * keep)); this.BR = new Float32Array(this.BL.length); this.w = 0; }
+    if (this.mode === "freeze") { this.FL = new Float32Array(this.sr * 2); this.FR = new Float32Array(this.sr * 2); this.fl = 0; this.fp = 0; }
+    if (this.mode === "granular") this.grains = [];
+    this.ph = 0; this.e = 0; this.g = 1; this.held = 0; this.cur = 0; this.rate = 1; this.oscPh = [0, 0, 0, 0]; this.lfoPh = 0; this.dprev = 0;
+    if (this.mode === "vocoder") { this.va = Array.from({ length: 14 }, () => ({ ic1: 0, ic2: 0, e: 0 })); this.vs = Array.from({ length: 14 }, () => ({ ic1: 0, ic2: 0 })); }
     this.seed = 12345; this.lp = [0, 0];
     this.port.onmessage = (e) => {
       const m = e.data || {};
@@ -537,6 +580,204 @@ class LoopFxProcessor extends AudioWorkletProcessor {
     st.ic1 = 2 * v1 - st.ic1; st.ic2 = 2 * v2 - st.ic2;
     st.lp = v2; st.bp = v1; st.hp = x - k * v1 - v2;
     return st;
+  }
+
+  /* history buffer helpers */
+  put(l, r) { this.BL[this.w] = l; this.BR[this.w] = r; this.w = (this.w + 1) % this.BL.length; }
+  ago(buf, d) { // d samples before the newest (fractional)
+    const n = buf.length, x = this.w - 1 - d, i0 = Math.floor(x), f = x - i0;
+    const a = buf[((i0 % n) + n) % n], c = buf[(((i0 + 1) % n) + n) % n];
+    return a + (c - a) * f;
+  }
+  rnd() { this.seed = (this.seed * 1664525 + 1013904223) >>> 0; return this.seed / 4294967296; }
+
+  /* the rest of the effects, one sample at a time; returns [left, right] */
+  more(xl, xr, b, db, p, g) {
+    const sr = this.sr, m = p.mix ?? 1, S = LoopFxProcessor.svf, F = this.f, out = this._o || (this._o = [0, 0]);
+    const wet = (l, r) => { out[0] = xl * (1 - m) + l * m; out[1] = xr * (1 - m) + r * m; return out; };
+    const spb = 1 / db; // samples a beat
+    switch (this.mode) {
+      case "vibrato": {
+        this.put(xl, xr);
+        this.lfoPh = (this.lfoPh + (p.rate ?? 5) / sr) % 1;
+        const d = (0.002 + (p.depth ?? 0.5) * 0.004 * (1 + Math.sin(2 * Math.PI * this.lfoPh))) * sr;
+        return wet(this.ago(this.BL, d), this.ago(this.BR, d));
+      }
+      case "freeze": {
+        this.put(xl, xr);
+        if (this.trig) { // keep the last moment and hold it
+          this.trig = false;
+          const n = Math.max(256, Math.min(this.FL.length, Math.round((p.len ?? 0.25) * sr)));
+          for (let k = 0; k < n; k++) { this.FL[k] = this.ago(this.BL, n - 1 - k); this.FR[k] = this.ago(this.BR, n - 1 - k); }
+          this.fl = n; this.fp = 0; this.fe = 0;
+        }
+        if (!this.fl) return wet(xl, xr);
+        // two read heads half a length apart, each under a raised-cosine window: they add up to a steady sound
+        const n = this.fl, a = this.fp, c = (this.fp + n / 2) % n;
+        const wa = Math.sin((Math.PI * a) / n) ** 2, wc = Math.sin((Math.PI * c) / n) ** 2;
+        this.fp = (this.fp + 1) % n;
+        this.fe += (1 - this.fe) * (1 - Math.exp(-1 / ((p.attack ?? 0.05) * sr + 1)));
+        const lv = this.fe * (p.level ?? 1);
+        const l = (this.FL[a | 0] * wa + this.FL[c | 0] * wc) * lv, r = (this.FR[a | 0] * wa + this.FR[c | 0] * wc) * lv;
+        out[0] = xl * (1 - m) + l * m + xl * m * (p.through ?? 0); out[1] = xr * (1 - m) + r * m + xr * m * (p.through ?? 0); return out;
+      }
+      case "revdelay": { // each slice of time is played back to front
+        const n = Math.max(64, Math.min(this.BL.length / 2 - 2, Math.round((p.time ?? 1) * spb)));
+        this.ph = (this.ph + 1) % n;
+        const q = this.ph, win = Math.min(1, q / 256, (n - q) / 256);
+        const l = this.ago(this.BL, 2 * q) * win, r = this.ago(this.BR, 2 * q) * win;
+        const fb = p.feedback ?? 0.3;
+        this.put(xl + l * fb, xr + r * fb);
+        return wet(l, r);
+      }
+      case "moddelay": {
+        const n = Math.min(this.BL.length - sr * 0.02, (p.time ?? 0.5) * spb);
+        this.lfoPh = (this.lfoPh + (p.rate ?? 0.6) / sr) % 1;
+        const md = (p.depth ?? 0.4) * 0.006 * sr, s1 = Math.sin(2 * Math.PI * this.lfoPh), s2 = Math.cos(2 * Math.PI * this.lfoPh);
+        let l = this.ago(this.BL, n + md * (1 + s1)), r = this.ago(this.BR, n + md * (1 + s2));
+        const gg = g(p.tone ?? 4000); l = S(F[0], l, gg, 1.2).lp; r = S(F[1], r, gg, 1.2).lp;
+        const fb = p.feedback ?? 0.45;
+        this.put(xl + l * fb, xr + r * fb);
+        return wet(l, r);
+      }
+      case "granular": {
+        this.put(xl + (this.gl || 0) * (p.feedback ?? 0.2), xr + (this.gr || 0) * (p.feedback ?? 0.2));
+        const size = Math.round((p.size ?? 0.08) * sr), dens = p.density ?? 20;
+        if (this.rnd() < dens / sr && this.grains.length < 24) {
+          const pitch = Math.pow(2, ((p.pitch ?? 0) + (this.rnd() < (p.octaves ?? 0) ? 12 : 0)) / 12);
+          this.grains.push({ k: 0, n: size, d: size * Math.max(1, pitch) + this.rnd() * (p.spray ?? 0.5) * sr, r: pitch, pan: this.rnd() * 2 - 1 });
+        }
+        let l = 0, r = 0;
+        for (let k = this.grains.length - 1; k >= 0; k--) {
+          const gr = this.grains[k], w = Math.sin((Math.PI * gr.k) / gr.n) ** 2, d = gr.d - gr.k * gr.r + gr.k;
+          const v = (this.ago(this.BL, d) + this.ago(this.BR, d)) * 0.5 * w;
+          l += v * (1 - Math.max(0, gr.pan) * 0.7); r += v * (1 + Math.min(0, gr.pan) * 0.7);
+          if (++gr.k >= gr.n) this.grains.splice(k, 1);
+        }
+        const norm = 1 / Math.max(1, Math.sqrt(dens * (p.size ?? 0.08)));
+        this.gl = l * norm; this.gr = r * norm;
+        return wet(this.gl, this.gr);
+      }
+      case "warp": case "twist": {
+        // warp: the sound slows to a stop like a tape machine; twist: a short loop spins up in pitch
+        this.put(xl, xr);
+        if (this.trig) { this.trig = false; this.rp = 0; this.age = 0; this.loopN = Math.max(256, Math.round((p.len ?? 0.5) * spb)); }
+        if (this.rp == null) return wet(xl, xr);
+        const T = Math.max(1, (p.time ?? 2) * spb);
+        this.age++;
+        const k = Math.min(1, this.age / T);
+        let l, r;
+        if (this.mode === "warp") {
+          const rate = Math.max(0, 1 - k) ** (p.curve ?? 1.5);
+          this.rp += 1 - rate; // how far behind real time the tape has fallen
+          if (this.rp > this.BL.length - 2) this.rp = this.BL.length - 2;
+          l = this.ago(this.BL, this.rp) * (rate > 0.01 ? 1 : rate * 100); r = this.ago(this.BR, this.rp) * (rate > 0.01 ? 1 : rate * 100);
+        } else {
+          const rate = Math.pow(2, (k * (p.rise ?? 24)) / 12), n = this.loopN;
+          this.rp = (this.rp + rate) % n;
+          const d = this.age - 1 + n - this.rp; // read inside the loop caught at the start
+          l = this.ago(this.BL, Math.min(this.BL.length - 2, d % (this.BL.length - 2))); r = this.ago(this.BR, Math.min(this.BR.length - 2, d % (this.BR.length - 2)));
+          const gg = g(400 * Math.pow(40, k)); l = S(F[0], l, gg, 1.4).lp; r = S(F[1], r, gg, 1.4).lp;
+        }
+        return wet(l, r);
+      }
+      case "scatter": { // steps of the last measure played back in another order
+        this.put(xl, xr);
+        const step = p.step ?? 0.25, sx = b / step, si = Math.floor(sx), k = ((si % 16) + 16) % 16;
+        const pats = [[0, 1, 2, 3, 0, 1, 2, 3, 8, 9, 10, 11, 8, 9, 14, 15], [0, 0, 2, 2, 4, 4, 6, 6, 8, 8, 10, 10, 12, 12, 14, 14], [0, 1, 0, 1, 4, 5, 4, 5, 8, 9, 8, 9, 12, 12, 12, 12], [3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12]];
+        if (si !== this.lastStep) { this.lastStep = si; this.skip = this.rnd() > (p.depth ?? 0.8); }
+        const src = pats[(p.type | 0) % pats.length][k], back = (((k - src) % 16) + 16) % 16;
+        if (this.skip || !back) return wet(xl, xr);
+        const d = Math.min(this.BL.length - 2, back * step * spb), f = sx - si, win = Math.min(1, f * 40, (1 - f) * 40);
+        return wet(this.ago(this.BL, d) * win + xl * (1 - win), this.ago(this.BR, d) * win + xr * (1 - win));
+      }
+      case "beatshift": {
+        this.put(xl, xr);
+        const d = Math.min(this.BL.length - 2, (p.shift ?? 0.5) * spb);
+        return wet(this.ago(this.BL, d), this.ago(this.BR, d));
+      }
+      case "vinyl": {
+        this.put(xl, xr);
+        this.lfoPh = (this.lfoPh + 0.55 / sr) % 1;
+        const d = (0.003 + (p.wow ?? 0.4) * 0.0025 * Math.sin(2 * Math.PI * this.lfoPh)) * sr;
+        const gg = g(p.tone ?? 5000);
+        let l = S(F[0], this.ago(this.BL, d), gg, 0.9).lp, r = S(F[1], this.ago(this.BR, d), gg, 0.9).lp;
+        const nz = p.noise ?? 0.4, cr = this.rnd() < nz * 0.0015 ? (this.rnd() - 0.5) * 0.6 * nz : 0, hiss = (this.rnd() - 0.5) * 0.006 * nz;
+        const c2 = S(F[2], cr, g(3000), 2).bp;
+        l += c2 + hiss; r += c2 + hiss;
+        return wet(l, r);
+      }
+      case "slowgear": { // every new note swells in, like a violin bow
+        const x = Math.max(Math.abs(xl), Math.abs(xr));
+        this.e = Math.max(x, this.e * Math.exp(-1 / (0.03 * sr)));
+        const th = Math.pow(10, (p.sens ?? -30) / 20);
+        if (this.e > th && !this.held) { this.held = 1; this.g = 0; }
+        if (this.e < th * 0.3) this.held = 0;
+        this.g = Math.min(1, this.g + 1 / (Math.max(0.02, p.rise ?? 0.5) * sr));
+        const gg = this.held ? this.g : Math.min(this.g, 1);
+        return wet(xl * gg * gg, xr * gg * gg);
+      }
+      case "pump": { // sidechain-style ducking on every beat
+        const rate = p.rate ?? 1, ph = (((b / rate) % 1) + 1) % 1;
+        const gg = 1 - (p.depth ?? 0.7) * Math.exp(-ph * (p.release ?? 6));
+        return wet(xl * gg, xr * gg);
+      }
+      case "touchwah": {
+        const x = (Math.abs(xl) + Math.abs(xr)) * 0.5;
+        const c = x > this.e ? 0.002 : 0.08; this.e += (x - this.e) * (1 - Math.exp(-1 / (c * sr)));
+        const lo = p.low ?? 300, hi = p.high ?? 3000, k = Math.min(1, this.e * (p.sens ?? 8));
+        const fc = (p.down ? hi * Math.pow(lo / hi, k) : lo * Math.pow(hi / lo, k)), gg = g(fc), q = 1 / (p.q ?? 5);
+        return wet(S(F[0], xl, gg, q).bp * 2, S(F[1], xr, gg, q).bp * 2);
+      }
+      case "stepfilter": {
+        const step = p.step ?? 0.25, si = Math.floor(b / step);
+        if (si !== this.lastStep) { this.lastStep = si; let h = (si * 2654435761) >>> 0; h ^= h >>> 15; this.tgt = (h % 1000) / 1000; }
+        this.cur += ((this.tgt ?? 0.5) - this.cur) * (1 - Math.exp(-1 / ((p.smooth ?? 0.004) * sr + 1)));
+        const lo = p.low ?? 200, hi = p.high ?? 6000, gg = g(lo * Math.pow(hi / lo, this.cur)), k = 1 / (p.q ?? 4);
+        return wet(S(F[0], xl, gg, k).lp, S(F[1], xr, gg, k).lp);
+      }
+      case "mpan": {
+        const a = ((p.pos ?? 0) + 1) * Math.PI / 4, cl = Math.cos(a) * Math.SQRT2, cr = Math.sin(a) * Math.SQRT2, mono = (xl + xr) * 0.5;
+        return wet(mono * cl, mono * cr);
+      }
+      case "vocoder": case "oscbot": {
+        // a synth voice played by the voice: oscbot follows the loudness, vocoder follows the whole shape of the sound
+        const note = p.note ?? 48, chords = [[0], [0, 12], [0, 7], [0, 4, 7], [0, 3, 7], [0, 7, 12, 19]];
+        const ch = chords[(p.chord | 0) % chords.length];
+        let car = 0;
+        for (let k = 0; k < ch.length; k++) {
+          const f = 440 * Math.pow(2, (note + ch[k] - 69) / 12);
+          this.oscPh[k] = (this.oscPh[k] + f / sr) % 1;
+          car += (p.wave === "square" ? (this.oscPh[k] < 0.5 ? 1 : -1) : 2 * this.oscPh[k] - 1) / ch.length;
+        }
+        const x = (xl + xr) * 0.5;
+        if (this.mode === "oscbot") {
+          const a = Math.abs(x), c = a > this.e ? 0.003 : 0.06; this.e += (a - this.e) * (1 - Math.exp(-1 / (c * sr)));
+          const gg = g((p.tone ?? 2500) * (0.3 + Math.min(1, this.e * 6))), v = S(F[0], car, gg, 0.8).lp * Math.min(1.5, this.e * 4);
+          return wet(v, v);
+        }
+        let v = 0;
+        for (let k = 0; k < 14; k++) {
+          const fc = 120 * Math.pow(70, k / 13), gg = g(fc), q = 1 / 6;
+          const an = S(this.va[k], x, gg, q).bp * q, ab = Math.abs(an), st = this.va[k]; // bp * k: unity gain at the band's centre
+          st.e += (ab - st.e) * (1 - Math.exp(-1 / ((ab > st.e ? 0.002 : 0.03) * sr)));
+          v += S(this.vs[k], car, gg, q).bp * q * st.e;
+        }
+        v = Math.tanh(v * 6 * (p.level ?? 1)) + S(F[0], x, g(6000), 0.7).hp * (p.sib ?? 0.3);
+        return wet(v, v);
+      }
+      case "pbend": { // a pitch shifter that glides to the bend while the switch is held
+        this.put(xl, xr);
+        if (this.trig) { this.trig = false; this.cur = 0; }
+        const tgt = p.bend ?? -12, spd = Math.abs(tgt) / Math.max(1, (p.time ?? 1) * spb);
+        this.cur += Math.max(-spd, Math.min(spd, tgt - this.cur));
+        const r = Math.pow(2, this.cur / 12), W = Math.round(0.06 * sr);
+        this.dprev = (((this.dprev + 1 - r) % W) + W) % W;
+        const d1 = this.dprev, d2 = (d1 + W / 2) % W, w1 = Math.sin((Math.PI * d1) / W) ** 2, w2 = 1 - w1;
+        return wet(this.ago(this.BL, d1) * w1 + this.ago(this.BL, d2) * w2, this.ago(this.BR, d1) * w1 + this.ago(this.BR, d2) * w2);
+      }
+    }
+    out[0] = xl; out[1] = xr; return out;
   }
   process(inputs, outputs) {
     const inp = inputs[0] || [], out = outputs[0], il = inp[0], ir = inp[1] || inp[0];
@@ -594,6 +835,9 @@ class LoopFxProcessor extends AudioWorkletProcessor {
         const n = ((this.seed / 4294967296) - 0.5) * (p.noise ?? 0.02) * (Math.random() < 0.002 ? 8 : 1);
         const a = LoopFxProcessor.svf(this.f[0], (xl + xr) * 0.5, gg, k).bp;
         yl = yr = Math.tanh(a * dr) / Math.tanh(dr) * 0.9 + n;
+      } else if (this.mode !== "slicer") {
+        const r = this.more(xl, xr, b, db, p, g);
+        yl = r[0]; yr = r[1];
       }
       ol[i] = yl; or[i] = yr; this.t++;
     }

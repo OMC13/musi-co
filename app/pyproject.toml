@@ -1,6 +1,6 @@
 [project]
 name = "musico"
-version = "0.7.0"
+version = "0.7.1"
 description = "Musi-Co: a free, open-source music studio with VST3 hosting, a built-in MCP server and local AI music tools."
 license = "GPL-3.0-or-later"
 requires-python = ">=3.12,<3.13"

@@ -397,7 +397,7 @@ const SHORTCUTS = [
   ["Piano roll: Ctrl+A, Ctrl+C, Ctrl+V", "Select all, copy, paste"], ["Piano roll: Del, ↑ ↓ (Shift = octave), ← →", "Delete, transpose, move"], ["Piano roll: Ctrl+drag", "Box select"], ["Piano roll / playlist: Shift+drag", "Duplicate"],
   ["Double-click a knob", "Reset"], ["Right-click a knob", "Reset or type a value"], ["Shift+drag a knob", "Fine adjust"],
   ["Looper: 1 to 5", "REC / PLAY on that track (Shift+1 to 5 clears it)"], ["Looper: Q W E R T", "STOP a track (hold to clear)"], ["Looper: A S D F", "INPUT FX A to D"], ["Looper: Z X C V", "TRACK FX A to D"],
-  ["Looper: Space", "ALL START / STOP"], ["Looper: U, B, G", "Undo/redo, rhythm, tap tempo (remap in MENU, KEYS & MIDI)"],
+  ["Looper: Space", "ALL START / STOP"], ["Looper: U, B, G", "Undo/redo, rhythm, tap tempo"], ["Looper: N", "BOUNCE with the last bounce setup"], ["Looper: KEYS & MIDI button", "Put any button on your own key or MIDI pad"],
 ];
 async function keysPane() { return h("div", { class: "col" }, h("table", { class: "keys" }, ...SHORTCUTS.map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v))))); }
 async function aboutPane() {

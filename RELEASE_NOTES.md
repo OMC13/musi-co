@@ -1,3 +1,16 @@
+## Musi-Co 0.7.1
+
+### New
+- **Looper, BOUNCE**: mix any tracks into one track (for example tracks 1 to 4 into track 5) as you hear them, with their level, pan, reverse and speed, and empty the tracks you took from so you can record on them again. UNDO/REDO on the target takes the bounce back, and on each emptied track brings its loop back. Key **N** repeats the last bounce.
+- **Looper, CLEAR on every track**: clears at once, and UNDO brings the loop back.
+- **Looper, four bank buttons** (1 to 4) on each effect side instead of one button that went round the banks.
+- **Looper, KEYS & MIDI window**: every button of the looper with its key and its MIDI pad. Click a cell and press the key or hit the pad, knob or footswitch; remove one with ×, or put all back as they came. The bank buttons, BOUNCE and each track's FX switch can be set too. The hint on each button shows its key and pad.
+- **Looper, about 60 effects**, in groups: wah, touch wah, step filter, beat scatter, beat shift, pump, manual pan, pan delay, reverse delay, mod delay, big hall, gate reverb, doubler, vibrato, octave up and down, bass voice, pitch bend, vocoder, synth voice, preamp, fuzz, dynamics, sustainer, slow gear, freeze, granular, tape stop, twist, vinyl, 8-bit and telephone, besides the 30 there were.
+- **Looper, effect editor**: EDIT, or right-click an effect button, opens every setting of that effect with its own knobs, the effect list by group, toggle or held, the bank and the slot. Changes are heard at once.
+
+### Fixed
+- **VST3 plugins that showed "found but could not be opened"**: Musi-Co now loads the plugin's own file inside the .vst3 folder and its libraries before opening it, and tries the inner file when the folder will not open. When a plugin still fails, the reason is said in plain words under it (for example built for another processor, or a missing file), with what to do. Plugins that failed before are scanned again after the update.
+
 ## Musi-Co 0.7.0
 
 ### New

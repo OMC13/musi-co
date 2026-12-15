@@ -2,7 +2,8 @@
    - 5 stereo tracks, each with REC/PLAY, STOP (hold to clear), a level fader and a TRACK FX switch.
    - The first loop sets the tempo; the others lock to it, a whole number of measures long, started on the bar.
    - Overdub or replace, one level of undo and redo per track, reverse, one shot, half and double speed, fades.
-   - INPUT FX and TRACK FX: 4 at once, 4 banks of 4, each on a toggle or held (momentary); about 30 effects.
+   - INPUT FX and TRACK FX: 4 at once, 4 banks of 4, each on a toggle or held (momentary); about 60 effects, each with its own settings.
+   - BOUNCE mixes any tracks into one, CLEAR on every track (UNDO brings it back), every button on your own key or MIDI pad.
    - Rhythm machine with count-in, tap tempo, 99 memories saved to disk, keys and MIDI for hands-free playing.
    The sample-accurate work happens in the audio thread (looperproc.js); this file is the panel and the sound routing.
    The look is our own: it follows the layout of a loop station, with no other maker's names or artwork. */
@@ -51,7 +52,93 @@ const LFX = {
   deesser: { label: "De-esser", lcd: "DE-ESS", base: "deesser" },
   limiter: { label: "Limiter", lcd: "LIMITER", base: "limiter" },
   widener: { label: "Stereo width", lcd: "WIDE", base: "widener" },
+  /* ----- added in 0.7.1 ----- */
+  pandelay: { label: "Pan delay", lcd: "PAN DELAY", base: "delay", preset: { time: 0.75, feedback: 0.45, pingpong: 1, mix: 0.35 } },
+  revdelay: { label: "Reverse delay", lcd: "REV DELAY", lfx: "revdelay", defs: [
+    { k: "time", label: "Time", kind: "select", opts: [0.5, 1, 2, 4], labels: ["1/8", "1/4", "1/2", "1 bar"], def: 1 },
+    { k: "feedback", label: "Feedback", min: 0, max: 0.9, def: 0.3 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 0.5 }] },
+  moddelay: { label: "Mod delay", lcd: "MOD DELAY", lfx: "moddelay", defs: [
+    { k: "time", label: "Time", kind: "select", opts: [0.25, 0.5, 0.75, 1, 1.5, 2], labels: ["1/16", "1/8", "1/8 dot", "1/4", "1/4 dot", "1/2"], def: 0.75 },
+    { k: "feedback", label: "Feedback", min: 0, max: 0.9, def: 0.45 }, { k: "rate", label: "Rate", min: 0.05, max: 5, def: 0.6, unit: "Hz", log: true },
+    { k: "depth", label: "Depth", min: 0, max: 1, def: 0.4 }, { k: "tone", label: "Tone", min: 500, max: 12000, def: 4000, unit: "Hz", log: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 0.35 }] },
+  gatereverb: { label: "Gate reverb", lcd: "GATE REV", base: "reverb", preset: { decay: 0.45, size: 0.9, predelay: 0, damp: 9000, mix: 0.45 } },
+  hall: { label: "Big hall", lcd: "HALL", base: "reverb", preset: { decay: 6, size: 1, predelay: 0.05, damp: 6000, mix: 0.4 } },
+  doubler: { label: "Doubler", lcd: "DOUBLER", base: "chorus", preset: { rate: 0.2, depth: 0.006, mix: 0.5 } },
+  vibrato: { label: "Vibrato", lcd: "VIBRATO", lfx: "vibrato", defs: [
+    { k: "rate", label: "Rate", min: 0.5, max: 12, def: 5.5, unit: "Hz" }, { k: "depth", label: "Depth", min: 0, max: 1, def: 0.5 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  octdown: { label: "Octave down", lcd: "OCT DOWN", base: "pitch", preset: { semis: -12, mix: 1 } },
+  octup: { label: "Octave up", lcd: "OCT UP", base: "pitch", preset: { semis: 12, mix: 0.5 } },
+  pbend: { label: "Pitch bend", lcd: "PITCH BEND", lfx: "pbend", mode: "moment", defs: [
+    { k: "bend", label: "Bend", min: -24, max: 24, def: -12, step: 1, unit: "st", bipolar: true },
+    { k: "time", label: "Time", kind: "select", opts: [0.25, 0.5, 1, 2, 4], labels: ["1/16", "1/8", "1/4", "1/2", "1 bar"], def: 1 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  vocoder: { label: "Vocoder", lcd: "VOCODER", lfx: "vocoder", defs: [
+    { k: "note", label: "Note", min: 24, max: 72, def: 48, step: 1, fmt: (v) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][v % 12] + (Math.floor(v / 12) - 1) },
+    { k: "chord", label: "Chord", kind: "select", opts: [0, 1, 2, 3, 4, 5], labels: ["Single", "Octave", "Fifth", "Major", "Minor", "Power"], def: 3 },
+    { k: "wave", label: "Wave", kind: "select", opts: ["saw", "square"], labels: ["Saw", "Square"], def: "saw" },
+    { k: "level", label: "Level", min: 0, max: 2, def: 1 }, { k: "sib", label: "Air", min: 0, max: 1, def: 0.3 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  oscbot: { label: "Osc bot (synth voice)", lcd: "OSC BOT", lfx: "oscbot", defs: [
+    { k: "note", label: "Note", min: 24, max: 72, def: 36, step: 1, fmt: (v) => ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"][v % 12] + (Math.floor(v / 12) - 1) },
+    { k: "chord", label: "Chord", kind: "select", opts: [0, 1, 2, 3, 4, 5], labels: ["Single", "Octave", "Fifth", "Major", "Minor", "Power"], def: 0 },
+    { k: "wave", label: "Wave", kind: "select", opts: ["saw", "square"], labels: ["Saw", "Square"], def: "square" },
+    { k: "tone", label: "Tone", min: 300, max: 8000, def: 2500, unit: "Hz", log: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 0.8 }] },
+  bass: { label: "Bass voice", lcd: "BASS", base: "pitch", preset: { semis: -12, mix: 0.7 } },
+  preamp: { label: "Preamp", lcd: "PREAMP", base: "dist", preset: { drive: 6, tone: 9000, mix: 1 } },
+  fuzz: { label: "Fuzz", lcd: "FUZZ", base: "dist", preset: { drive: 38, tone: 3500, mix: 1 } },
+  dynamics: { label: "Dynamics", lcd: "DYNAMICS", base: "comp", preset: { threshold: -24, ratio: 3, attack: 0.01, release: 0.15, makeup: 6 } },
+  sustainer: { label: "Sustainer", lcd: "SUSTAINER", base: "comp", preset: { threshold: -40, ratio: 12, attack: 0.002, release: 0.4, makeup: 18 } },
+  slowgear: { label: "Slow gear (swell)", lcd: "SLOW GEAR", lfx: "slowgear", defs: [
+    { k: "sens", label: "Sens", min: -60, max: 0, def: -30, unit: "dB" }, { k: "rise", label: "Rise", min: 0.05, max: 2, def: 0.5, unit: "s", log: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  touchwah: { label: "Touch wah", lcd: "TOUCH WAH", lfx: "touchwah", defs: [
+    { k: "sens", label: "Sens", min: 1, max: 30, def: 8 }, { k: "low", label: "Low", min: 100, max: 1500, def: 300, unit: "Hz", log: true },
+    { k: "high", label: "High", min: 800, max: 8000, def: 3000, unit: "Hz", log: true }, { k: "q", label: "Peak", min: 1, max: 15, def: 5 },
+    { k: "down", label: "Down", kind: "toggle", def: 0 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  stepfilter: { label: "Step filter", lcd: "STEP FLTR", lfx: "stepfilter", defs: [
+    { k: "step", label: "Step", kind: "select", opts: [0.125, 0.25, 0.5, 1], labels: ["1/32", "1/16", "1/8", "1/4"], def: 0.25 },
+    { k: "low", label: "Low", min: 60, max: 2000, def: 200, unit: "Hz", log: true }, { k: "high", label: "High", min: 500, max: 14000, def: 6000, unit: "Hz", log: true },
+    { k: "q", label: "Reso", min: 0.5, max: 12, def: 4 }, { k: "smooth", label: "Glide", min: 0.001, max: 0.1, def: 0.004, unit: "s", log: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  pump: { label: "Pump (beat duck)", lcd: "PUMP", lfx: "pump", defs: [
+    { k: "rate", label: "Rate", kind: "select", opts: [0.5, 1, 2], labels: ["1/8", "1/4", "1/2"], def: 1 },
+    { k: "depth", label: "Depth", min: 0, max: 1, def: 0.7 }, { k: "release", label: "Release", min: 1, max: 20, def: 6 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  mpan: { label: "Manual pan", lcd: "PAN", lfx: "mpan", defs: [{ k: "pos", label: "Position", min: -1, max: 1, def: 0, bipolar: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  beatscatter: { label: "Beat scatter", lcd: "SCATTER", lfx: "scatter", defs: [
+    { k: "type", label: "Pattern", kind: "select", opts: [0, 1, 2, 3], labels: ["P1", "P2", "P3", "P4"], def: 0 },
+    { k: "step", label: "Step", kind: "select", opts: [0.125, 0.25, 0.5], labels: ["1/32", "1/16", "1/8"], def: 0.25 },
+    { k: "depth", label: "Depth", min: 0, max: 1, def: 0.8 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  beatshift: { label: "Beat shift", lcd: "BEAT SHIFT", lfx: "beatshift", defs: [
+    { k: "shift", label: "Shift", kind: "select", opts: [0.25, 0.5, 1, 2, 3], labels: ["1/16", "1/8", "1/4", "1/2", "3/4"], def: 0.5 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  freeze: { label: "Freeze", lcd: "FREEZE", lfx: "freeze", mode: "moment", defs: [
+    { k: "len", label: "Grab", min: 0.05, max: 1, def: 0.25, unit: "s" }, { k: "attack", label: "Attack", min: 0.005, max: 1, def: 0.05, unit: "s", log: true },
+    { k: "level", label: "Level", min: 0, max: 1.5, def: 1 }, { k: "through", label: "Through", min: 0, max: 1, def: 0 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  granular: { label: "Granular", lcd: "GRANULAR", lfx: "granular", defs: [
+    { k: "size", label: "Grain", min: 0.02, max: 0.3, def: 0.08, unit: "s", log: true }, { k: "density", label: "Density", min: 2, max: 60, def: 20 },
+    { k: "pitch", label: "Pitch", min: -12, max: 12, def: 0, step: 1, unit: "st", bipolar: true }, { k: "octaves", label: "Oct up", min: 0, max: 1, def: 0 },
+    { k: "spray", label: "Spray", min: 0, max: 2, def: 0.5, unit: "s" }, { k: "feedback", label: "Feedback", min: 0, max: 0.8, def: 0.2 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 0.6 }] },
+  tapestop: { label: "Tape stop", lcd: "TAPE STOP", lfx: "warp", mode: "moment", defs: [
+    { k: "time", label: "Time", kind: "select", opts: [1, 2, 4, 8], labels: ["1/4", "1/2", "1 bar", "2 bars"], def: 2 }, { k: "curve", label: "Curve", min: 0.5, max: 3, def: 1.5 }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  twist: { label: "Twist (spin up)", lcd: "TWIST", lfx: "twist", mode: "moment", defs: [
+    { k: "len", label: "Loop", kind: "select", opts: [0.25, 0.5, 1], labels: ["1/16", "1/8", "1/4"], def: 0.5 },
+    { k: "time", label: "Time", kind: "select", opts: [1, 2, 4, 8], labels: ["1/4", "1/2", "1 bar", "2 bars"], def: 4 },
+    { k: "rise", label: "Rise", min: 0, max: 36, def: 24, step: 1, unit: "st" }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  vinyl: { label: "Vinyl", lcd: "VINYL", lfx: "vinyl", defs: [
+    { k: "wow", label: "Wow", min: 0, max: 1, def: 0.4 }, { k: "noise", label: "Crackle", min: 0, max: 1, def: 0.4 }, { k: "tone", label: "Tone", min: 1000, max: 12000, def: 5000, unit: "Hz", log: true }, { k: "mix", label: "Mix", min: 0, max: 1, def: 1 }] },
+  bit8: { label: "8-bit", lcd: "8BIT", base: "lofi", preset: { bits: 4, rate: 6000, mix: 1 } },
+  telephone: { label: "Telephone", lcd: "PHONE", base: "filter", preset: { type: "bandpass", freq: 1600, q: 2.2 }, hide: ["type"] },
+  wah: { label: "Auto wah", lcd: "AUTO WAH", lfx: "sweep", defs: [
+    { k: "type", label: "Type", kind: "select", opts: ["bandpass", "lowpass"], labels: ["BPF", "LPF"], def: "bandpass" },
+    { k: "rate", label: "Rate", kind: "select", opts: [0.5, 1, 2, 4], labels: ["1/8", "1/4", "1/2", "1 bar"], def: 1 },
+    { k: "min", label: "Low", min: 150, max: 1500, def: 400, unit: "Hz", log: true }, { k: "max", label: "High", min: 800, max: 6000, def: 2500, unit: "Hz", log: true }, { k: "q", label: "Peak", min: 1, max: 12, def: 6 }] },
 };
+/* groups for the effect editor's list */
+const LFX_CATS = [
+  ["Filter", ["lpf", "hpf", "bpf", "sweep", "wah", "touchwah", "stepfilter", "isolator", "telephone"]],
+  ["Rhythm", ["slicer", "roll", "beatscatter", "beatshift", "pump", "tremolo", "autopan", "mpan"]],
+  ["Delay & space", ["delay", "tape", "pandelay", "revdelay", "moddelay", "reverb", "hall", "gatereverb"]],
+  ["Modulation", ["chorus", "doubler", "flanger", "phaser", "vibrato", "ring", "robot"]],
+  ["Pitch & voice", ["octave", "octdown", "octup", "bass", "harmony", "pitch", "pbend", "tune", "vocoder", "oscbot"]],
+  ["Drive & lo-fi", ["preamp", "dist", "fuzz", "lofi", "bit8", "radio", "vinyl"]],
+  ["Dynamics", ["comp", "dynamics", "sustainer", "slowgear", "limiter", "gate", "deesser", "eq", "widener"]],
+  ["Performance", ["freeze", "granular", "tapestop", "twist"]],
+];
 const LFX_KEYS = Object.keys(LFX);
 function lfxDefs(type) {
   const d = LFX[type]; if (!d) return [];
@@ -107,7 +194,8 @@ const LP_BANKS = {
 };
 const LP_TRACK_DEF = { level: 0, pan: 0, fx: true, sync: true, reverse: false, oneShot: false, speed: 1, dubMode: "over", fb: 1, startMode: "imm", stopMode: "imm", fadeIn: 1, fadeOut: 1, measures: 0, bounce: false, input: true };
 const LP_DEF = { bpm: 100, beats: 4, quant: "measure", recAction: "dub", firstSetsTempo: true, countIn: false, latMode: "auto", latMs: 0, monitor: true, inLevel: 0, out: 0, source: "mic",
-  rhythm: { pat: 0, kit: 0, level: -6 }, mem: 1, inBank: 0, trBank: 0 };
+  rhythm: { pat: 0, kit: 0, level: -6 }, mem: 1, inBank: 0, trBank: 0,
+  bnc: { src: [true, true, true, true, false], dst: 4, clear: true } };
 const LP_TRACK_KEYS = ["sync", "reverse", "oneShot", "speed", "dubMode", "fb", "startMode", "stopMode", "fadeIn", "fadeOut", "measures", "bounce", "input"];
 const dbLin = (db) => (db <= -60 ? 0 : Math.pow(10, db / 20));
 const lpStore = {
@@ -117,6 +205,7 @@ const lpStore = {
 function lpLoadCfg() {
   const c = { ...LP_DEF, ...lpStore.get("cfg", {}) };
   c.rhythm = { ...LP_DEF.rhythm, ...(c.rhythm || {}) };
+  c.bnc = { ...LP_DEF.bnc, ...(c.bnc || {}) };
   c.tracks = Array.from({ length: 5 }, (_, i) => ({ ...LP_TRACK_DEF, ...((c.tracks || [])[i] || {}) }));
   return c;
 }
@@ -142,9 +231,48 @@ LP_FN.push({ id: "rhythm", label: "RHYTHM START/STOP", key: "KeyB", down: () => 
 LP_FN.push({ id: "tap", label: "TAP TEMPO", key: "KeyG", down: () => LP.tap() });
 LP_FN.push({ id: "inbank", label: "INPUT FX BANK", key: "", down: () => LP.bank("in", 1) });
 LP_FN.push({ id: "trbank", label: "TRACK FX BANK", key: "", down: () => LP.bank("tr", 1) });
+for (let b = 0; b < 4; b++) LP_FN.push({ id: "inbank" + (b + 1), label: `INPUT FX BANK ${b + 1}`, key: "", down: () => LP.bankSet("in", b) });
+for (let b = 0; b < 4; b++) LP_FN.push({ id: "trbank" + (b + 1), label: `TRACK FX BANK ${b + 1}`, key: "", down: () => LP.bankSet("tr", b) });
+for (let i = 0; i < 5; i++) LP_FN.push({ id: "trfx" + (i + 1), label: `TRK${i + 1} FX ON/OFF`, key: "", down: () => LP.trackFx(i) });
+LP_FN.push({ id: "bounce", label: "BOUNCE", key: "KeyN", down: () => LP.bounce() });
 LP_FN.push({ id: "memnext", label: "MEMORY +", key: "", down: () => LP.memStep(1) });
 LP_FN.push({ id: "memprev", label: "MEMORY -", key: "", down: () => LP.memStep(-1) });
+/* the key and the MIDI pad a function is on now, for the hints and the assign window */
+function lpKeyOf(id) { const f = LP_FN.find((x) => x.id === id), a = LP.assign[id] || {}; return f ? ("key" in a ? a.key : f.key) : ""; }
+function lpHint(id) { const k = lpKeyOf(id), m = (LP.assign[id] || {}).midi; return [k ? keyName(k) : "", m ? m.toUpperCase() : ""].filter(Boolean).join(" · ") || "no key"; }
 const keyName = (code) => !code ? "—" : code.replace(/^Key|^Digit/, "").replace("Space", "SPACE").replace("Arrow", "").replace("Numpad", "NUM").toUpperCase();
+
+
+/* ================================================================== BOUNCE MIX
+   Mixes loops as they are heard: each one at its level and pan, reversed or at half or double speed,
+   lined up on the bar. The result is as many measures as the longest one; shorter loops repeat. */
+function lpBounceMix(list, bpm, beats, sr) {
+  const spm = (sr * 60 * beats) / bpm, synced = list.filter((x) => !x.free && x.n > 0);
+  let N = 0, anchor = 0, len;
+  if (synced.length) {
+    let best = synced[0];
+    for (const x of synced) { const m = x.n / x.speed; if (m > N + 1e-9) { N = m; best = x; } }
+    N = Math.max(1, Math.ceil(N - 1e-6)); anchor = best.anchor || 0; len = Math.round(N * spm);
+  } else len = Math.max(...list.map((x) => Math.round(x.L.length / x.speed)));
+  const L = new Float32Array(len), R = new Float32Array(len);
+  for (const x of list) {
+    const n = x.L.length; if (!n) continue;
+    const per = x.free || !x.n ? n / x.speed : (x.n / x.speed) * spm; // samples of mix per pass of this loop
+    const off = x.free || !x.n ? 0 : (((anchor - (x.anchor || 0)) * x.speed) / x.n % 1 + 1) % 1; // where it is at the bar the mix starts on
+    for (let k = 0; k < len; k++) {
+      const ph = off + k / per;
+      if (x.oneShot && ph - off >= 1) break;
+      let pos = (ph % 1) * n;
+      if (x.reverse) pos = n - 1 - pos;
+      const i0 = Math.max(0, Math.min(n - 1, Math.floor(pos))), i1 = Math.min(n - 1, i0 + 1), f = pos - Math.floor(pos);
+      L[k] += (x.L[i0] + (x.L[i1] - x.L[i0]) * f) * x.gl;
+      R[k] += (x.R[i0] + (x.R[i1] - x.R[i0]) * f) * x.gr;
+    }
+  }
+  let peak = 0; for (let k = 0; k < len; k++) peak = Math.max(peak, Math.abs(L[k]), Math.abs(R[k]));
+  if (peak > 0.98) { const g = 0.98 / peak; for (let k = 0; k < len; k++) { L[k] *= g; R[k] *= g; } }
+  return { L, R, n: synced.length ? N : 0, anchor };
+}
 
 /* ================================================================== THE LOOPER */
 const LP = {
@@ -291,7 +419,34 @@ const LP = {
     this.held["s" + i] = setTimeout(() => { this.clear(i); }, 1500);
   },
   stopUp(i) { clearTimeout(this.held["s" + i]); },
-  clear(i) { if (!this.node) return; this.node.port.postMessage({ t: "btn", i, b: "clear" }); this.say(`TRACK ${i + 1} CLEARED`); },
+  clear(i) {
+    if (!this.node) return;
+    if (this.tstate(i).st === "empty") { this.say(`TRACK ${i + 1} IS EMPTY`); return; }
+    this.last = i; this.node.port.postMessage({ t: "btn", i, b: "clear" }); this.say(`TRACK ${i + 1} CLEARED · UNDO BRINGS IT BACK`, 2200);
+  },
+  /* mix the chosen tracks into one, as they sound now (level, pan, reverse, speed), and empty the others */
+  async bounce(opts) {
+    if (!(await this.ready())) return false;
+    const b = { ...this.cfg.bnc, ...(opts || {}) }, dst = b.dst, src = [0, 1, 2, 3, 4].filter((i) => b.src[i] && i !== dst);
+    const states = [0, 1, 2, 3, 4].map((i) => this.tstate(i));
+    if ([...src, dst].some((i) => states[i].st === "rec" || states[i].st === "dub")) { this.say("STOP RECORDING FIRST"); return false; }
+    const list = [];
+    for (const i of [...src, dst]) {
+      const d = await this.get(i);
+      if (d.empty) continue;
+      const T = this.cfg.tracks[i], g = dbLin(T.level), pan = T.pan || 0;
+      list.push({ i, L: d.L, R: d.R, n: d.n, anchor: d.anchor, free: d.free, reverse: !!T.reverse, speed: T.speed || 1, oneShot: !!T.oneShot, gl: g * (pan > 0 ? 1 - pan : 1), gr: g * (pan < 0 ? 1 + pan : 1) });
+    }
+    if (!list.some((x) => x.i !== dst)) { this.say("NOTHING TO BOUNCE"); return false; }
+    const mix = lpBounceMix(list, this.cfg.bpm, this.cfg.beats, E.ctx.sampleRate);
+    const clearSrc = b.clear ? src.filter((i) => states[i].st !== "empty") : [];
+    this.node.port.postMessage({ t: "bounceSet", dst, src: clearSrc, L: mix.L, R: mix.R, n: mix.n, anchor: mix.anchor }, [mix.L.buffer, mix.R.buffer]);
+    Object.assign(this.cfg.tracks[dst], { level: 0, pan: 0, reverse: false, speed: 1, oneShot: false });
+    this.sendTrack(dst); this.applyMix(dst); this.save();
+    this.last = dst;
+    this.say(`BOUNCED TO TRACK ${dst + 1}`, 2200);
+    return true;
+  },
   undo() { if (!this.node) return; const s = this.tstate(this.last); this.node.port.postMessage({ t: "btn", i: this.last, b: "undo" }); this.say(`TRACK ${this.last + 1} ${s.redo ? "REDO" : "UNDO"}`); },
   async all() { if (!(await this.ready())) return; this.node.port.postMessage({ t: "all" }); },
   async rhythmToggle() { if (!(await this.ready())) return; this.node.port.postMessage({ t: "rhythm", toggle: true }); },
@@ -321,6 +476,12 @@ const LP = {
     this.cfg[k] = (this.cfg[k] + d + 4) % 4; this.save(); this.loadBank(side);
     this.say(`${side === "in" ? "INPUT" : "TRACK"} FX BANK ${this.cfg[k] + 1}`);
   },
+  bankSet(side, b) {
+    const k = side === "in" ? "inBank" : "trBank";
+    if (this.cfg[k] === b) return;
+    this.cfg[k] = b; this.save(); this.loadBank(side);
+    this.say(`${side === "in" ? "INPUT" : "TRACK"} FX BANK ${b + 1}`);
+  },
   trackFx(i) { const t = this.cfg.tracks[i]; t.fx = !t.fx; this.applyMix(i); this.save(); },
   memStep(d) { this.cfg.mem = ((this.cfg.mem - 1 + d + 99) % 99) + 1; this.save(); this.say(`MEMORY ${String(this.cfg.mem).padStart(2, "0")}`); },
 
@@ -331,7 +492,7 @@ const LP = {
   },
   keyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,textarea,select")) return false;
-    if (this.learn) { if (e.code === "Escape") { this.learn = null; return true; } this.setAssign(this.learn, { key: e.code }); return true; }
+    if (this.learn) { if (e.code === "Escape") { this.learn = null; lpRefresh(); return true; } if (this.learnKind === "midi") return true; this.setAssign(this.learn, { key: e.code }); return true; }
     if (e.shiftKey && /^Digit[1-5]$/.test(e.code)) { if (!e.repeat) this.clear(+e.code.slice(5) - 1); return true; }
     const f = this.fnFor("key", e.code);
     if (!f) return false;
@@ -345,7 +506,7 @@ const LP = {
     if (c === 0x90 || c === 0x80) { code = `note:${ch}:${a}`; on = c === 0x90 && b > 0; }
     else if (c === 0xb0) { code = `cc:${ch}:${a}`; on = b >= 64; }
     else return false;
-    if (this.learn && on) { this.setAssign(this.learn, { midi: code }); return true; }
+    if (this.learn && on && this.learnKind !== "key") { this.setAssign(this.learn, { midi: code }); return true; }
     if (!WM.isOpen("looper")) return false;
     const f = this.fnFor("midi", code);
     if (!f) return false;
@@ -360,7 +521,14 @@ const LP = {
     if ("midi" in v) { for (const g of LP_FN) if ((this.assign[g.id] || {}).midi === v.midi) delete this.assign[g.id].midi; a.midi = v.midi; }
     this.assign[id] = a; this.learn = null; lpStore.set("assign", this.assign);
     this.say(`${f.label}: ${v.key ? keyName(v.key) : v.midi.toUpperCase()}`);
+    lpRefresh();
   },
+  unassign(id, what) {
+    const a = { ...(this.assign[id] || {}) };
+    if (what === "key") a.key = ""; else delete a.midi;
+    this.assign[id] = a; lpStore.set("assign", this.assign); lpRefresh();
+  },
+  resetAssign() { this.assign = {}; this.learn = null; lpStore.set("assign", this.assign); lpRefresh(); this.say("KEYS & MIDI RESET"); },
 
   /* ---------- memories ---------- */
   async memories() { try { this.memList = (await api("GET", "/api/looper/memories")).memories; } catch (e) { this.memList = []; } return this.memList; },
@@ -447,11 +615,11 @@ function lpFxParam(side, slot, def) {
   const short = def.label.toUpperCase().slice(0, 9);
   if (def.kind === "select") return lpOpt(short, get, set, def.opts, def.labels ? def.labels.map((x) => String(x).toUpperCase()) : def.opts.map((x) => String(x).toUpperCase()));
   if (def.kind === "toggle") return lpOpt(short, () => (get() ? 1 : 0), set, [0, 1], ONOFFL);
-  const fmt = (v) => (Math.abs(v) >= 100 ? Math.round(v) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + (def.unit ? " " + def.unit : "");
+  const fmt = def.fmt || ((v) => (Math.abs(v) >= 100 ? Math.round(v) : Math.abs(v) >= 10 ? v.toFixed(1) : v.toFixed(2)) + (def.unit ? " " + def.unit : ""));
   if (def.log) return { label: short, val: () => fmt(get()), step: (d, fine) => set(clamp(get() * Math.pow(fine ? 1.005 : 1.04, d), def.min, def.max)) };
   return lpNum(short, get, set, def.min, def.max, def.step || (def.max - def.min) / 50, fmt);
 }
-const LP_MENU = [["MEMORY", "mem"], ["REC / PLAY SETUP", "sys"], ["INPUT / OUTPUT", "io"], ["RHYTHM", "rhythm"], ["KEYS & MIDI", "ctl"], ["SEND LOOPS TO PLAYLIST", "export"], ["CLEAR ALL TRACKS", "clearall"]];
+const LP_MENU = [["MEMORY", "mem"], ["REC / PLAY SETUP", "sys"], ["INPUT / OUTPUT", "io"], ["RHYTHM", "rhythm"], ["KEYS & MIDI", "ctl"], ["BOUNCE TRACKS", "bounce"], ["SEND LOOPS TO PLAYLIST", "export"], ["CLEAR ALL TRACKS", "clearall"]];
 function lpPage() {
   const P = LP.page, c = LP.cfg, T = c.tracks[LP.sel], i = LP.sel;
   const tset = (k) => (v) => { T[k] = v; LP.sendTrack(i); LP.applyMix(i); LP.save(); };
@@ -497,10 +665,10 @@ function lpPage() {
     }
     case "ctl": {
       P.fi = P.fi || 0; const f = LP_FN[P.fi], a = LP.assign[f.id] || {};
-      return { title: "KEYS & MIDI", pages: 1, enter: () => { LP.learn = f.id; LP.say("PRESS A KEY OR MIDI PAD", 4000); },
+      return { title: "KEYS & MIDI", pages: 1, enter: () => { LP.learn = f.id; LP.learnKind = null; LP.say("PRESS A KEY OR MIDI PAD", 4000); },
         items: [{ label: "FUNCTION", val: () => f.label, step: (d) => (P.fi = (P.fi + d + LP_FN.length) % LP_FN.length) }, { label: "KEY", val: () => keyName("key" in a ? a.key : f.key), step: () => {} }, { label: "MIDI", val: () => (a.midi || "—").toUpperCase(), step: () => {} }, { label: "CLEAR", val: () => "TURN", step: () => { LP.assign[f.id] = { key: "" }; lpStore.set("assign", LP.assign); LP.say("CLEARED"); } }] };
     }
-    case "menu": return { title: "MENU", pages: 1, list: LP_MENU.map((m) => m[0]), enter: () => { const k = LP_MENU[P.cur || 0][1]; if (k === "export") LP.toPlaylist(); else if (k === "clearall") lpClearAll(); else { if (k === "mem") LP.memories(); LP.page = { kind: k, sub: 0, back: "menu" }; } lpEncLabels(); },
+    case "menu": return { title: "MENU", pages: 1, list: LP_MENU.map((m) => m[0]), enter: () => { const k = LP_MENU[P.cur || 0][1]; if (k === "export") LP.toPlaylist(); else if (k === "clearall") lpClearAll(); else if (k === "ctl") lpAssignPop(); else if (k === "bounce") lpBouncePop(); else { if (k === "mem") LP.memories(); LP.page = { kind: k, sub: 0, back: "menu" }; } lpEncLabels(); },
       items: [{ label: "SELECT", val: () => "", step: (d) => (P.cur = clamp((P.cur || 0) + d, 0, LP_MENU.length - 1)) }] };
     default: return { title: "", pages: 1, items: [lpNum("TEMPO", () => c.bpm, (v) => LP.setTempo(v), 40, 250, 1, (v) => v.toFixed(1)), { label: "MEMORY", val: () => `M${String(c.mem).padStart(2, "0")}`, step: (d) => LP.memStep(d) }, lpOpt("RHYTHM", () => c.rhythm.pat, (v) => { c.rhythm.pat = v; LP.save(); if (LP.node) LP.node.port.postMessage({ t: "rhythm", pat: v }); }, LP_PATTERN_NAMES.map((_, k) => k), LP_PATTERN_NAMES.map((x) => x.toUpperCase())), lpNum("RHY LEVEL", () => c.rhythm.level, (v) => { c.rhythm.level = v; LP.save(); LP.applyIO(); }, -60, 6, 0.5, (v) => (v <= -60 ? "-INF" : v.toFixed(1) + " dB"))] };
   }
@@ -534,8 +702,9 @@ function lpEncoder(k) {
 
 /* ================================================================== THE PANEL */
 const LP_COL = { rec: "#FF3B30", dub: "#FFB020", play: "#35D46A", stop: "#2F7A4A", empty: "#3A3E47" };
-function lpPad(label, cls, down, up, hint) {
+function lpPad(label, cls, down, up, hint, fn) {
   const b = h("button", { class: "lp-btn " + (cls || ""), "data-hint": hint || "" }, h("i", { class: "lp-led" }), h("b", {}, label));
+  if (fn) { b.dataset.fn = fn; b.dataset.base = hint || label; b.dataset.hint = `${b.dataset.base} (${lpHint(fn)})`; }
   b.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; e.preventDefault(); b.setPointerCapture(e.pointerId); b.classList.add("down"); down && down(e); });
   const rel = () => { if (!b.classList.contains("down")) return; b.classList.remove("down"); up && up(); };
   b.addEventListener("pointerup", rel); b.addEventListener("pointercancel", rel);
@@ -548,8 +717,14 @@ function renderLooper(body) {
   const c = LP.cfg;
   const fxCol = (side) => h("div", { class: "lp-fxcol" },
     h("div", { class: "lp-cap" }, side === "in" ? "INPUT FX" : "TRACK FX"),
-    h("div", { class: "lp-fxrow" }, ...[0, 1, 2, 3].map((s) => { const b = lpPad("ABCD"[s], "lp-fx", () => LP.fxDown(side, s), () => LP.fxUp(side, s), `${side === "in" ? "Input" : "Track"} effect ${"ABCD"[s]} on and off (${keyName((LP_FN.find((f) => f.id === (side === "in" ? "ifx" : "tfx") + "ABCD"[s]) || {}).key)})`); b.dataset.side = side; b.dataset.slot = s; b.append(h("small", { class: "lp-fxname" }, "")); return b; })),
-    h("div", { class: "lp-fxrow sm" }, lpPad("BANK", "lp-sm lp-bank-" + side, () => LP.bank(side, 1), null, "Next bank of four effects"), lpPad("EDIT", "lp-sm lp-edit-" + side, () => lpGo("fx", { side, slot: LP.fxSel[side] }), null, "Edit the last effect pressed on the screen")));
+    h("div", { class: "lp-fxrow" }, ...[0, 1, 2, 3].map((s) => {
+      const b = lpPad("ABCD"[s], "lp-fx", () => LP.fxDown(side, s), () => LP.fxUp(side, s), `${side === "in" ? "Input" : "Track"} effect ${"ABCD"[s]} on and off. Right-click to edit it`, (side === "in" ? "ifx" : "tfx") + "ABCD"[s]);
+      b.dataset.side = side; b.dataset.slot = s; b.append(h("small", { class: "lp-fxname" }, ""));
+      b.addEventListener("contextmenu", (e) => { e.preventDefault(); LP.fxSel[side] = s; lpFxEdit(side, s); });
+      return b;
+    })),
+    h("div", { class: "lp-fxrow lp-banks" }, ...[0, 1, 2, 3].map((k) => { const b = lpPad(String(k + 1), "lp-sm lp-bk", () => LP.bankSet(side, k), null, `${side === "in" ? "Input" : "Track"} effect bank ${k + 1}`, (side === "in" ? "inbank" : "trbank") + (k + 1)); b.dataset.side = side; b.dataset.bank = k; return b; })),
+    h("div", { class: "lp-fxrow sm" }, lpPad("EDIT", "lp-sm lp-edit-" + side, () => lpFxEdit(side, LP.fxSel[side]), null, "Change the effect and its settings"), lpPad("SCREEN", "lp-sm", () => lpGo("fx", { side, slot: LP.fxSel[side] }), null, "Show the last effect pressed on the screen, to turn its settings with the four knobs")));
   const cv = h("canvas", { class: "lp-lcd", width: 640, height: 220 });
   const encs = [0, 1, 2, 3].map(lpEncoder);
   const nav = h("div", { class: "lp-nav" },
@@ -566,19 +741,21 @@ function renderLooper(body) {
     h("div", { class: "lp-sec lp-mid" }, h("div", { class: "lp-bezel" }, cv), h("div", { class: "lp-encs" }, ...encs), nav),
     h("div", { class: "lp-sec lp-right" }, fxCol("tr"),
       h("div", { class: "lp-ctl" },
-        h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "RHYTHM"), lpPad("START/STOP", "lp-sm lp-rhy", () => LP.rhythmToggle(), null, "Rhythm start and stop (B)"), lpPad("EDIT", "lp-sm", () => lpGo("rhythm"))),
-        h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "TEMPO"), lpPad("TAP", "lp-sm lp-tap", () => LP.tap(), null, "Tap the tempo (G)"), lpPad("UNDO/REDO", "lp-sm lp-undo", () => LP.undo(), null, "Undo or redo the last recording or overdub (U)")),
+        h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "RHYTHM"), lpPad("START/STOP", "lp-sm lp-rhy", () => LP.rhythmToggle(), null, "Rhythm start and stop", "rhythm"), lpPad("EDIT", "lp-sm", () => lpGo("rhythm"))),
+        h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "TEMPO"), lpPad("TAP", "lp-sm lp-tap", () => LP.tap(), null, "Tap the tempo", "tap"), lpPad("UNDO/REDO", "lp-sm lp-undo", () => LP.undo(), null, "Undo or redo the last recording, overdub, clear or bounce", "undo")),
+        h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "LOOPS"), lpPad("BOUNCE", "lp-sm lp-bnc", () => lpBouncePop(), null, "Mix tracks into one track and empty the others (the key plays the last bounce setup)", "bounce"), lpPad("KEYS & MIDI", "lp-sm lp-assign", () => lpAssignPop(), null, "Put every button on your own key or MIDI pad")),
         h("div", { class: "lp-ctlcol" }, h("div", { class: "lp-cap" }, "OUTPUT"), knob({ label: "LEVEL", min: -30, max: 6, value: c.out, def: 0, unit: "dB", size: 44, onInput: (v) => { c.out = v; LP.applyIO(); LP.save(); } }))),
-      lpPad("ALL START / STOP", "lp-all", () => LP.all(), null, "Start or stop every track together (Space)")));
+      lpPad("ALL START / STOP", "lp-all", () => LP.all(), null, "Start or stop every track together", "all")));
   const strips = h("div", { class: "lp-tracks" }, ...[0, 1, 2, 3, 4].map((i) => {
     const T = c.tracks[i];
     const ring = h("canvas", { class: "lp-ring", width: 220, height: 220 });
-    const rp = lpPad("", "lp-rp", () => LP.recPlay(i), null, `Record, overdub and play track ${i + 1} (${i + 1})`); rp.append(h("em", {}, "REC/PLAY"));
-    const st = lpPad("STOP", "lp-stop", () => LP.stopDown(i), () => LP.stopUp(i), `Stop track ${i + 1} (${keyName(["KeyQ", "KeyW", "KeyE", "KeyR", "KeyT"][i])}). Hold to clear it.`);
-    const fx = lpPad("FX", "lp-sm lp-tfx", () => LP.trackFx(i), null, "Send this track through the track effects");
+    const rp = lpPad("", "lp-rp", () => LP.recPlay(i), null, `Record, overdub and play track ${i + 1}`, "rp" + (i + 1)); rp.append(h("em", {}, "REC/PLAY"));
+    const st = lpPad("STOP", "lp-stop", () => LP.stopDown(i), () => LP.stopUp(i), `Stop track ${i + 1}. Hold to clear it`, "stop" + (i + 1));
+    const clr = lpPad("CLEAR", "lp-sm lp-clr", () => LP.clear(i), null, `Clear track ${i + 1}. UNDO brings it back`, "clear" + (i + 1));
+    const fx = lpPad("FX", "lp-sm lp-tfx", () => LP.trackFx(i), null, "Send this track through the track effects", "trfx" + (i + 1));
     const sel = lpPad(String(i + 1), "lp-sm lp-sel", () => { LP.sel = i; lpGo("track"); }, null, "Track settings on the screen");
     const fd = fader({ label: `Track ${i + 1}`, min: -60, max: 6, value: T.level, def: 0, height: 150, onInput: (v) => { T.level = v; LP.applyMix(i); LP.save(); } });
-    return h("div", { class: "lp-strip", "data-i": i }, h("div", { class: "lp-shead" }, sel, h("span", { class: "lp-tinfo" }, ""), fx), h("div", { class: "lp-sbody" }, h("div", { class: "lp-padwrap" }, ring, rp), fd), st);
+    return h("div", { class: "lp-strip", "data-i": i }, h("div", { class: "lp-shead" }, sel, h("span", { class: "lp-tinfo" }, ""), fx), h("div", { class: "lp-sbody" }, h("div", { class: "lp-padwrap" }, ring, rp), fd), h("div", { class: "lp-sfoot" }, st, clr));
   }));
   body.append(h("div", { class: "lp" }, top, strips));
   lpEncLabels();
@@ -623,7 +800,7 @@ function lpPaint() {
     b.classList.toggle("sel", LP.fxSel[side] === s);
     b.querySelector(".lp-fxname").textContent = LFX[sc.type].lcd;
   }
-  for (const side of ["in", "tr"]) { const b = $(".lp-bank-" + side, w.body); if (b) b.querySelector("b").textContent = `BANK ${c[side === "in" ? "inBank" : "trBank"] + 1}`; }
+  for (const b of $$(".lp-bk", w.body)) b.classList.toggle("on", c[b.dataset.side === "in" ? "inBank" : "trBank"] === +b.dataset.bank);
   $(".lp-mon", w.body)?.classList.toggle("on", !!c.monitor);
   $(".lp-mic", w.body)?.classList.toggle("on", !!LP.micLinked);
   $(".lp-rhy", w.body)?.classList.toggle("on", !!(st && st.rhythm && st.running));
@@ -690,6 +867,117 @@ function lpDrawLcd(cv) {
     }
   }
   if (LP.learn) { font(15, true); g.fillStyle = fg; g.fillText("LEARNING… EXIT TO CANCEL", 14, 128); }
+}
+
+/* ================================================================== POP-UP PANELS (effect editor, bounce, keys and MIDI) */
+function lpPop(kind, title, build) {
+  const w = WM.wins.looper, root = w && $(".lp", w.body);
+  if (!root) return null;
+  lpPopClose();
+  const body = h("div", { class: "lp-pop-body" });
+  const pop = h("div", { class: "lp-pop lp-pop-" + kind, role: "dialog", "aria-label": title },
+    h("div", { class: "lp-pop-head" }, h("b", { class: "lp-pop-title" }, title), h("button", { class: "lp-pop-x", "aria-label": "Close", onclick: lpPopClose }, "×")), body);
+  const veil = h("div", { class: "lp-veil" }, pop);
+  veil.addEventListener("pointerdown", (e) => { if (e.target === veil) lpPopClose(); });
+  root.append(veil);
+  LP.pop = { kind, body, build, pop };
+  build(body);
+  return pop;
+}
+function lpPopClose() { if (LP.pop) { LP.pop.pop.parentNode.remove(); LP.pop = null; } if (LP.learn) { LP.learn = null; } }
+/* redraw what shows a key: the open panel and the button hints */
+function lpRefresh() {
+  const w = WM.wins.looper; if (!w) return;
+  for (const b of $$("[data-fn]", w.body)) b.dataset.hint = `${b.dataset.base} (${lpHint(b.dataset.fn)})`;
+  if (LP.pop && LP.pop.kind === "assign") { const st = LP.pop.body.scrollTop; LP.pop.body.innerHTML = ""; LP.pop.build(LP.pop.body); LP.pop.body.scrollTop = st; }
+}
+
+/* the effect editor: the slot, the bank, the effect and every setting it has */
+function lpFxEdit(side, slot) {
+  const name = side === "in" ? "INPUT FX" : "TRACK FX";
+  const kBank = side === "in" ? "inBank" : "trBank";
+  let bank = LP.cfg[kBank];
+  const build = (body) => {
+    body.innerHTML = "";
+    const sc = LP.fx[side][bank][slot], live = bank === LP.cfg[kBank];
+    const sl = () => (live && LP.banks ? LP.banks[side].slots[slot] : null);
+    const tabs = (label, n, cur, pick, names) => h("div", { class: "lp-tabs" }, h("span", {}, label), ...Array.from({ length: n }, (_, k) => h("button", { class: "lp-tab" + (k === cur ? " on" : ""), onclick: () => pick(k) }, names ? names[k] : String(k + 1))));
+    const typeSel = h("select", { class: "psel lp-type", "aria-label": "Effect" });
+    const seen = new Set();
+    for (const [cat, keys] of LFX_CATS) { const og = h("optgroup", { label: cat }); for (const k of keys) if (LFX[k]) { seen.add(k); og.append(h("option", { value: k, selected: k === sc.type }, LFX[k].label)); } typeSel.append(og); }
+    const rest = LFX_KEYS.filter((k) => !seen.has(k));
+    if (rest.length) { const og = h("optgroup", { label: "Other" }); for (const k of rest) og.append(h("option", { value: k, selected: k === sc.type }, LFX[k].label)); typeSel.append(og); }
+    typeSel.addEventListener("change", () => {
+      const k = typeSel.value; sc.type = k; sc.p = {}; sc.mode = LFX[k].mode || "toggle";
+      const s = sl(); if (s) s.setFx(k, {});
+      LP.save(); build(body);
+    });
+    const modeSel = h("select", { class: "psel lp-mode", "aria-label": "Switch" }, h("option", { value: "toggle", selected: sc.mode !== "moment" }, "Toggle (press on, press off)"), h("option", { value: "moment", selected: sc.mode === "moment" }, "Momentary (on while held)"));
+    modeSel.addEventListener("change", () => { sc.mode = modeSel.value; LP.save(); });
+    const vals = { ...lfxDefaults(sc.type), ...sc.p };
+    const panel = paramPanel(lfxDefs(sc.type), vals, (k, v) => {
+      sc.p[k] = v; vals[k] = v;
+      const s = sl(); if (s && s.fx) s.fx.set({ ...lfxDefaults(sc.type), ...sc.p });
+      LP.save();
+      if (typeof v !== "number") build(body);
+    }, { size: 46 });
+    const onBtn = h("button", { class: "btn lp-try" + (sl() && sl().on ? " on" : "") }, sl() && sl().on ? "Turn off" : "Turn on");
+    onBtn.addEventListener("click", async () => { if (!live) return; if (!(await LP.ready())) return; const s = sl(); s.setOn(!s.on); LP.fxSel[side] = slot; build(body); });
+    if (!live) { onBtn.disabled = true; onBtn.dataset.hint = "Turn this bank on to hear it"; }
+    body.append(
+      h("div", { class: "lp-edrow" }, tabs("BANK", 4, bank, (k) => { bank = k; build(body); }), tabs("SLOT", 4, slot, (k) => { slot = k; LP.fxSel[side] = k; build(body); }, ["A", "B", "C", "D"])),
+      h("div", { class: "lp-edrow" }, h("label", { class: "pfield" }, h("span", { class: "k-label" }, "Effect"), typeSel), h("label", { class: "pfield" }, h("span", { class: "k-label" }, "Switch"), modeSel)),
+      panel,
+      h("div", { class: "lp-edrow lp-edfoot" },
+        h("span", { class: "lp-note" }, live ? `Bank ${bank + 1} is playing: changes are heard at once.` : `Bank ${bank + 1} is not the one playing. Press bank ${bank + 1} on the panel to hear it.`),
+        onBtn,
+        h("button", { class: "btn", onclick: () => { sc.p = {}; const s = sl(); if (s) s.setFx(sc.type, {}); LP.save(); build(body); } }, "Reset settings")));
+    const t = LP.pop && LP.pop.pop.querySelector(".lp-pop-title"); if (t) t.textContent = `${name} ${"ABCD"[slot]} · BANK ${bank + 1}`;
+  };
+  lpPop("fx", `${name} ${"ABCD"[slot]} · BANK ${bank + 1}`, build);
+}
+
+/* bounce: pick the tracks to mix and the track to put them on */
+function lpBouncePop() {
+  const b = LP.cfg.bnc;
+  lpPop("bounce", "BOUNCE TRACKS", (body) => {
+    body.innerHTML = "";
+    const row = (label, cur, on, cls) => h("div", { class: "lp-tabs " + (cls || "") }, h("span", {}, label), ...[0, 1, 2, 3, 4].map((i) => h("button", { class: "lp-tab" + (cur(i) ? " on" : ""), "data-i": i, onclick: () => { on(i); LP.save(); lpBouncePop(); } }, String(i + 1))));
+    const states = [0, 1, 2, 3, 4].map((i) => LP.tstate(i).st);
+    const srcs = [0, 1, 2, 3, 4].filter((i) => b.src[i] && i !== b.dst);
+    const clr = h("input", { type: "checkbox", class: "lp-bclear", checked: !!b.clear });
+    clr.addEventListener("change", () => { b.clear = clr.checked; LP.save(); });
+    const go = h("button", { class: "btn primary lp-bgo" }, `Bounce to track ${b.dst + 1}`);
+    go.addEventListener("click", async () => { go.disabled = true; const ok = await LP.bounce(); go.disabled = false; if (ok) lpPopClose(); });
+    body.append(
+      h("p", { class: "lp-note" }, "The tracks you pick are mixed into one track as you hear them now (level, pan, reverse and speed). UNDO/REDO on that track takes the bounce back."),
+      row("FROM", (i) => b.src[i] && i !== b.dst, (i) => { if (i !== b.dst) b.src[i] = !b.src[i]; }, "lp-bsrc"),
+      row("TO", (i) => i === b.dst, (i) => { b.dst = i; }, "lp-bdst"),
+      h("label", { class: "lp-check" }, clr, h("span", {}, "Empty the tracks I bounced from")),
+      h("p", { class: "lp-note" }, srcs.length ? `Tracks ${srcs.map((i) => i + 1 + (states[i] === "empty" ? " (empty)" : "")).join(", ")} go to track ${b.dst + 1}${states[b.dst] !== "empty" ? ", mixed with what it already holds" : ""}.` : "Pick at least one track to bounce from."),
+      h("div", { class: "lp-edrow lp-edfoot" }, go));
+    if (!srcs.length) go.disabled = true;
+  });
+}
+
+/* keys and MIDI: every function, its key and its MIDI pad; click a cell and press the key or the pad */
+function lpAssignPop() {
+  lpPop("assign", "KEYS & MIDI", (body) => {
+    const learnCell = (f, kind) => {
+      const learning = LP.learn === f.id && LP.learnKind === kind;
+      const val = kind === "key" ? (lpKeyOf(f.id) ? keyName(lpKeyOf(f.id)) : "—") : ((LP.assign[f.id] || {}).midi || "—").toUpperCase();
+      const b = h("button", { class: "lp-learn" + (learning ? " on" : ""), "data-cell": f.id + ":" + kind }, learning ? (kind === "key" ? "PRESS A KEY…" : "PRESS A PAD…") : val);
+      b.addEventListener("click", () => { if (learning) LP.learn = null; else { LP.learn = f.id; LP.learnKind = kind; } lpRefresh(); });
+      b.addEventListener("keydown", (e) => { if (LP.learn) { e.preventDefault(); e.stopPropagation(); LP.keyDown(e); } });
+      const x = h("button", { class: "lp-unset", "aria-label": `Remove the ${kind === "key" ? "key" : "MIDI pad"} of ${f.label}`, onclick: () => LP.unassign(f.id, kind) }, "×");
+      return h("td", {}, h("div", { class: "lp-cell" }, b, x));
+    };
+    const tbl = h("table", { class: "lp-assign" }, h("thead", {}, h("tr", {}, h("th", {}, "Function"), h("th", {}, "Key"), h("th", {}, "MIDI"))),
+      h("tbody", {}, ...LP_FN.map((f) => h("tr", {}, h("td", {}, f.label), learnCell(f, "key"), learnCell(f, "midi")))));
+    const reset = h("button", { class: "btn" }, "Reset all to default");
+    reset.addEventListener("click", async () => { if ((await choose("Keys & MIDI", "Put every key back as it came and remove all MIDI pads?", [{ label: "Cancel", value: null }, { label: "Reset", value: "y", cls: "danger" }])) === "y") LP.resetAssign(); });
+    body.append(h("p", { class: "lp-note" }, "Click a cell, then press the key or hit the MIDI pad, knob or footswitch. Esc stops listening. A key or pad moves from any function that had it."), tbl, h("div", { class: "lp-edrow lp-edfoot" }, reset));
+  });
 }
 
 var openLooper = function () {

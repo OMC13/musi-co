@@ -88,10 +88,11 @@ Press the **microphone button next to the Drum pad** (or **Shift + F3**). As you
 ### 🔁 Looper (five-track loop station)
 Press the **loop button next to Voice Live** (or **Shift + F2**). It works like a hardware loop station, on your computer:
 
-- **Five synced tracks**: REC, overdub and PLAY on one pad per track, STOP (hold to clear), a fader each, and undo/redo. The first loop sets the tempo and the rest lock to it.
-- **INPUT FX and TRACK FX**: four banks of four from 30 effects (filters, sweep, isolator, slicer, beat roll, delay, reverb, octave, harmony, hard tune, robot and more), on a toggle or held.
+- **Five synced tracks**: REC, overdub and PLAY on one pad per track, STOP, CLEAR, a fader each, and undo/redo (a cleared track comes back with UNDO). The first loop sets the tempo and the rest lock to it.
+- **BOUNCE**: mix any tracks into one track, as you hear them, and empty the others to record more.
+- **INPUT FX and TRACK FX**: four bank buttons of four effects, from about 60 effects (filters, wahs, slicer, beat roll, scatter, beat shift, delays, reverse delay, reverbs, octaves, pitch bend, hard tune, vocoder, granular, freeze, tape stop, vinyl and more), on a toggle or held. Every effect's settings can be changed (EDIT or right-click).
 - **Rhythm** with 15 patterns, Arabic rhythms included, and a count-in. **Tap tempo**, **99 memories**, reverse, one shot, half or double speed, fades.
-- Play it with keys or a MIDI controller, and send your loops to the playlist when you're done.
+- Put every button on your own key or MIDI pad or pedal (**KEYS & MIDI**), and send your loops to the playlist when you're done.
 
 ### 💾 Save the way you expect
 Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.
