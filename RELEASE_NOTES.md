@@ -1,3 +1,17 @@
+## Musi-Co 0.7.2
+
+### New
+- **Voice Live, new look**: one Play page with your trigger pads, a pitch wheel that shows your note and how in tune you are, and your voice (input level, stickiness, and rings for loudness, tuning and the last hit), with octave, key, scale, chords and a keyboard along the bottom. Tabs: Play, Triggers, Key, Chords, Assign. Beatbox and hum at the same time.
+- **Voice Live, your own triggers**: up to 8 sounds. Add bass, clap, rim, tom, crash or your own sound, rename it, train it (10 takes) and pick what it plays. Drop a sound from the Browser or a file onto a pad.
+- **Playlist tools with icons**: Draw, Paint, Delete and Mute now each have their own icon.
+
+### Faster
+- **Drums play the moment you make the sound**: the listener in the audio thread now plays the drum samples itself, with no trip through the page. Response: Fast (6 ms), Balanced (12 ms) or the new Precise (20 ms).
+- **Notes start about twice as fast**: pitch is read every 2.5 ms over a shorter window, and a note starts as soon as two clear readings agree. In tests a sung A3 now starts after about 26 ms instead of about 50 ms. Stickiness only slows note changes, not the first note.
+
+### Fixed
+- **A hummed bass was taken for a kick**: Voice Live now looks at much more than the frequencies: the shape of the start and the fade, the timbre (MFCC), how pitched the sound is and its low end. A swelling, pitched sound plays the melody when Pitch is on, and a trained Bass pad plays it as a drum. Your takes now keep these measures; takes from before still work, and **Retrain** shows where new takes would help.
+
 ## Musi-Co 0.7.1
 
 ### New

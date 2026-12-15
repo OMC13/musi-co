@@ -231,6 +231,8 @@ const E = {
     try { this.ctx = new AudioContext({ latencyHint: cfg.latency || "interactive", sampleRate: cfg.rate || SR }); }
     catch (e) { this.ctx = new AudioContext({ latencyHint: "interactive", sampleRate: SR }); }
     if (cfg.out && cfg.driver !== "asio") this.setOutput(cfg.out);
+    // Voice Live's listener decides in the audio thread, so its deciding code is loaded there first
+    await this.ctx.audioWorklet.addModule("js/vlcore.js");
     await this.ctx.audioWorklet.addModule("js/worklets.js");
     this.G = new Graph(this.ctx, { env: { bpm: () => this.bpm() } });
     this.G.env = this.G;

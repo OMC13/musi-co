@@ -54,6 +54,9 @@ const GLYPHS = {
   bag: { d: "M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2", s: true },
   film: { d: "M3 4h18v16H3zM7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4", s: true },
   pen: { d: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", s: true },
+  brush: { d: "M20.5 3.5c-3 1.2-7.6 5.6-9.8 8.6l2 2c3-2.2 7.4-6.8 8.6-9.8zM10 13.6c-2.2-.3-4 1.3-4 3.4 0 1.3-.8 2.2-2.5 2.6 1.4 1.1 3.3 1.6 5 1.2 2.2-.5 3.6-2.4 3.4-4.6z" },
+  eraser: { d: "M3.5 15.5L13 6l6.5 6.5-7 7H8zM8.2 10.8l6.5 6.5M8 19.5h12.5", s: true },
+  mute: { d: "M3 9h4l5-4.5v15L7 15H3zM16 9.5l5 5M21 9.5l-5 5", s: true },
   clock: { d: "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19zM12 7v5l3.5 2", s: true },
   cloud: { d: "M7 19a5 5 0 0 1-.8-9.9A6.5 6.5 0 0 1 18.6 10 4.5 4.5 0 0 1 18 19z" },
   waves: { d: "M2 8c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1M2 13c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1M2 18c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1", s: true },
@@ -536,7 +539,8 @@ function openPlaylist() { WM.open("playlist", { icon: "playlist", title: "Playli
 function renderPlaylist(body) {
   const w = WM.wins.playlist;
   w.tools.innerHTML = "";
-  const tool = (k, label, key) => h("button", { class: "tbtn sm" + (PL.tool === k ? " on" : ""), "data-hint": `${label} tool (${key})`, onclick: () => { PL.tool = k; WM.render("playlist"); } }, label);
+  const TOOL_GLYPH = { draw: "pen", paint: "brush", del: "eraser", mute: "mute" };
+  const tool = (k, label, key) => h("button", { class: "tbtn sm ptool" + (PL.tool === k ? " on" : ""), "data-hint": `${label} tool (${key})`, onclick: () => { PL.tool = k; WM.render("playlist"); } }, glyphSvg(TOOL_GLYPH[k], "currentColor", 13), label);
   w.tools.append(tool("draw", "Draw", "P"), tool("paint", "Paint", "B"), tool("del", "Delete", "D"), tool("mute", "Mute", "T"),
     h("span", { class: "tsep" }), h("button", { class: "tbtn sm", "data-hint": "Zoom out", onclick: () => { PL.ppb = Math.max(4, PL.ppb / 1.3); drawPlaylist(true); } }, "−"),
     h("button", { class: "tbtn sm", "data-hint": "Zoom in", onclick: () => { PL.ppb = Math.min(120, PL.ppb * 1.3); drawPlaylist(true); } }, "+"));

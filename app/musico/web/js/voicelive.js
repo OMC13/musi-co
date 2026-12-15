@@ -1,282 +1,64 @@
-/* Musi-Co Voice Live: your voice plays the instruments as you make the sound.
-   - Melody: hum, sing or whistle and the selected instrument follows your pitch, locked to a key and scale if you like.
-   - Chords: each sung note plays a chord that fits the key.
-   - Beatbox: kick, snare, hat and open hat sounds from your mouth fire drum sounds the moment you make them.
-     Train it on your own sounds (a few of each) and it learns your voice.
-   The listening runs in the audio thread (worklets.js, "voicelive"); here it is decided what to play. Nothing to download. */
+/* Musi-Co Voice Live: your voice plays the instruments as you make the sound, like a vocal controller.
+   - Pitch: hum, sing or whistle and the chosen instrument follows your pitch, locked to a key and scale if you like,
+     or plays a chord on every note.
+   - Triggers: your beatbox sounds (kick, snare, hats, bass, any sound you add) fire drum sounds the moment you make them.
+     Train each on your own sound (a few takes) and it learns your voice.
+   Both work at once (the Play page). The listening and deciding run in the audio thread (worklets.js with vlcore.js),
+   which also plays the drum samples itself; here it is drawn, recorded, and anything that isn't a sample is played. */
 "use strict";
 
-/* ================================================================== THE CORE (no page needed: tests run it in Node) */
-const VL = {
-  CLASSES: ["kick", "snare", "hat", "ohat"],
-  LABEL: { kick: "Kick", snare: "Snare", hat: "Hat", ohat: "Open hat" },
-  HINT: { kick: "“b”, “bm”, “dum”", snare: "“pf”, “k”, “psh”", hat: "“ts”, “t”", ohat: "“tssss”" },
-  COLOR: { kick: "#FF5A3C", snare: "#2FD3B5", hat: "#E8B04B", ohat: "#C98BFF" },
-  NAMES: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"],
-  SCALES: { chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], hijaz: [0, 1, 4, 5, 7, 8, 10],
-    mpent: [0, 3, 5, 7, 10], Mpent: [0, 2, 4, 7, 9], blues: [0, 3, 5, 6, 7, 10], dorian: [0, 2, 3, 5, 7, 9, 10] },
-  SCALE_LABEL: { chromatic: "Every note", major: "Major", minor: "Minor", hijaz: "Hijaz", mpent: "Minor pentatonic", Mpent: "Major pentatonic", blues: "Blues", dorian: "Dorian", custom: "My notes" },
-  KEY_PROFILE: { major: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], minor: [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17] },
-
-  midi: (f) => 69 + 12 * Math.log2(f / 440),
-  name: (p) => VL.NAMES[((Math.round(p) % 12) + 12) % 12] + (Math.floor(Math.round(p) / 12) - 1),
-
-  /* ---- beatbox: what kind of hit */
-  /* the measures compared: how the energy spreads over 13 bands (in dB), brightness, noisiness, how fast it peaks */
-  vec(f) {
-    const b = f.bands || [f.low, f.lmid, f.mid, f.high];
-    return [...b.map((x) => 10 * Math.log10(x + 1e-3) / 10), Math.log2(Math.max(50, f.cen)) / 2, (f.zcr || 0) * 4, (f.flat || 0) * 3, (f.rise || 0)];
-  },
-  /* without training: rough templates of each sound, as energy per band */
-  TEMPLATES: {
-    kick: [0.18, 0.32, 0.22, 0.11, 0.06, 0.04, 0.025, 0.015, 0.01, 0.005, 0.003, 0.002, 0],
-    snare: [0.01, 0.03, 0.06, 0.09, 0.12, 0.13, 0.13, 0.12, 0.11, 0.09, 0.06, 0.04, 0.01],
-    hat: [0, 0, 0.003, 0.005, 0.008, 0.012, 0.02, 0.04, 0.08, 0.17, 0.3, 0.27, 0.09],
-    ohat: [0, 0, 0.003, 0.005, 0.008, 0.012, 0.02, 0.04, 0.08, 0.17, 0.3, 0.27, 0.09],
-  },
-  rule(f) {
-    if (f.bands) {
-      const T = VL.TEMPLATES, x = f.bands;
-      const fit = (t) => { let xt = 0, tt = 0, xx = 0; for (let i = 0; i < x.length; i++) { xt += x[i] * t[i]; tt += t[i] * t[i]; xx += x[i] * x[i]; } return xx - (xt * xt) / tt; };
-      return ["kick", "snare", "hat"].map((c) => [c, fit(T[c])]).sort((a, b) => a[1] - b[1])[0][0];
-    }
-    if (f.low + f.lmid > 0.5 && f.cen < 2500) return "kick";
-    if (f.high > 0.6 || f.cen > 9000) return "hat";
-    return "snare";
-  },
-  /* the spread of each measure within your own sounds, so measures that tell your sounds apart count most */
-  scales(train, have) {
-    const D = VL.vec(train[have[0]][0]).length, sd = Array(D).fill(0); let n = 0;
-    for (const c of have) {
-      const xs = train[c].map(VL.vec), m = Array(D).fill(0);
-      for (const x of xs) for (let i = 0; i < D; i++) m[i] += x[i] / xs.length;
-      for (const x of xs) for (let i = 0; i < D; i++) sd[i] += (x[i] - m[i]) ** 2;
-      n += xs.length - 1;
-    }
-    return sd.map((v) => Math.max(0.12, Math.sqrt(v / Math.max(1, n))));
-  },
-  /* training: examples of each sound (store the measures, not a fixed vector, so better measures can be used later).
-     The 3 closest examples of each sound vote; a hit unlike all of your sounds (a breath, a cough) is ignored. */
-  classify(f, train, opt = {}) {
-    const have = VL.CLASSES.filter((c) => (train?.[c] || []).length >= 2);
-    if (have.length < 2) { const c = VL.rule(f); return { cls: have.length === 1 && c === "hat" && have[0] === "ohat" ? "ohat" : c, conf: 0.5, how: "rule" }; }
-    const sd = opt.sd || VL.scales(train, have), v = VL.vec(f), D = v.length;
-    const dist = (a, b) => { let s = 0; for (let i = 0; i < D; i++) s += ((a[i] - b[i]) / sd[i]) ** 2; return Math.sqrt(s / D); };
-    const score = have.map((c) => {
-      const ds = train[c].filter((x) => x !== opt.skip).map((x) => dist(v, VL.vec(x))).sort((a, b) => a - b), k = Math.min(3, ds.length);
-      return [c, ds.slice(0, k).reduce((a, b) => a + b, 0) / k];
-    }).sort((a, b) => a[1] - b[1]);
-    const [b1, b2] = score;
-    return { cls: b1[0], d: b1[1], conf: b2 ? b2[1] / (b1[1] + b2[1] + 1e-9) : 1, how: "trained", reject: opt.reject != null && b1[1] > opt.reject };
-  },
-  /* how far a hit may be from your sounds and still count: well past how much your own takes differ */
-  rejectDist(train, sd) {
-    const have = VL.CLASSES.filter((c) => (train?.[c] || []).length >= 3);
-    if (have.length < 2) return null;
-    const ds = [];
-    for (const c of have) for (const x of train[c]) { const r = VL.classify(x, train, { sd, skip: x }); ds.push(r.d); }
-    ds.sort((a, b) => a - b);
-    return Math.max(1.2, ds[Math.floor(ds.length * 0.9)] * 2.2);
-  },
-  /* how well your trained sounds can be told apart: each take is checked against all the others */
-  selfTest(train) {
-    const have = VL.CLASSES.filter((c) => (train?.[c] || []).length >= 3);
-    if (have.length < 2) return null;
-    const sd = VL.scales(train, have), conf = {};
-    let ok = 0, n = 0;
-    for (const c of have) for (const x of train[c]) {
-      const r = VL.classify(x, train, { sd, skip: x }); n++;
-      if (r.cls === c) ok++; else { const k = [c, r.cls].sort().join("+"); conf[k] = (conf[k] || 0) + 1; }
-    }
-    const worst = Object.entries(conf).sort((a, b) => b[1] - a[1])[0];
-    return { acc: ok / n, worst: worst && worst[1] >= Math.max(2, n * 0.08) ? worst[0].split("+") : null };
-  },
-  /* two sounds at once (a kick with a hat): is this hit better explained as two of your sounds added together? */
-  templates(train) {
-    const out = {};
-    for (const c of VL.CLASSES) {
-      const xs = (train?.[c] || []).filter((f) => f.bands);
-      if (xs.length >= 2) { const m = Array(xs[0].bands.length).fill(0); for (const f of xs) f.bands.forEach((v, i) => (m[i] += v / xs.length)); out[c] = m; }
-      else out[c] = VL.TEMPLATES[c];
-    }
-    return out;
-  },
-  /* the bands where each sound stands out most from the others (a kick in the lows, a hat in the highs) */
-  markers(T) {
-    const out = {};
-    for (const c of VL.CLASSES) {
-      const others = VL.CLASSES.filter((o) => o !== c && !(c === "hat" && o === "ohat") && !(c === "ohat" && o === "hat"));
-      out[c] = T[c].map((v, i) => [i, Math.log((v + 1e-3) / (Math.max(...others.map((o) => T[o][i])) + 1e-3))]).sort((a, b) => b[1] - a[1]).slice(0, 3).filter((x) => x[1] > 0.7).map((x) => x[0]);
-    }
-    return out;
-  },
-  /* two sounds at once (a kick with a hat): the hit holds each sound's marker bands louder than they ever are in the other
-     sound alone, and no third sound's markers stand out. strict (0 to 1): how clearly both have to show.
-     Returns the two sounds, or null for one sound. */
-  PAIRS: [["kick", "hat"], ["kick", "snare"], ["kick", "ohat"], ["snare", "hat"], ["snare", "ohat"]],
-  decompose(f, T, strict = 0.5, train = null) {
-    const x = f.bands; if (!x) return null;
-    const M = VL.markers(T), pres = (b, c) => M[c].reduce((s, i) => s + b[i], 0);
-    // the most of sound c's marker bands that sound `in` has on its own
-    const lim = (c, inn) => {
-      const own = (train?.[inn] || []).filter((t) => t.bands).map((t) => pres(t.bands, c));
-      let L;
-      if (own.length >= 3) { const m = own.reduce((a, b) => a + b, 0) / own.length, sd = Math.sqrt(own.reduce((a, b) => a + (b - m) ** 2, 0) / own.length); L = Math.max(m + (3 + 3 * strict) * sd, Math.max(...own) * (1.2 + strict)); }
-      else L = pres(T[inn], c) * (2 + 3 * strict);
-      return Math.max(L, 0.015 + 0.03 * strict);
-    };
-    let best = null;
-    for (const [a, b] of VL.PAIRS) {
-      if (!T[a] || !T[b] || !M[a].length || !M[b].length) continue;
-      const sc = Math.min(pres(x, a) / lim(a, b), pres(x, b) / lim(b, a));
-      if (sc <= 1) continue;
-      const twin = { hat: "ohat", ohat: "hat" }, third = VL.CLASSES.filter((c) => c !== a && c !== b && c !== twin[a] && c !== twin[b] && M[c].length);
-      if (third.some((c) => pres(x, c) > Math.max(lim(c, a), lim(c, b)))) continue;
-      if (!best || sc > best.sc) best = { pair: [a, b], sc };
-    }
-    return best ? best.pair : null;
-  },
-  velocity(peak) { const db = 20 * Math.log10(Math.max(peak, 1e-5)); return Math.max(20, Math.min(127, Math.round(20 + ((db + 46) / 44) * 107))); },
-  melodyVelocity(rms) { const db = 20 * Math.log10(Math.max(rms, 1e-5)); return Math.max(30, Math.min(127, Math.round(35 + ((db + 48) / 40) * 92))); },
-
-  /* ---- melody: which notes are allowed */
-  allowed(root, scale, custom) {
-    if (scale === "custom") return custom && custom.some(Boolean) ? custom.slice() : Array(12).fill(true);
-    const a = Array(12).fill(false); for (const s of VL.SCALES[scale] || VL.SCALES.chromatic) a[(root + s) % 12] = true; return a;
-  },
-  snap(m, allowed) {
-    const r = Math.round(m);
-    if (!allowed || allowed[((r % 12) + 12) % 12]) return r;
-    for (let k = 1; k < 12; k++) {
-      const dn = r - k, up = r + k, okD = allowed[((dn % 12) + 12) % 12], okU = allowed[((up % 12) + 12) % 12];
-      if (okD && okU) return m - dn <= up - m ? dn : up;
-      if (okD) return dn; if (okU) return up;
-    }
-    return r;
-  },
-  detectKey(hist) { // hist: time spent on each of the 12 notes
-    let best = null;
-    const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length, hm = mean(hist);
-    for (const mode of ["major", "minor"]) {
-      const P = VL.KEY_PROFILE[mode], pm = mean(P);
-      for (let r = 0; r < 12; r++) {
-        let num = 0, a = 0, b = 0;
-        for (let i = 0; i < 12; i++) { const x = hist[(i + r) % 12] - hm, y = P[i] - pm; num += x * y; a += x * x; b += y * y; }
-        const c = num / Math.sqrt(a * b || 1);
-        if (!best || c > best.r) best = { root: r, mode, r: c };
-      }
-    }
-    return best;
-  },
-  /* a chord on a sung note, built from the allowed notes (so it fits the key) */
-  chord(p, allowed, type) {
-    if (type === "power") return [p, p + 7, p + 12];
-    if (type === "octave") return [p, p + 12];
-    const n = type === "seventh" ? 4 : 3;
-    if (!allowed || allowed.every(Boolean)) return [0, 4, 7, 10].slice(0, n).map((i) => p + i);
-    const out = [p]; let q = p;
-    while (out.length < n) { let steps = 0; while (steps < 2) { q++; if (allowed[((q % 12) + 12) % 12]) steps++; } out.push(q); }
-    return out;
-  },
-
-  /* ---- melody: from 5 ms pitch readings to notes on and off.
-     Steadiness (0 to 1) trades speed for calm: higher waits longer before it believes a new note, ignores more wobble,
-     and keeps a note through short dips in the voice. */
-  trackerOpts(steady = 0.5, octave = 0, allowed = null) {
-    const s = Math.max(0, Math.min(1, steady));
-    return { minConf: 0.78 + 0.1 * s, onFrames: 3 + Math.round(3 * s), offFrames: 6 + Math.round(8 * s), changeFrames: 4 + Math.round(14 * s),
-      margin: 0.12 + 0.3 * s, minNote: 50 + 130 * s, med: 5 + 2 * Math.round(2 * s), octave, allowed };
-  },
-  Tracker: class {
-    constructor(o = {}) { this.o = Object.assign(VL.trackerOpts(0.5), o); this.reset(); }
-    reset() { this.note = null; this.sung = null; this.raw = null; this.cand = null; this.next = null; this.unv = 0; this.hist = []; this.since = 0; }
-    feed(fr) {
-      const o = this.o, ev = [];
-      const voiced = fr.f > 60 && fr.f < 1400 && fr.conf >= o.minConf;
-      if (!voiced) {
-        // silence ends a note quickly; a moment of unclear pitch inside a note does not, and doesn't undo a change in progress
-        const gone = fr.f === 0 && fr.conf === 0;
-        this.cand = null; if (gone || this.note === null) { this.next = null; this.hist = []; }
-        if (this.note !== null && (this.unv += gone ? 2 : 1) >= o.offFrames) { ev.push({ type: "off", p: this.note, t: fr.t }); this.note = null; this.sung = null; this.raw = null; }
-        return ev;
-      }
-      this.unv = 0;
-      let m = VL.midi(fr.f);
-      // a reading an octave away from the note being held is almost always a mistake of the pitch reader
-      if (this.sung !== null && Math.abs(Math.abs(m - this.sung) - 12) < 0.7) m += m > this.sung ? -12 : 12;
-      this.hist.push(m); if (this.hist.length > o.med) this.hist.shift();
-      const med = [...this.hist].sort((a, b) => a - b)[this.hist.length >> 1];
-      this.raw = med;
-      const sung = VL.snap(med, o.allowed), target = sung + 12 * o.octave;
-      if (this.note === null) {
-        if (this.cand && Math.abs(med - this.cand.m) < 0.6) { this.cand.n++; this.cand.m += (med - this.cand.m) * 0.3; this.cand.rms = Math.max(this.cand.rms, fr.rms); }
-        else this.cand = { m: med, n: 1, rms: fr.rms, t: fr.t };
-        if (this.cand.n >= o.onFrames) {
-          const p = VL.snap(this.cand.m, o.allowed);
-          this.sung = p; this.note = p + 12 * o.octave; this.since = 0;
-          ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(this.cand.rms), t: this.cand.t }); this.cand = null;
-        }
-        return ev;
-      }
-      this.since += 5;
-      // stay on a note until the voice is clearly past the middle between two notes, on one new note, for a while
-      const away = Math.abs(med - this.sung) > 0.5 + o.margin && sung !== this.sung;
-      // vibrato and wobble make single readings fall back now and then: they slow the change down instead of cancelling it
-      if (!away) { if (this.next && (this.next.n -= 2) <= 0) this.next = null; return ev; }
-      if (this.next && this.next.p === sung) this.next.n++;
-      else if (this.next && Math.abs(sung - this.next.p) === 1 && this.next.n > 2) this.next.n--;
-      else this.next = { p: sung, n: 1 };
-      const need = o.changeFrames * (Math.abs(sung - this.sung) === 12 ? 2 : 1);
-      if (this.next.n >= need && this.since >= o.minNote) {
-        const p = sung + 12 * o.octave;
-        ev.push({ type: "off", p: this.note, t: fr.t }, { type: "on", p, v: VL.melodyVelocity(fr.rms), t: fr.t, legato: true });
-        this.note = p; this.sung = sung; this.next = null; this.since = 0;
-      }
-      return ev;
-    }
-  },
-};
-if (typeof module !== "undefined") module.exports = { VL };
-
-/* ================================================================== THE WINDOW */
 if (typeof window !== "undefined") {
-  var VLS = Object.assign({ mode: "melody", key: "auto", scale: "chromatic", custom: Array(12).fill(true), octave: 0, chord: "triad", sens: 0.4, gate: 0.5, monitor: false, q: 0.25,
-    steady: 0.5, fast: false, both: true },
+  const VLS = Object.assign({ tab: "play", trig: true, pitch: true, chordsOn: false, chord: "triad", key: "auto", scale: "chromatic", custom: Array(12).fill(true),
+    octave: 0, sens: 0.4, gate: 0.5, monitor: false, q: 0.25, steady: 0.5, resp: "bal", both: true, instant: true, trigs: null },
     (() => { try { return JSON.parse(localStorage.getItem("voicelive")) || {}; } catch (e) { return {}; } })());
-  if (VLS.v !== 2) { VLS.sens = 0.4; VLS.gate = 0.5; VLS.v = 2; } // 0.6.2: new sensitivity scale
+  if (VLS.v !== 2 && VLS.v !== 3) { VLS.sens = 0.4; VLS.gate = 0.5; }
+  if (VLS.v !== 3) { // 0.7.2: one Play page with triggers and pitch together, your own list of triggers
+    VLS.trig = true; VLS.pitch = true; VLS.chordsOn = VLS.mode === "chords"; VLS.resp = VLS.fast ? "fast" : "bal";
+    VLS.tab = VLS.mode === "beat" ? "triggers" : "play"; delete VLS.mode; delete VLS.fast; VLS.v = 3;
+  }
+  if (!Array.isArray(VLS.trigs) || !VLS.trigs.length) VLS.trigs = VL.DEF_TRIGS.map((t) => ({ ...t, kind: t.id }));
   const vlSave = () => { try { localStorage.setItem("voicelive", JSON.stringify(VLS)); } catch (e) {} };
-  /* your trained sounds belong to your voice, not to a song. Each take keeps its measures, taken the accurate way and the fast way */
+  /* your trained sounds belong to your voice, not to a song. Each take keeps its measures at every response time */
   const VLT = (() => { try { return JSON.parse(localStorage.getItem("voicelive:train2")) || {}; } catch (e) { return {}; } })();
-  const vlTrainSave = () => { vl.model = null; try { localStorage.setItem("voicelive:train2", JSON.stringify(VLT)); } catch (e) {} };
-  const TRAIN_N = 12, TRAIN_MAX = 40;
+  const vlTrainSave = () => { vl.model = null; try { localStorage.setItem("voicelive:train2", JSON.stringify(VLT)); } catch (e) { toast("Your takes could not all be kept: remove a few old ones.", true); } };
+  const TRAIN_N = 10, TRAIN_MAX = 40;
   const r4 = (o) => JSON.parse(JSON.stringify(o, (k, v) => (typeof v === "number" ? +v.toFixed(4) : v)));
 
-  const vl = { node: null, sink: null, on: false, trk: null, trail: [], last: null, held: new Map(), playing: [], keyHist: Array(12).fill(0), learnHist: Array(12).fill(0),
-    training: null, flash: {}, lastHit: null, err: "", model: null };
+  const vl = { node: null, sink: null, on: false, trk: null, trail: [], playing: [], keyHist: Array(12).fill(0), learnHist: Array(12).fill(0),
+    training: null, trainCount: 0, flash: {}, lastHit: null, err: "", model: null, padSig: [], padTimer: null, env: 0, hitConf: 0, outs: [] };
 
-  /* everything the beatbox needs from your training, worked out once */
+  const trigIds = () => VLS.trigs.map((t) => t.id);
+  const trigOf = (id) => VLS.trigs.find((t) => t.id === id);
+  const trigName = (id) => trigOf(id)?.name || VL.KINDS[id]?.name || id;
+  const trigColor = (id) => { const t = trigOf(id); return t?.color || VL.kind(t || { kind: id }).color || VL.COLORS[Math.max(0, VLS.trigs.indexOf(t)) % VL.COLORS.length]; };
+  const respMs = () => VL.RESP[VLS.resp] || 12;
+
+  /* everything the listener needs from your training, worked out once */
   function model() {
-    if (vl.model && vl.model.fast === !!VLS.fast) return vl.model;
-    const train = {};
-    for (const c of VL.CLASSES) train[c] = (VLT[c] || []).map((x) => (VLS.fast ? x.ff : x.f)).filter(Boolean);
-    const have = VL.CLASSES.filter((c) => train[c].length >= 2), sd = have.length >= 2 ? VL.scales(train, have) : null;
-    const peaks = VL.CLASSES.flatMap((c) => train[c].map((f) => f.peak)).sort((a, b) => a - b);
-    vl.model = { fast: !!VLS.fast, train, sd, rej: sd ? VL.rejectDist(train, sd) : null, T: VL.templates(train), test: VL.selfTest(train),
-      minPeak: peaks.length >= 6 ? 0.3 * peaks[Math.floor(peaks.length * 0.2)] : 0 };
-    return vl.model;
+    const ms = respMs(), key = trigIds().join();
+    if (vl.model && vl.model.wantMs === ms && vl.model.key === key) return vl.model;
+    let M = VL.buildModel(VLT, trigIds(), ms);
+    // takes from before 0.7.2 have no Precise measures: use Balanced until they are retrained
+    if (ms === 20 && M.missing.length) M = VL.buildModel(VLT, trigIds(), 12);
+    M.key = key; M.wantMs = ms;
+    vl.model = M;
+    return M;
   }
 
-  /* which channel each drum sound plays, kept with the song */
+  /* which channel each sound plays, kept with the song */
   function vlCfg(d = S.d) { return d.voicelive || {}; }
-  function autoPad(cls, d = S.d) {
-    // best name first: a "Snare" beats a "Clap" for the snare sound
-    const res = { kick: [/kick/i, /\bbd\b|doum|808/i], snare: [/snare|\bsd\b/i, /clap|tek|rim/i], hat: [/^(?!.*open).*(hat|\bhh\b)/i, /sak|shaker/i], ohat: [/open/i, /ohh|\boh\b|crash|ride/i] }[cls];
-    for (const re of res) { const ch = d.channels.find((c) => c.type === "sampler" && re.test(c.name || "")); if (ch) return ch.id; }
+  function autoPad(id, d = S.d) {
+    const t = trigOf(id);
+    if (t && t.kind === "custom") {
+      const nm = t.name.replace(/[^\w ]/g, "").trim(); if (!nm) return null;
+      const ch = d.channels.find((c) => c.type === "sampler" && (c.name || "").toLowerCase().includes(nm.toLowerCase())); return ch ? ch.id : null;
+    }
+    for (const re of VL.kind(t || { kind: id }).find || []) { const ch = d.channels.find((c) => c.type === "sampler" && re.test(c.name || "")); if (ch) return ch.id; }
     return null;
   }
-  function padCh(cls) { const id = vlCfg().pads?.[cls]; return id && Song.channel(S.d, id) ? id : autoPad(cls); }
+  function padCh(id) { const c = vlCfg().pads?.[id]; return c && Song.channel(S.d, c) ? c : autoPad(id); }
   function melodyCh() { const id = vlCfg().ch; return id && Song.channel(S.d, id) ? id : S.selCh; }
-  function setCfg(fn) { edit((d) => { const c = JSON.parse(JSON.stringify(d.voicelive || {})); fn(c); d.voicelive = c; }); }
+  function setCfg(fn) { edit((d) => { const c = JSON.parse(JSON.stringify(d.voicelive || {})); fn(c); d.voicelive = c; }); syncPads(); }
 
   function curAllowed() {
     if (VLS.scale === "chromatic") return null;
@@ -296,83 +78,120 @@ if (typeof window !== "undefined") {
     try { await Mic.open(); } catch (e) { vl.err = "The microphone could not be opened: " + e.message; WM.render("voicelive"); return; }
     E.resume();
     if (!vl.node) {
-      vl.node = new AudioWorkletNode(E.ctx, "voicelive", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
-      vl.sink = E.ctx.createGain(); vl.sink.gain.value = 0;
-      vl.node.connect(vl.sink).connect(E.ctx.destination);
+      vl.node = new AudioWorkletNode(E.ctx, "voicelive", { numberOfInputs: 1, numberOfOutputs: 8, outputChannelCount: Array(8).fill(2) });
+      vl.sink = E.ctx.createGain(); vl.sink.gain.value = 0; // keeps the listener running even when no pad plays a sample
+      vl.node.connect(vl.sink, 0); vl.sink.connect(E.ctx.destination);
       vl.node.port.onmessage = (e) => vlMsg(e.data);
+      vl.padSig = []; vl.outs = [];
     }
     try { Mic.gain.connect(vl.node); } catch (e) {}
     vl.on = true; vl.trk = new VL.Tracker(VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()));
-    vlMode(); if (VLS.monitor) Mic.setMonitor(true, Mic.cfg().monVol);
+    vlMode(); syncPads();
+    clearInterval(vl.padTimer); vl.padTimer = setInterval(syncPads, 1500); // samples that were still loading, sounds changed elsewhere
+    if (VLS.monitor) Mic.setMonitor(true, Mic.cfg().monVol);
     WM.render("voicelive");
   }
   function vlStop() {
     allOff();
-    vl.on = false; vl.training = null;
+    vl.on = false; vl.training = null; clearInterval(vl.padTimer);
     if (VLS.monitor) Mic.setMonitor(false, Mic.cfg().monVol);
     if (vl.node) { vl.node.port.postMessage({ mode: "off" }); try { Mic.gain && Mic.gain.disconnect(vl.node); } catch (e) {} }
     if (!Mic.recording && !AudioCfg.get().monitor && !(window.Looper && Looper.usingMic())) Mic.close();
     if (WM.isOpen("voicelive")) WM.render("voicelive");
   }
+  function listenMode() {
+    if (!vl.on) return "off";
+    const tr = VLS.trig || vl.training, pi = VLS.pitch && !vl.training;
+    return tr && pi ? "both" : tr ? "beat" : pi ? "pitch" : "off";
+  }
   function vlMode() {
     if (!vl.node) return;
-    vl.node.port.postMessage({ mode: !vl.on ? "off" : VLS.mode === "beat" ? "beat" : "pitch", sens: VLS.sens, gate: VLS.gate, fast: !!VLS.fast, training: !!vl.training, minPeak: model().minPeak });
+    const M = model();
+    vl.node.port.postMessage({ mode: listenMode(), sens: VLS.sens, gate: VLS.gate, ms: M.ms, training: !!vl.training, minPeak: M.minPeak,
+      model: M, pitchOn: !!VLS.pitch, both: !!VLS.both, instant: !!VLS.instant });
     if (vl.trk) Object.assign(vl.trk.o, VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()));
+  }
+  /* the drum samples go to the listener, which plays them the moment it hears your sound, into the pad's own channel
+     (its volume, effects and mixer track still apply). Instruments and plugins are played from here instead. */
+  function syncPads() {
+    if (!vl.node) return;
+    const ids = trigIds();
+    for (let i = 0; i < 8; i++) {
+      const id = ids[i], chId = id ? padCh(id) : null, ch = chId && Song.channel(S.d, chId), C = chId && E.G.chans[chId], inst = C?.inst;
+      const ok = !!(VLS.instant && ch && ch.type === "sampler" && inst && inst.buf && C.gain);
+      const p = ok ? inst.p || {} : null, sig = ok ? [id, chId, ch.sample, JSON.stringify(p), inst.buf.length].join("|") : "";
+      // the output follows the pad's channel
+      if (vl.outs[i] !== (ok ? C.gain : null)) {
+        try { if (vl.outs[i]) vl.node.disconnect(vl.outs[i], i); } catch (e) {}
+        vl.outs[i] = ok ? C.gain : null;
+        if (ok) vl.node.connect(C.gain, i);
+      }
+      if (vl.padSig[i] === sig) continue;
+      vl.padSig[i] = sig;
+      if (!ok) { vl.node.port.postMessage({ pad: { i } }); continue; }
+      let buf = inst.buf; if (p.reverse && typeof reversed === "function") buf = reversed(buf);
+      const max = Math.min(buf.length, Math.round(buf.sampleRate * 6));
+      const L = buf.getChannelData(0).slice(0, max), R = buf.numberOfChannels > 1 ? buf.getChannelData(1).slice(0, max) : null;
+      const rate = (buf.sampleRate / E.ctx.sampleRate) * Math.pow(2, ((p.pitch || 0) + (p.fine || 0) / 100) / 12);
+      vl.node.port.postMessage({ pad: { i, id, L, R, rate, gain: p.gain ?? 1, sens: p.vel_sens ?? 1, cut: !!p.cut, off: Math.round((p.start || 0) * max) } });
+    }
   }
   function vlMsg(m) {
     if (m.type === "hit") onHit(m);
     else if (m.type === "pitch") onPitch(m);
   }
 
-  /* ---- beatbox */
+  /* ---- triggers */
   function onHit(m) {
-    const f = m.f;
+    const f = m.f || {};
     if (vl.training) {
-      const c = vl.training; (VLT[c] = VLT[c] || []).push(r4({ f, ff: m.fFast || null })); while (VLT[c].length > TRAIN_MAX) VLT[c].shift();
+      const c = vl.training; (VLT[c] = VLT[c] || []).push(r4(m.train || { f12: f })); while (VLT[c].length > TRAIN_MAX) VLT[c].shift();
       vl.flash[c] = performance.now(); vl.lastHit = { cls: c, how: "training", v: VL.velocity(f.peak) };
-      if (++vl.trainCount >= TRAIN_N) { vl.training = null; toast(`${VL.LABEL[c]} learned (${VLT[c].length} takes). Beatbox away.`); }
+      if (++vl.trainCount >= TRAIN_N) { vl.training = null; toast(`${trigName(c)} learned (${VLT[c].length} takes).`); }
       vlTrainSave(); vlMode(); WM.render("voicelive");
       return;
     }
-    const M = model(), r = VL.classify(f, M.train, { sd: M.sd, reject: M.rej }), v = VL.velocity(f.peak);
-    if (r.reject) { vl.lastHit = { cls: r.cls, how: "ignored", v }; return; } // a breath or a noise, unlike any of your sounds
-    // two sounds at once, once both are trained
-    const pair = VLS.both ? VL.decompose(f, M.T, 0.5, M.train) : null;
-    const hits = pair && pair.every((c) => M.train[c].length >= 3) ? pair : [r.cls];
-    vl.lastHit = { cls: hits.join("+"), how: r.how, v, conf: r.conf };
-    for (const cls of hits) {
-      vl.flash[cls] = performance.now();
-      const ch = padCh(cls); if (!ch) continue;
+    const r = m.r, v = VL.velocity(f.peak);
+    if (!r) return;
+    vl.hitConf = r.conf ?? 0.5;
+    if (!r.hits.length) { vl.lastHit = { cls: r.cls, how: r.how, v }; return; } // a breath, a noise, or a hummed note for the melody
+    // a drum hit is not a sung note: don't let its burst start one
+    if (vl.trk && VLS.pitch) vl.trk.holdOff(70);
+    vl.lastHit = { cls: r.hits.join("+"), how: r.how, v, conf: r.conf };
+    const played = m.played || [];
+    for (const id of r.hits) {
+      vl.flash[id] = performance.now();
+      const ch = padCh(id); if (!ch) continue;
       const c = Song.channel(S.d, ch), note = c?.root || 60;
-      E.keyOn(ch, note, v);
-      setTimeout(() => E.keyOff(ch, note), 250);
+      if (!played.includes(id)) { E.keyOn(ch, note, v); setTimeout(() => E.keyOff(ch, note), 250); }
       if (S.recArmed && E.playing && S.d.mode !== "song") padRecord({ ch, note }, v, beatOf(m.t));
     }
   }
-  /* the song position when the sound started (the hit is known about 12 ms later) */
+  /* the song position when the sound started (the hit is known a few ms later) */
   function beatOf(t) { const L = Song.loopBeats(S.d), b = E.beatAt(Math.min(t, E.ctx.currentTime)); return ((b % L) + L) % L; }
 
-  /* ---- melody and chords */
+  /* ---- pitch and chords */
   function onPitch(fr) {
     const now = performance.now();
-    vl.trail.push({ at: now, m: fr.f > 0 && fr.conf > 0.6 ? VL.midi(fr.f) : null, rms: fr.rms });
+    vl.env = Math.max(fr.rms || 0, vl.env);
+    if (!vl.trail.length || now - vl.trail[vl.trail.length - 1].at > 8) vl.trail.push({ at: now, m: fr.f > 0 && fr.conf > 0.6 ? VL.midi(fr.f) : null, rms: fr.rms });
     while (vl.trail.length && now - vl.trail[0].at > 4000) vl.trail.shift();
     if (!vl.trk) return;
     for (const ev of vl.trk.feed(fr)) {
       if (ev.type === "on") noteOn(ev); else noteOff(ev);
     }
-    if (vl.trk.note !== null) {
-      const pc = ((Math.round(vl.trk.raw) % 12) + 12) % 12;
-      vl.keyHist[pc] += 0.005; vl.learnHist[pc] += 0.005;
+    if (vl.trk.note !== null && vl.trk.raw != null) {
+      const pc = ((Math.round(vl.trk.raw) % 12) + 12) % 12, dt = (fr.dt || 5) / 1000;
+      vl.keyHist[pc] += dt; vl.learnHist[pc] += dt;
       // keep the key detection about the last minute or so
       if (vl.keyHist.reduce((a, b) => a + b, 0) > 40) for (let i = 0; i < 12; i++) vl.keyHist[i] *= 0.5;
     }
   }
   function noteOn(ev) {
-    const ch = melodyCh(); if (!ch) { vl.err = "Pick a sound for your voice: select a channel in the channel rack."; return; }
+    const ch = melodyCh(); if (!ch) { vl.err = "Pick a sound for your voice in Assign, or select a channel in the channel rack."; return; }
     let al = curAllowed();
-    if (!al && VLS.mode === "chords") { const k = detectedKey(); al = k ? VL.allowed(k.root, k.mode, null) : VL.allowed(((ev.p % 12) + 12) % 12, "major", null); }
-    const ps = VLS.mode === "chords" ? VL.chord(ev.p, al, VLS.chord) : [ev.p];
+    if (!al && VLS.chordsOn) { const k = detectedKey(); al = k ? VL.allowed(k.root, k.mode, null) : VL.allowed(((ev.p % 12) + 12) % 12, "major", null); }
+    const ps = VLS.chordsOn ? VL.chord(ev.p, al, VLS.chord) : [ev.p];
     for (const p of ps) E.keyOn(ch, p, ev.v);
     const start = E.playing && S.recArmed && S.d.mode !== "song" ? beatOf(ev.t) : null;
     vl.playing = ps.map((p) => ({ ch, p, v: ev.v, start }));
@@ -403,21 +222,31 @@ if (typeof window !== "undefined") {
     UI.renderTop(); WM.render("voicelive");
   }
 
-  var openVoiceLive = function (mode) {
-    if (mode) { VLS.mode = mode; vlSave(); }
-    WM.open("voicelive", { icon: "voicelive", title: "Voice Live", keep: true, x: Math.max(30, innerWidth / 2 - 430), y: 40, w: 860, h: 600, color: "#FF8A3D", render: renderVoiceLive,
+  var openVoiceLive = function (tab) {
+    if (tab) { VLS.tab = { beat: "triggers", melody: "play", chords: "chords" }[tab] || tab; vlSave(); }
+    WM.open("voicelive", { icon: "voicelive", title: "Voice Live", keep: true, x: Math.max(30, innerWidth / 2 - 470), y: 40, w: 940, h: 640, color: "#FF8A3D", render: renderVoiceLive,
       onClose: () => vlStop() });
     if (!vl.on) vlStart();
   };
   window.openVoiceLive = openVoiceLive;
 
-  /* ---- drawing */
+  /* ---- small pieces */
   function sel(label, value, opts, on, cls = "") {
-    const s = h("select", { "aria-label": label }, ...opts.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
+    const s = h("select", { "aria-label": label || "Choose" }, ...opts.map(([v, t]) => h("option", { value: v, selected: String(v) === String(value) }, t)));
     s.addEventListener("change", () => on(s.value));
-    return h("label", { class: "vl-field " + cls }, h("span", {}, label), s);
+    return h("label", { class: "vl-field " + cls }, label ? h("span", {}, label) : null, s);
+  }
+  function slider(label, value, on, tip, cls = "") {
+    const sl = h("input", { type: "range", min: 0, max: 1, step: 0.05, value, "aria-label": label });
+    sl.addEventListener("input", () => on(+sl.value));
+    return h("label", { class: "vl-field vl-slide " + cls, "data-tip": tip }, h("span", {}, label), sl);
+  }
+  /* the round on/off light next to a section name */
+  function dot(on, label, flip, tip) {
+    return h("button", { class: "vl-dot" + (on ? " on" : ""), "data-tip": tip, "aria-pressed": on ? "true" : "false", onclick: flip }, h("i"), label);
   }
   function chOptions(filter) { return S.d.channels.filter(filter).map((c) => [c.id, c.name]); }
+  function rerender() { vlSave(); vlMode(); WM.render("voicelive"); }
 
   /* any sound as a Voice Live sound: a file from the computer, a sound or instrument from the Browser, or a new instrument */
   const MELODIC = { track: 1, hold: 1, cut: 0, release: 0.3 }, ONESHOT = { track: 0 };
@@ -451,7 +280,7 @@ if (typeof window !== "undefined") {
     setCfg(assign.bind(null, id));
     toast(`${Song.channel(S.d, id)?.name || "Sound"} is ready in Voice Live.`);
   }
-  /* drop a sound from the Browser or a file from the computer onto a pad or the Sound field */
+  /* drop a sound from the Browser or a file from the computer onto a pad or a sound field */
   function soundDrop(el, melodic, assign) {
     el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("vl-drop"); });
     el.addEventListener("dragleave", () => el.classList.remove("vl-drop"));
@@ -464,22 +293,228 @@ if (typeof window !== "undefined") {
     });
     return el;
   }
+  /* the sound a trigger plays, or the sound the melody plays */
+  function padSoundField(id, label = "Plays") {
+    const cur = padCh(id) || "", drums = chOptions((c) => c.type === "sampler" || c.type === "synth" || c.type === "vst");
+    const asg = (nid, cf) => { (cf.pads = cf.pads || {})[id] = nid; };
+    const f = sel(label, cur, [["", "Nothing"], ...drums, ...MORE], (v) => { if (v.startsWith("__")) { $("select", f).value = cur; pickSound(false, asg, v === "__file" ? "__file" : f); } else setCfg((cf) => { (cf.pads = cf.pads || {})[id] = v || null; }); }, "vl-plays");
+    return soundDrop(f, false, asg);
+  }
+  function melodySoundField() {
+    const asg = (id, c) => { c.ch = id; }, cur = vlCfg().ch && Song.channel(S.d, vlCfg().ch) ? vlCfg().ch : "";
+    const chList = chOptions((c) => c.type !== "audio");
+    const f = sel("Your voice plays", cur, [["", `Selected channel${S.selCh && Song.channel(S.d, S.selCh) ? " · " + Song.channel(S.d, S.selCh).name : ""}`], ...chList, ...MORE],
+      (v) => { if (v.startsWith("__")) { $("select", f).value = cur; pickSound(true, asg, v === "__file" ? "__file" : f); } else setCfg((c) => { c.ch = v || null; }); });
+    f.dataset.tip = "Pick the sound your voice plays. You can also drop a sound from the Browser or a file from your computer here.";
+    return soundDrop(f, true, asg);
+  }
 
+  /* ---- triggers: add, train, rename, remove */
+  function addTrigger(kind) {
+    if (VLS.trigs.length >= VL.MAX_TRIGS) { toast(`Up to ${VL.MAX_TRIGS} sounds.`); return null; }
+    const id = kind !== "custom" && !trigOf(kind) ? kind : `${kind}${Date.now().toString(36).slice(-4)}`;
+    const used = new Set(VLS.trigs.map((t) => trigColor(t.id))), own = VL.KINDS[kind].color;
+    const color = own && !used.has(own) ? undefined : VL.COLORS.find((c) => !used.has(c)) || VL.COLORS[0];
+    VLS.trigs.push({ id, kind, name: VL.KINDS[kind].name + (id !== kind && kind !== "custom" ? " 2" : ""), color });
+    vl.model = null; syncPads();
+    return id;
+  }
+  function addMenu(anchor) {
+    Menu.at(anchor, [{ header: "Add a sound to train" }, ...Object.entries(VL.KINDS).map(([k, K]) => ({ label: K.name, color: K.color, on: () => { if (addTrigger(k)) { VLS.tab = "triggers"; rerender(); } } }))]);
+  }
+  function removeTrigger(id) {
+    VLS.trigs = VLS.trigs.filter((t) => t.id !== id); delete VLT[id]; vlTrainSave();
+    if (vl.training === id) vl.training = null;
+    vl.model = null; rerender(); syncPads();
+  }
+  async function train(id) {
+    if (vl.training === id) { vl.training = null; return rerender(); }
+    if (!vl.on) await vlStart();
+    vl.training = id; vl.trainCount = 0; rerender();
+  }
+  function padMenu(id, x, y) {
+    const n = (VLT[id] || []).length;
+    Menu.open([{ header: trigName(id) },
+      { label: vl.training === id ? "Stop training" : n ? `Add ${TRAIN_N} more takes` : "Train", on: () => train(id) },
+      { label: "Forget my takes", disabled: !n, on: () => { delete VLT[id]; vlTrainSave(); rerender(); } },
+      { label: "Settings and sound…", on: () => { VLS.tab = "triggers"; rerender(); } },
+      "-", { label: "Remove", on: () => removeTrigger(id) }], x, y);
+  }
+  function previewPad(id) {
+    vl.flash[id] = performance.now();
+    const k = trigIds().indexOf(id), ch = padCh(id);
+    if (vl.node && vl.outs[k]) vl.node.port.postMessage({ play: { i: k, v: 110 } });
+    else if (ch) { const c = Song.channel(S.d, ch); E.keyOn(ch, c?.root || 60, 110); setTimeout(() => E.keyOff(ch, c?.root || 60), 250); }
+  }
+
+  /* ================================================================== THE WINDOW */
   function renderVoiceLive(b) {
     b.innerHTML = ""; b.classList.add("vl");
-    const tools = WM.wins.voicelive.tools; tools.innerHTML = "";
-    const tab = (k, label) => h("button", { class: "vl-tab" + (VLS.mode === k ? " on" : ""), onclick: () => { allOff(); VLS.mode = k; vlSave(); vlMode(); WM.render("voicelive"); } }, label);
+    const tools = WM.wins.voicelive.tools; if (tools) tools.innerHTML = "";
     const recOn = S.recArmed && E.playing;
+    const d = vlDelay();
     b.append(h("div", { class: "vl-top" },
-      h("button", { class: "vl-power" + (vl.on ? " on" : ""), "data-tip": vl.on ? "Stop listening" : "Start listening", onclick: () => (vl.on ? vlStop() : vlStart()) }, glyphSvg("mic", "currentColor", 18), vl.on ? "Listening" : "Off"),
+      h("button", { class: "vl-power" + (vl.on ? " on" : ""), "data-tip": vl.on ? "Stop listening" : "Start listening", onclick: () => (vl.on ? vlStop() : vlStart()) }, glyphSvg("mic", "currentColor", 16), vl.on ? "Listening" : "Off"),
       levelMeter(() => Mic.level(), "lmeter vl-meter"),
-      (() => { const d = vlDelay(); return h("button", { class: "vl-lat" + (d.ms > 60 ? " slow" : ""), "data-tip": "About how long from your voice to the sound in your ears. Press to see how to lower it.", onclick: delayHelp }, `Delay ≈ ${d.ms} ms`); })(),
-      h("div", { class: "vl-tabs" }, tab("melody", "Melody"), tab("chords", "Chords"), tab("beat", "Beatbox")),
+      h("button", { class: "vl-lat" + (d.ms > 60 ? " slow" : ""), "data-tip": "About how long from your voice to the sound in your ears. Press to see how to lower it.", onclick: delayHelp }, `Delay ≈ ${d.ms} ms`),
       h("span", { class: "spacer" }),
       h("label", { class: "vl-check", "data-tip": "Hear your own voice too. Use headphones." }, h("input", { type: "checkbox", checked: !!VLS.monitor, onchange: (e) => { VLS.monitor = e.target.checked; vlSave(); if (vl.on) Mic.setMonitor(VLS.monitor, Mic.cfg().monVol); } }), "Hear my mic"),
       h("button", { class: "vl-rec" + (recOn ? " on" : ""), "data-tip": "Plays the pattern and writes what you perform into it", onclick: vlRecord }, h("i", { class: "recdot" }), recOn ? "Stop recording" : "Record into pattern")));
+    const tab = (k, label) => h("button", { class: "vl-tab" + (VLS.tab === k ? " on" : ""), role: "tab", "aria-selected": VLS.tab === k ? "true" : "false", onclick: () => { VLS.tab = k; vlSave(); WM.render("voicelive"); } }, label);
+    b.append(h("div", { class: "vl-tabs", role: "tablist" }, tab("play", "Play"), tab("triggers", "Triggers"), tab("key", "Key"), tab("chords", "Chords"), tab("assign", "Assign")));
     if (vl.err) b.append(h("div", { class: "vl-err" }, vl.err));
-    if (VLS.mode === "beat") renderBeat(b); else renderMelody(b);
+    const page = h("div", { class: "vl-page vl-p-" + VLS.tab });
+    b.append(page);
+    ({ play: renderPlay, triggers: renderTriggers, key: renderKey, chords: renderChords, assign: renderAssign }[VLS.tab] || renderPlay)(page);
+    b.append(renderBottom());
+  }
+
+  /* ---- Play: triggers, the pitch wheel and your voice, all at once */
+  function renderPlay(p) {
+    S.scopes = S.scopes || {};
+    // triggers
+    const grid = h("div", { class: "vl-tpads" });
+    for (const t of VLS.trigs) {
+      const n = (VLT[t.id] || []).length, tr = vl.training === t.id, has = padCh(t.id);
+      const pad = h("div", { class: "vl-tpad" + (tr ? " training" : "") + (has ? "" : " empty"), "data-cls": t.id, style: { "--c": trigColor(t.id) }, tabindex: 0, role: "button",
+        "data-tip": has ? "Click to hear it. Right-click to train or change it." : "Plays nothing yet: drop a sound here, or pick one in Triggers." },
+        h("span", { class: "vl-tpad-name" }, t.name),
+        tr ? h("span", { class: "vl-dots" }, ...Array.from({ length: TRAIN_N }, (_, i) => h("i", { class: i < vl.trainCount ? "on" : "" })))
+          : h("span", { class: "vl-tpad-n" }, n ? `${n} takes` : "untrained"));
+      pad.addEventListener("pointerdown", (e) => { if (e.button === 0) previewPad(t.id); });
+      pad.addEventListener("contextmenu", (e) => { e.preventDefault(); padMenu(t.id, e.clientX, e.clientY); });
+      soundDrop(pad, false, (nid, cf) => { (cf.pads = cf.pads || {})[t.id] = nid; });
+      grid.append(pad);
+    }
+    if (VLS.trigs.length < VL.MAX_TRIGS) grid.append(h("button", { class: "vl-tpad add", "data-tip": "Add a sound: bass, clap, rim, tom, crash or your own", onclick: (e) => addMenu(e.currentTarget) }, "+"));
+    const left = h("div", { class: "vl-card vl-trig" + (VLS.trig ? "" : " off") },
+      h("div", { class: "vl-card-head" }, dot(VLS.trig, "Triggers", () => { VLS.trig = !VLS.trig; rerender(); }, "Your beatbox sounds play drums")),
+      slider("Sensitivity", VLS.sens, (v) => { VLS.sens = v; vlSave(); vlMode(); }, "Higher catches softer hits; lower ignores breaths and room noise.", "mini"),
+      grid);
+    // pitch wheel
+    const wheel = h("canvas", { class: "vl-wheel", "data-tip": "Click a note on the ring to take it out of (or back into) your scale" });
+    S.scopes["vl:wheel"] = { cv: wheel, draw: drawWheel };
+    wheel.addEventListener("click", (e) => { // a note on the ring turns it on or off in your scale
+      const r = wheel.getBoundingClientRect(), x = e.clientX - r.left - r.width / 2, y = e.clientY - r.top - r.height / 2, R = Math.min(r.width, r.height) / 2 - 6;
+      if (Math.hypot(x, y) < R * 0.56 || Math.hypot(x, y) > R) return;
+      const i = ((Math.round((Math.atan2(y, x) + Math.PI / 2) / (Math.PI / 6)) % 12) + 12) % 12;
+      toggleNote(i);
+    });
+    const mid = h("div", { class: "vl-card vl-pitch" + (VLS.pitch ? "" : " off") },
+      h("div", { class: "vl-card-head" }, dot(VLS.pitch, "Pitch", () => { VLS.pitch = !VLS.pitch; allOff(); rerender(); }, "Your humming and singing play notes"),
+        h("span", { class: "muted vl-plays-name" }, (Song.channel(S.d, melodyCh())?.name) || "No sound")), wheel);
+    // your voice: input level, stickiness, and three live rings
+    const rings = h("canvas", { class: "vl-rings" });
+    S.scopes["vl:rings"] = { cv: rings, draw: drawRings };
+    const right = h("div", { class: "vl-card vl-expr" },
+      h("div", { class: "vl-card-head" }, h("b", {}, "Voice")),
+      slider("Input level", VLS.gate, (v) => { VLS.gate = v; vlSave(); vlMode(); }, "Higher hears quieter humming; lower ignores room noise. It also follows your room's own noise by itself."),
+      slider("Stickiness", VLS.steady, (v) => { VLS.steady = v; vlSave(); vlMode(); }, "Higher stays on one note through wobble and vibrato; lower follows fast runs more closely. New notes start at once either way."),
+      rings);
+    const status = h("canvas", { class: "vl-status" });
+    S.scopes["vl:status"] = { cv: status, draw: drawStatus };
+    p.append(left, mid, right, status);
+  }
+
+  /* ---- Triggers: train, name and assign each sound */
+  function renderTriggers(p) {
+    const M = model();
+    const list = h("div", { class: "vl-tlist" });
+    for (const t of VLS.trigs) {
+      const n = (VLT[t.id] || []).length, tr = vl.training === t.id, K = VL.kind(t);
+      const name = h("input", { class: "vl-tname", value: t.name, "aria-label": "Name", maxlength: 18 });
+      name.addEventListener("change", () => { t.name = name.value.trim() || K.name; vlSave(); WM.render("voicelive"); });
+      const row = h("div", { class: "vl-trow" + (tr ? " training" : ""), "data-cls": t.id, style: { "--c": trigColor(t.id) } },
+        h("span", { class: "vl-swatch", onclick: () => previewPad(t.id), "data-tip": "Hear it" }),
+        h("div", { class: "vl-tinfo" }, name, h("small", { class: "muted" }, K.hint)),
+        h("div", { class: "vl-ttakes" }, tr ? h("span", { class: "vl-dots" }, ...Array.from({ length: TRAIN_N }, (_, i) => h("i", { class: i < vl.trainCount ? "on" : "" })))
+          : h("span", { class: "muted" }, n ? `${n} take${n > 1 ? "s" : ""}` : "Not trained"),
+          M.missing.includes(t.id) && !tr ? h("small", { class: "vl-warn", "data-tip": "These takes are from an older version and can't be measured the new way. Retrain for the best results." }, "Retrain") : null),
+        padSoundField(t.id),
+        h("div", { class: "vl-tbtns" },
+          h("button", { class: "btn sm" + (tr ? " primary" : ""), "data-tip": n ? `Make the sound ${TRAIN_N} more times. More takes, in different ways and loudness, make it more accurate (up to ${TRAIN_MAX}).` : `Make the sound ${TRAIN_N} times with short pauses`,
+            onclick: () => train(t.id) }, tr ? `Listening… ${vl.trainCount}/${TRAIN_N}` : n ? `Add ${TRAIN_N}` : "Train"),
+          n ? h("button", { class: "btn sm", "data-tip": "Forget the takes of this sound", onclick: () => { delete VLT[t.id]; vlTrainSave(); rerender(); } }, "Clear") : null,
+          h("button", { class: "btn sm", "data-tip": "Remove this sound", "aria-label": "Remove", onclick: () => removeTrigger(t.id) }, "✕")));
+      list.append(row);
+    }
+    if (VLS.trigs.length < VL.MAX_TRIGS) list.append(h("button", { class: "btn vl-addrow", onclick: (e) => addMenu(e.currentTarget) }, "＋ Add a sound (bass, clap, rim, tom, crash, your own)"));
+    p.append(list);
+    const trained = M.have.length, t = M.test;
+    const howWell = trained < 2 ? "Kick, snare and hat work right away. Train your own takes for better results; a bass, an open hat or your own sounds need training."
+      : !t ? `Using your trained sounds (${trained} of ${VLS.trigs.length}). Train at least 3 takes of each to see how well they're told apart.`
+      : `Your sounds are told apart ${Math.round(t.acc * 100)}% of the time.` + (t.worst ? ` ${trigName(t.worst[0])} and ${trigName(t.worst[1])} get mixed up: make them sound more different, add takes of both, or set Response to Precise.` : "");
+    p.append(h("div", { class: "vl-ctrls" },
+      slider("Sensitivity", VLS.sens, (v) => { VLS.sens = v; vlSave(); vlMode(); }, "Higher catches softer hits; lower ignores breaths and room noise. Hits much quieter than your trained ones are ignored."),
+      sel("Response", VLS.resp, [["fast", "Fast (6 ms)"], ["bal", "Balanced (12 ms)"], ["precise", "Precise (20 ms)"]], (v) => { VLS.resp = v; vl.model = null; rerender(); }),
+      h("label", { class: "vl-check", "data-tip": "Make two sounds together (like a kick and a hat) and both play. Works once both sounds have 3 takes or more." },
+        h("input", { type: "checkbox", checked: !!VLS.both, onchange: (e) => { VLS.both = e.target.checked; rerender(); } }), "Two sounds at once"),
+      h("label", { class: "vl-check", "data-tip": "Samples play straight from the listener, the moment the sound is recognised. Turn off to play them through the full sampler (envelope and filter)." },
+        h("input", { type: "checkbox", checked: !!VLS.instant, onchange: (e) => { VLS.instant = e.target.checked; vlSave(); vlMode(); syncPads(); } }), "Instant play")));
+    p.append(h("div", { class: "vl-acc" }, howWell));
+    p.append(h("small", { class: "muted vl-foot" }, `To train: press Train, then make that sound ${TRAIN_N} times with short pauses, a little differently each time. A hummed bass you want as a drum: add Bass and train it, so it is never taken for a kick. With Pitch on, hummed notes that none of your sounds match play the melody instead.`));
+  }
+
+  /* ---- Key: the key and scale your notes snap to */
+  function toggleNote(i) { const c = curAllowed() || Array(12).fill(true); c[i] = !c[i]; VLS.custom = c; VLS.scale = "custom"; allOff(); rerender(); }
+  function renderKey(p) {
+    const dk = detectedKey();
+    const roots = h("div", { class: "vl-btngrid" }, h("button", { class: "vl-chip" + (VLS.key === "auto" ? " on" : ""), onclick: () => { VLS.key = "auto"; rerender(); } }, dk ? `Auto · ${VL.NAMES[dk.root]} ${dk.mode}` : "Auto"),
+      ...VL.NAMES.map((n, i) => h("button", { class: "vl-chip" + (String(VLS.key) === String(i) ? " on" : ""), onclick: () => { VLS.key = String(i); if (VLS.scale === "custom" || VLS.scale === "chromatic") VLS.scale = "major"; rerender(); } }, n)));
+    const scales = h("div", { class: "vl-btngrid" }, ...Object.keys(VL.SCALE_LABEL).filter((k) => k !== "custom" || VLS.scale === "custom").map((k) =>
+      h("button", { class: "vl-chip" + (VLS.scale === k ? " on" : ""), onclick: () => { VLS.scale = k; allOff(); rerender(); } }, VL.SCALE_LABEL[k])));
+    const al = curAllowed() || Array(12).fill(true);
+    const notes = h("div", { class: "vl-keys" }, ...VL.NAMES.map((n, i) => h("button", { class: "vl-key" + (al[i] ? " on" : "") + (n.includes("#") ? " sharp" : ""), onclick: () => toggleNote(i) }, n)));
+    const learn = h("button", { class: "btn sm", "data-tip": "Keeps only the notes you sang in the last while", onclick: () => {
+      const tot = vl.learnHist.reduce((a, c) => a + c, 0); if (tot < 0.5) return toast("Sing or hum your melody first, then press this.");
+      VLS.custom = vl.learnHist.map((v) => v / tot > 0.04); VLS.scale = "custom"; vl.learnHist = Array(12).fill(0); rerender(); } }, "Use the notes I sang");
+    p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Key")), roots),
+      h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Scale")), scales),
+      h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Notes you can land on"), learn), notes,
+        h("small", { class: "muted" }, "Your voice snaps to the nearest lit note. Every note: nothing is corrected. Auto finds the key from what you sing.")));
+  }
+
+  /* ---- Chords: every sung note plays a chord that fits the key */
+  function renderChords(p) {
+    const types = [["triad", "Triads"], ["seventh", "Sevenths"], ["power", "Power (5th)"], ["octave", "Octaves"]];
+    const chordNow = h("div", { class: "vl-chordnow" });
+    const upd = () => { const cur = vl.trk?.note; chordNow.textContent = cur != null ? VL.chord(cur, curAllowed(), VLS.chord).map((q) => VL.name(q)).join(" · ") : "Sing a note to see its chord"; };
+    upd(); const cv = h("canvas", { class: "vl-hidden" }); S.scopes = S.scopes || {}; S.scopes["vl:chord"] = { cv, draw: upd };
+    p.append(h("div", { class: "vl-card" },
+      h("div", { class: "vl-card-head" }, dot(VLS.chordsOn, "Chords", () => { VLS.chordsOn = !VLS.chordsOn; allOff(); rerender(); }, "Each sung note plays a chord")),
+      h("div", { class: "vl-btngrid" }, ...types.map(([k, l]) => h("button", { class: "vl-chip" + (VLS.chord === k ? " on" : ""), onclick: () => { VLS.chord = k; VLS.chordsOn = true; allOff(); rerender(); } }, l))),
+      chordNow, cv,
+      h("small", { class: "muted" }, "Chords are built from the notes of your key (Key page), so they always fit. With Every note, chords follow the key heard so far.")));
+  }
+
+  /* ---- Assign: which sound each part plays, and how it is recorded */
+  function renderAssign(p) {
+    p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Pitch")),
+      h("div", { class: "vl-row" }, melodySoundField(),
+        sel("Octave", VLS.octave, [[-2, "−2"], [-1, "−1"], [0, "As sung"], [1, "+1"], [2, "+2"]], (v) => { VLS.octave = +v; allOff(); rerender(); }))));
+    const pads = h("div", { class: "vl-assign" });
+    for (const t of VLS.trigs) pads.append(h("div", { class: "vl-arow", style: { "--c": trigColor(t.id) } }, h("span", { class: "vl-swatch" }), h("b", {}, t.name), padSoundField(t.id, "")));
+    p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Triggers")), pads));
+    p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Recording")),
+      h("div", { class: "vl-row" }, sel("Record timing", VLS.q, [[0.25, "Snap to 1/16"], [0.5, "Snap to 1/8"], [0, "Keep my feel"]], (v) => { VLS.q = +v; vlSave(); }),
+        sel("Response", VLS.resp, [["fast", "Fast (6 ms)"], ["bal", "Balanced (12 ms)"], ["precise", "Precise (20 ms)"]], (v) => { VLS.resp = v; vl.model = null; rerender(); }))));
+  }
+
+  /* ---- the strip under every page: octave, key, scale, chords and a keyboard showing what plays */
+  function renderBottom() {
+    const kb = h("canvas", { class: "vl-kb", "data-tip": "Lit keys are in your scale. Click a key to take it out or put it back." });
+    S.scopes = S.scopes || {}; S.scopes["vl:kb"] = { cv: kb, draw: drawKeyboard };
+    kb.addEventListener("click", (e) => { const r = kb.getBoundingClientRect(); const k = kbKeyAt(e.clientX - r.left, e.clientY - r.top, r.width, r.height); if (k != null) toggleNote(((k % 12) + 12) % 12); });
+    const dk = detectedKey();
+    const keyLabel = dk ? `Auto · ${VL.NAMES[dk.root]}` : "Auto";
+    return h("div", { class: "vl-bottom" },
+      h("div", { class: "vl-oct" }, h("span", {}, "Oct"), h("button", { class: "tbtn sm", "aria-label": "Octave down", onclick: () => { VLS.octave = Math.max(-2, VLS.octave - 1); allOff(); rerender(); } }, "−"),
+        h("b", {}, VLS.octave > 0 ? "+" + VLS.octave : String(VLS.octave)), h("button", { class: "tbtn sm", "aria-label": "Octave up", onclick: () => { VLS.octave = Math.min(2, VLS.octave + 1); allOff(); rerender(); } }, "+")),
+      VLS.scale === "custom" ? h("span", { class: "vl-mini muted" }, "My notes") : sel("Key", VLS.key, [["auto", keyLabel], ...VL.NAMES.map((n, i) => [String(i), n])], (v) => { VLS.key = v; rerender(); }, "inline"),
+      sel("Scale", VLS.scale, Object.keys(VL.SCALE_LABEL).filter((k) => k !== "custom" || VLS.scale === "custom").map((k) => [k, VL.SCALE_LABEL[k]]), (v) => { VLS.scale = v; allOff(); rerender(); }, "inline"),
+      dot(VLS.chordsOn, "Chords", () => { VLS.chordsOn = !VLS.chordsOn; allOff(); rerender(); }, "Each sung note plays a chord"),
+      sel("", VLS.chord, [["triad", "Triads"], ["seventh", "Sevenths"], ["power", "Power"], ["octave", "Octaves"]], (v) => { VLS.chord = v; allOff(); rerender(); }, "inline"),
+      kb);
   }
 
   /* ---- how long from your voice to your ears, part by part */
@@ -487,9 +522,10 @@ if (typeof window !== "undefined") {
     const tr = Mic.stream?.getAudioTracks?.()[0], set = tr?.getSettings?.() || {};
     const input = typeof set.latency === "number" && set.latency > 0 ? set.latency : 0.01;
     const output = (E.ctx?.baseLatency || 0) + (E.ctx?.outputLatency || 0.01);
-    const steady = VL.trackerOpts(VLS.steady);
-    const listen = VLS.mode === "beat" ? (VLS.fast ? 0.006 : 0.012) + 0.003 : ((400 + 246) / 16000) / 2 + steady.onFrames * 0.005;
-    const chId = VLS.mode === "beat" ? null : melodyCh(), vst = chId && Song.channel(S.d, chId)?.type === "vst" ? 0.02 : 0;
+    // a drum: measured for the response time, then played right there. A note: two clear readings over a short window.
+    const listenTrig = respMs() / 1000 + 0.0015 + (VLS.instant ? 0 : 0.004), listenPitch = 0.009 + 0.005;
+    const listen = VLS.pitch && !VLS.trig ? listenPitch : VLS.trig && !VLS.pitch ? listenTrig : Math.max(listenTrig, listenPitch);
+    const chId = VLS.pitch ? melodyCh() : null, vst = chId && Song.channel(S.d, chId)?.type === "vst" ? 0.02 : 0;
     return { input, output, listen, vst, ms: Math.round((input + output + listen + vst) * 1000) };
   }
   function delayHelp() {
@@ -500,148 +536,98 @@ if (typeof window !== "undefined") {
         h("li", {}, "Use wired headphones. Bluetooth headphones alone add 150 ms or more."),
         h("li", {}, "Plug the mic and the headphones into the same audio interface, with its newest driver. A USB interface is usually much faster than the computer's built-in sound."),
         h("li", {}, "In Settings › Audio, keep Latency on Lowest. In Windows sound settings, turn off audio enhancements for the mic and the speakers, and set both to 48 kHz."),
-        h("li", {}, VLS.mode === "beat" ? "Here in Beatbox, set Response to Fast (6 ms). It is a little less accurate, so train a few more takes." : "Lower Note steadiness starts notes a little sooner, but they wobble more."),
-        h("li", {}, "Built-in instruments and samples answer fastest. VST plugins go through a separate engine that adds a little delay."),
+        h("li", {}, "For drums, keep Instant play on (Triggers page) and use samples: they play straight from the listener. Response Fast (6 ms) is quickest; train a few more takes with it."),
+        h("li", {}, "Notes start as soon as your pitch is clear. Built-in instruments and samples answer fastest; VST plugins go through a separate engine that adds a little delay."),
         h("li", {}, "Turn off Hear my mic if you hear yourself twice.")));
     choose(`Delay ≈ ${d.ms} ms`, body, [{ label: "OK", value: 1, cls: "primary" }]);
   }
 
-  function renderMelody(b) {
-    const chords = VLS.mode === "chords";
-    const stage = h("div", { class: "vl-stage" });
-    const big = h("canvas", { class: "vl-dial" }), trail = h("canvas", { class: "vl-trail" });
-    stage.append(big, trail);
-    b.append(stage);
-    S.scopes = S.scopes || {};
-    S.scopes["vl:dial"] = { cv: big, draw: drawDial };
-    S.scopes["vl:trail"] = { cv: trail, draw: drawTrail };
-
-    // the notes you can land on
-    const al = curAllowed() || Array(12).fill(true), dk = detectedKey();
-    const keys = h("div", { class: "vl-keys" }, ...VL.NAMES.map((n, i) => h("button", { class: "vl-key" + (al[i] ? " on" : "") + (n.includes("#") ? " sharp" : ""), "data-pc": i,
-      "data-tip": "Turn this note on or off (makes your own scale)", onclick: () => { const c = curAllowed() || Array(12).fill(true); c[i] = !c[i]; VLS.custom = c; VLS.scale = "custom"; vlSave(); vlMode(); WM.render("voicelive"); } }, n)));
-    const learn = h("button", { class: "btn sm", "data-tip": "Keeps only the notes you sang in the last while", onclick: () => {
-      const tot = vl.learnHist.reduce((a, c) => a + c, 0); if (tot < 0.5) return toast("Sing or hum your melody first, then press this.");
-      VLS.custom = vl.learnHist.map((v) => v / tot > 0.04); VLS.scale = "custom"; vl.learnHist = Array(12).fill(0); vlSave(); vlMode(); WM.render("voicelive"); } }, "Use the notes I sang");
-    b.append(h("div", { class: "vl-row" }, keys, learn));
-
-    const keyLabel = VLS.key === "auto" ? (dk ? `Auto · ${VL.NAMES[dk.root]} ${dk.mode}` : "Auto · listening…") : VL.NAMES[+VLS.key];
-    const chList = chOptions((c) => c.type !== "audio");
-    b.append(h("div", { class: "vl-row vl-ctrls" },
-      (() => { const asg = (id, c) => { c.ch = id; }, cur = vlCfg().ch && Song.channel(S.d, vlCfg().ch) ? vlCfg().ch : "";
-        const f = sel("Sound", cur, [["", `Selected channel${S.selCh && Song.channel(S.d, S.selCh) ? " · " + Song.channel(S.d, S.selCh).name : ""}`], ...chList, ...MORE],
-          (v) => { if (v.startsWith("__")) { $("select", f).value = cur; pickSound(true, asg, v === "__file" ? "__file" : f); } else setCfg((c) => { c.ch = v || null; }); });
-        f.dataset.tip = "Pick the sound your voice plays. You can also drop a sound from the Browser or a file from your computer here.";
-        return soundDrop(f, true, asg); })(),
-      VLS.scale === "custom" ? null : sel("Key", VLS.key, [["auto", keyLabel], ...VL.NAMES.map((n, i) => [i, n])], (v) => { VLS.key = v; vlSave(); vlMode(); WM.render("voicelive"); }),
-      sel("Scale", VLS.scale, Object.keys(VL.SCALE_LABEL).filter((k) => k !== "custom" || VLS.scale === "custom").map((k) => [k, VL.SCALE_LABEL[k]]), (v) => { VLS.scale = v; vlSave(); vlMode(); WM.render("voicelive"); }),
-      sel("Octave", VLS.octave, [[-2, "−2"], [-1, "−1"], [0, "As sung"], [1, "+1"], [2, "+2"]], (v) => { VLS.octave = +v; vlSave(); allOff(); vlMode(); }),
-      chords ? sel("Chord", VLS.chord, [["triad", "Triad"], ["seventh", "Seventh"], ["power", "Power (5th)"], ["octave", "Octaves"]], (v) => { VLS.chord = v; vlSave(); }) : null,
-      sel("Record timing", VLS.q, [[0.25, "Snap to 1/16"], [0.5, "Snap to 1/8"], [0, "Keep my feel"]], (v) => { VLS.q = +v; vlSave(); }),
-      slider("Note steadiness", VLS.steady, (v) => { VLS.steady = v; vlSave(); vlMode(); }, "Higher stays on one note through wobble and vibrato; lower follows fast runs more closely"),
-      slider("Noise gate", VLS.gate, (v) => { VLS.gate = v; vlSave(); vlMode(); }, "Higher hears quieter humming; lower ignores room noise. It also follows your room's own noise by itself.")));
-    b.append(h("small", { class: "muted vl-foot" }, chords ? "Each note you sing plays a chord that fits the key. Hold notes; slide between them." : "Hum, sing or whistle. The sound follows you and stays on a note until you clearly move to the next one. Use headphones so the instrument doesn't get back into the mic."));
-  }
-
-  function slider(label, value, on, tip) {
-    const sl = h("input", { type: "range", min: 0, max: 1, step: 0.05, value, "aria-label": label });
-    sl.addEventListener("input", () => on(+sl.value));
-    return h("label", { class: "vl-field", "data-tip": tip }, h("span", {}, label), sl);
-  }
-
-  function renderBeat(b) {
-    const grid = h("div", { class: "vl-pads" });
-    const drums = chOptions((c) => c.type === "sampler" || c.type === "synth" || c.type === "vst");
-    for (const c of VL.CLASSES) {
-      const n = (VLT[c] || []).length, tr = vl.training === c, id = padCh(c);
-      const pad = h("div", { class: "vl-pad" + (tr ? " training" : ""), "data-cls": c, style: { "--c": VL.COLOR[c] } },
-        h("div", { class: "vl-pad-name" }, VL.LABEL[c]), h("div", { class: "vl-pad-hint" }, VL.HINT[c]),
-        tr ? h("div", { class: "vl-dots" }, ...Array.from({ length: TRAIN_N }, (_, i) => h("i", { class: i < vl.trainCount ? "on" : "" })))
-          : h("div", { class: "vl-takes muted" }, n ? `${n} take${n > 1 ? "s" : ""} learned` : "Not trained"),
-        (() => { const asg = (nid, cf) => { (cf.pads = cf.pads || {})[c] = nid; };
-          const f = sel("Plays", id || "", [["", "Nothing"], ...drums, ...MORE], (v) => { if (v.startsWith("__")) { $("select", f).value = id || ""; pickSound(false, asg, v === "__file" ? "__file" : f); } else setCfg((cf) => { (cf.pads = cf.pads || {})[c] = v || null; }); }, "vl-plays");
-          return f; })(),
-        h("div", { class: "vl-pad-btns" },
-          h("button", { class: "btn sm" + (tr ? " primary" : ""), "data-tip": n ? `Make the sound ${TRAIN_N} more times. More takes, in different ways and loudness, make it more accurate (up to ${TRAIN_MAX}).` : `Make the sound ${TRAIN_N} times with short pauses`,
-            onclick: async () => { if (tr) vl.training = null; else { if (!vl.on) await vlStart(); vl.training = c; vl.trainCount = 0; } vlMode(); WM.render("voicelive"); } },
-            tr ? `Listening… ${vl.trainCount}/${TRAIN_N}` : n >= TRAIN_MAX ? "Retrain" : n ? `Add ${TRAIN_N} more` : "Train"),
-          n ? h("button", { class: "btn sm", "data-tip": "Forget this sound", onclick: () => { delete VLT[c]; vlTrainSave(); vlMode(); WM.render("voicelive"); } }, "✕") : null));
-      soundDrop(pad, false, (nid, cf) => { (cf.pads = cf.pads || {})[c] = nid; });
-      pad.addEventListener("pointerdown", (e) => { if (e.target.closest("button,select")) return; vl.flash[c] = performance.now(); if (id) { const ch = Song.channel(S.d, id); E.keyOn(id, ch?.root || 60, 110); setTimeout(() => E.keyOff(id, ch?.root || 60), 250); } });
-      grid.append(pad);
-    }
-    b.append(grid);
-    const glow = h("canvas", { class: "vl-glow" });
-    S.scopes = S.scopes || {}; S.scopes["vl:pads"] = { cv: glow, draw: drawPads };
-    b.append(glow);
-    const M = model(), trained = VL.CLASSES.filter((c) => M.train[c].length >= 2).length, t = M.test;
-    const howWell = trained < 2 ? "Works right away for kick, snare and hat. Train your own sounds for better results, and to use the open hat."
-      : !t ? `Using your trained sounds (${trained} of 4). Train at least 3 takes of each for a check of how well they're told apart.`
-      : `Your sounds are told apart ${Math.round(t.acc * 100)}% of the time.` + (t.worst ? ` ${VL.LABEL[t.worst[0]]} and ${VL.LABEL[t.worst[1]]} get mixed up: make them sound more different, or add more takes of both.` : "");
-    b.append(h("div", { class: "vl-row vl-ctrls" },
-      slider("Sensitivity", VLS.sens, (v) => { VLS.sens = v; vlSave(); vlMode(); }, "Higher catches softer hits; lower ignores breaths and room noise. Hits much quieter than your trained ones are ignored."),
-      sel("Response", VLS.fast ? "fast" : "acc", [["acc", "Accurate (12 ms)"], ["fast", "Fast (6 ms)"]], (v) => { VLS.fast = v === "fast"; vlSave(); vl.model = null; vlMode(); WM.render("voicelive"); }),
-      h("label", { class: "vl-check", "data-tip": "Make two sounds together (like a kick and a hat) and both play. Works once both sounds are trained." },
-        h("input", { type: "checkbox", checked: !!VLS.both, onchange: (e) => { VLS.both = e.target.checked; vlSave(); } }), "Two sounds at once"),
-      h("span", { class: "muted vl-acc" }, howWell)));
-    b.append(h("small", { class: "muted vl-foot" }, `To train: press Train on a pad, then make that sound ${TRAIN_N} times with short pauses, a little differently each time. Add more takes any time. Sounds that match none of yours (a breath, a cough) are ignored. Drop any sound from the Browser or your computer on a pad to use it.`));
-  }
-
-  /* the big note and how in tune you are */
-  function drawDial(g, w, hh) {
-    g.clearRect(0, 0, w, hh);
-    const cx = w / 2, cy = hh / 2, r = Math.min(w, hh) / 2 - 10;
-    const t = vl.trail[vl.trail.length - 1], m = t && performance.now() - t.at < 120 ? t.m : null;
-    const al = curAllowed();
-    // ring of the 12 notes, allowed ones lit
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2 - Math.PI / 2, x = cx + Math.cos(a) * r * 0.86, y = cy + Math.sin(a) * r * 0.86;
-      const on = !al || al[i], cur = vl.trk && vl.trk.note !== null && ((vl.trk.note % 12) + 12) % 12 === i;
-      g.fillStyle = cur ? "#FF8A3D" : on ? "#ffffff30" : "#ffffff08";
-      g.beginPath(); g.arc(x, y, cur ? 13 : 10, 0, Math.PI * 2); g.fill();
-      g.fillStyle = cur ? "#14161B" : on ? "#ffffffcc" : "#ffffff40"; g.font = `${cur ? "bold " : ""}10px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(VL.NAMES[i], x, y);
-    }
-    // tuning arc: where you are between notes
-    g.lineWidth = 6; g.lineCap = "round"; g.strokeStyle = "#ffffff14"; g.beginPath(); g.arc(cx, cy, r * 0.62, Math.PI * 1.15, Math.PI * 1.85); g.stroke();
-    if (m !== null) {
-      const cents = (m - Math.round(m)) * 100, a = Math.PI * 1.5 + (cents / 50) * Math.PI * 0.35;
-      g.strokeStyle = Math.abs(cents) < 15 ? "#9BD04A" : "#E8B04B"; g.beginPath(); g.arc(cx, cy, r * 0.62, Math.min(a, Math.PI * 1.5), Math.max(a, Math.PI * 1.5)); g.stroke();
-    }
-    const playing = vl.trk && vl.trk.note !== null ? vl.trk.note : null;
-    g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillStyle = playing !== null ? "#fff" : "#ffffff40"; g.font = `600 ${Math.round(r * 0.42)}px system-ui`;
-    g.fillText(playing !== null ? VL.name(playing) : vl.on ? "—" : "Off", cx, cy - 4);
-    g.font = "12px system-ui"; g.fillStyle = "#ffffff80";
-    g.fillText(m !== null ? `you: ${VL.name(m)} ${((m - Math.round(m)) * 100 >= 0 ? "+" : "")}${Math.round((m - Math.round(m)) * 100)}¢` : vl.on ? "hum or sing" : "press Listening", cx, cy + r * 0.32);
-  }
-  /* the last 4 seconds of your pitch, with the notes you can land on as lanes */
-  function drawTrail(g, w, hh) {
-    g.fillStyle = "#0B0D11"; g.fillRect(0, 0, w, hh);
-    const now = performance.now(), pts = vl.trail.filter((p) => p.m !== null);
-    const center = pts.length ? pts.reduce((s, p) => s + p.m, 0) / pts.length : 60;
-    const lo = Math.round(center) - 9, hi = lo + 18, Y = (m) => hh - ((m - lo) / (hi - lo)) * hh, X = (at) => w - ((now - at) / 4000) * w;
-    const al = curAllowed();
-    for (let p = lo; p <= hi; p++) {
-      const pc = ((p % 12) + 12) % 12, on = !al || al[pc];
-      g.fillStyle = on ? (VL.NAMES[pc].includes("#") ? "#ffffff06" : "#ffffff0c") : "#00000000";
-      g.fillRect(28, Y(p + 0.5), w, Y(p - 0.5) - Y(p + 0.5) - 1);
-      if (on) { g.fillStyle = "#ffffff55"; g.font = "10px system-ui"; g.textAlign = "left"; g.textBaseline = "middle"; g.fillText(VL.name(p), 2, Y(p)); }
-    }
-    // played notes as bars, your voice as a line
-    g.lineWidth = 2; g.strokeStyle = "#FF8A3D"; g.beginPath(); let pen = false;
-    for (const p of vl.trail) { if (p.m === null) { pen = false; continue; } const x = X(p.at), y = Y(p.m - 12 * 0); if (!pen) { g.moveTo(x, y); pen = true; } else g.lineTo(x, y); }
-    g.stroke();
-    if (vl.trk && vl.trk.note !== null) { const y = Y(vl.trk.note - 12 * VLS.octave); g.fillStyle = "#FF8A3D55"; g.fillRect(w - 60, y - 5, 60, 10); }
-    if (!pts.length) { g.fillStyle = "#ffffff40"; g.font = "13px system-ui"; g.textAlign = "center"; g.fillText(vl.on ? "Your voice shows here as you sing" : "Press Listening to start", w / 2, hh / 2); }
-  }
-  /* pads light up on each hit */
-  function drawPads(g, w, hh) {
-    g.clearRect(0, 0, w, hh);
+  /* ================================================================== DRAWING (each frame) */
+  function glowPads() {
     const now = performance.now();
-    for (const el of $$(".vl-pad")) { const c = el.dataset.cls, a = Math.max(0, 1 - (now - (vl.flash[c] || 0)) / 260); el.style.setProperty("--glow", a.toFixed(3)); }
+    for (const el of $$(".vl-tpad[data-cls], .vl-trow[data-cls]")) { const c = el.dataset.cls, a = Math.max(0, 1 - (now - (vl.flash[c] || 0)) / 260); el.style.setProperty("--glow", a.toFixed(3)); }
+  }
+  const lastPitch = () => { const t = vl.trail[vl.trail.length - 1]; return t && performance.now() - t.at < 120 ? t.m : null; };
+  /* the ring of 12 notes: the lit ones are in your scale, the playing one glows, the inner arc shows how in tune you are */
+  function drawWheel(g, w, hh) {
+    g.clearRect(0, 0, w, hh);
+    const cx = w / 2, cy = hh / 2, R = Math.min(w, hh) / 2 - 6, r0 = R * 0.56;
+    const m = lastPitch(), al = curAllowed(), cur = vl.trk && vl.trk.note !== null ? ((vl.trk.note % 12) + 12) % 12 : null;
+    const playing = new Set(vl.playing.map((n) => ((n.p % 12) + 12) % 12));
+    for (let i = 0; i < 12; i++) {
+      const a0 = ((i - 0.5) / 12) * Math.PI * 2 - Math.PI / 2 + 0.025, a1 = ((i + 0.5) / 12) * Math.PI * 2 - Math.PI / 2 - 0.025;
+      const on = !al || al[i], isCur = cur === i, inChord = playing.has(i);
+      g.beginPath(); g.arc(cx, cy, R, a0, a1); g.arc(cx, cy, r0, a1, a0, true); g.closePath();
+      g.fillStyle = isCur ? "#FF6B5E" : inChord ? "#FF6B5E66" : on ? "#2A2D35" : "#16181D"; g.fill();
+      const am = (a0 + a1) / 2, lr = (R + r0) / 2;
+      g.fillStyle = isCur ? "#fff" : on ? "#E6E4DE" : "#ffffff30"; g.font = `${isCur ? 700 : 600} ${Math.max(9, Math.round(R * 0.11))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillText(VL.NAMES[i], cx + Math.cos(am) * lr, cy + Math.sin(am) * lr);
+    }
+    // the center: your note now and how far from it you are
+    const cg = g.createRadialGradient(cx, cy, 0, cx, cy, Math.max(1, r0 - 6)); cg.addColorStop(0, "#23252C"); cg.addColorStop(1, "#121318");
+    g.fillStyle = cg; g.beginPath(); g.arc(cx, cy, Math.max(1, r0 - 6), 0, Math.PI * 2); g.fill();
+    if (m !== null) {
+      const cents = (m - Math.round(m)) * 100, a = -Math.PI / 2 + (cents / 50) * Math.PI * 0.4;
+      g.lineWidth = 5; g.lineCap = "round"; g.strokeStyle = Math.abs(cents) < 15 ? "#9BD04A" : "#E8B04B";
+      g.beginPath(); g.arc(cx, cy, Math.max(1, r0 - 14), Math.min(a, -Math.PI / 2), Math.max(a, -Math.PI / 2) + 0.001); g.stroke();
+    }
+    g.fillStyle = cur !== null ? "#fff" : "#ffffff40"; g.font = `600 ${Math.max(10, Math.round(r0 * 0.42))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle";
+    g.fillText(cur !== null ? VL.name(vl.trk.note) : !vl.on ? "Off" : VLS.pitch ? "—" : "off", cx, cy - 2);
+    g.font = "11px system-ui"; g.fillStyle = "#ffffff80";
+    g.fillText(m !== null ? `${m - Math.round(m) >= 0 ? "+" : ""}${Math.round((m - Math.round(m)) * 100)}¢` : VLS.pitch ? "hum or sing" : "Pitch is off", cx, cy + r0 * 0.38);
+  }
+  /* three live rings: how loud your voice is, how in tune, how sure the last drum was */
+  function drawRings(g, w, hh) {
+    g.clearRect(0, 0, w, hh);
+    const m = lastPitch();
+    vl.env *= 0.94;
+    const env = Math.max(0, Math.min(1, (20 * Math.log10(Math.max(vl.env, 1e-5)) + 60) / 54));
+    const tune = m === null ? 0 : 1 - Math.min(1, Math.abs(m - Math.round(m)) * 2);
+    const lh = vl.lastHit, first = (lh?.cls || "").split("+")[0], hitA = lh ? Math.max(0, 1 - (performance.now() - (vl.flash[first] || 0)) / 600) : 0;
+    const items = [["level", env, "#FF6B5E"], ["tune", tune, "#9BD04A"], ["hit", hitA * (0.5 + (vl.hitConf || 0.5) / 2), lh ? trigColor(first) : "#2FD3B5"]];
+    const r = Math.max(6, Math.min(w / 3.4, hh / 1.3) / 2);
+    items.forEach(([label, v, col], i) => {
+      const cx = (w / 3) * (i + 0.5), cy = hh / 2;
+      g.lineWidth = Math.max(4, r * 0.22); g.lineCap = "round";
+      g.strokeStyle = "#ffffff14"; g.beginPath(); g.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 2.25); g.stroke();
+      if (v > 0.01) { g.strokeStyle = col; g.beginPath(); g.arc(cx, cy, r, Math.PI * 0.75, Math.PI * 0.75 + Math.PI * 1.5 * v); g.stroke(); }
+      g.fillStyle = "#ECEAE4"; g.font = `600 ${Math.max(9, Math.round(r * 0.36))}px system-ui`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(label, cx, cy);
+    });
+  }
+  /* the line under the Play page: what was just heard */
+  function drawStatus(g, w, hh) {
+    g.clearRect(0, 0, w, hh);
     const lh = vl.lastHit;
-    g.fillStyle = "#ffffff70"; g.font = "12px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
-    const nm = lh ? lh.cls.split("+").map((c) => VL.LABEL[c]).join(" + ") : "";
-    g.fillText(lh ? (lh.how === "ignored" ? "Last: ignored, it didn't sound like any of your trained sounds" : `Last: ${nm} · velocity ${lh.v}${lh.how === "trained" ? " · from your training" : lh.how === "training" ? " · learning" : ""}`) : vl.on ? "Beatbox into the mic" : "Press Listening to start", w / 2, hh / 2);
+    g.fillStyle = "#ffffff99"; g.font = "12px system-ui"; g.textAlign = "center"; g.textBaseline = "middle";
+    const nm = lh ? String(lh.cls).split("+").map(trigName).join(" + ") : "";
+    const txt = !vl.on ? "Press Off to start listening" : vl.training ? `Make the ${trigName(vl.training)} sound: ${vl.trainCount} of ${TRAIN_N}` : !lh ? (VLS.trig && VLS.pitch ? "Beatbox, hum or sing" : VLS.trig ? "Beatbox into the mic" : "Hum or sing") :
+      lh.how === "ignored" ? "Last: ignored, it didn't sound like any of your trained sounds" :
+      lh.how === "tonal" ? "Last: a hummed note, played as melody" :
+      `Last: ${nm} · velocity ${lh.v}${lh.how === "trained" ? " · from your training" : lh.how === "training" ? " · learning" : ""}`;
+    g.fillText(txt, w / 2, hh / 2);
+  }
+  /* two octaves around your voice; lit keys are in your scale, red keys are playing */
+  function kbRange() { const c = vl.trk?.note ?? 60; return Math.max(24, Math.min(84, Math.floor((c - 6) / 12) * 12)); }
+  function kbWhites(lo) { const ws = []; for (let p = lo; p < lo + 25; p++) if (!VL.NAMES[p % 12].includes("#")) ws.push(p); return ws; }
+  function kbKeyAt(x, y, w, hh) {
+    const lo = kbRange(), whites = kbWhites(lo), ww = w / whites.length;
+    if (y < hh * 0.6) for (let p = lo; p < lo + 25; p++) if (VL.NAMES[p % 12].includes("#")) { const i = whites.indexOf(p - 1), x0 = (i + 1) * ww - ww * 0.3; if (i >= 0 && x >= x0 && x <= x0 + ww * 0.6) return p; }
+    return whites[Math.max(0, Math.min(whites.length - 1, Math.floor(x / ww)))];
+  }
+  function drawKeyboard(g, w, hh) {
+    glowPads();
+    g.clearRect(0, 0, w, hh);
+    const lo = kbRange(), al = curAllowed(), on = new Set(vl.playing.map((n) => n.p));
+    const whites = kbWhites(lo), ww = w / whites.length;
+    whites.forEach((p, i) => {
+      const ok = !al || al[p % 12];
+      g.fillStyle = on.has(p) ? "#FF6B5E" : ok ? "#E9E7E1" : "#8E9099"; g.fillRect(i * ww + 0.5, 0, ww - 1, hh);
+      if (p % 12 === 0) { g.fillStyle = "#00000088"; g.font = "9px system-ui"; g.textAlign = "center"; g.textBaseline = "bottom"; g.fillText(VL.name(p), i * ww + ww / 2, hh - 2); }
+    });
+    for (let p = lo; p < lo + 25; p++) if (VL.NAMES[p % 12].includes("#")) {
+      const i = whites.indexOf(p - 1); if (i < 0) continue;
+      const ok = !al || al[p % 12];
+      g.fillStyle = on.has(p) ? "#FF6B5E" : ok ? "#1B1D22" : "#4A4C54"; g.fillRect((i + 1) * ww - ww * 0.3, 0, ww * 0.6, hh * 0.6);
+    }
   }
 }

@@ -98,38 +98,50 @@ class TapProcessor extends AudioWorkletProcessor {
 }
 registerProcessor("tap", TapProcessor);
 
-/* Voice live: listens to the microphone and reports, as they happen,
-   - beatbox hits: the moment a hit starts, then 6 or 12 ms later its sound (13 bands, brightness, noisiness, loudness),
-   - the sung or hummed pitch every 5 ms (YIN, de Cheveigné & Kawahara 2002).
+/* Voice live: listens to the microphone and, as it happens,
+   - beatbox hits: measures each hit 6, 12 or 20 ms after it starts (energy over 13 bands, the shape of the sound,
+     how it starts and fades, how tonal it is), decides which of your sounds it is (vlcore.js, loaded into this thread
+     first) and plays that pad's sample right here, in the same moment, so nothing waits for the page,
+   - the sung or hummed pitch every 2.5 ms (YIN, de Cheveigné & Kawahara 2002).
    Both ignore the room: they follow the background noise and only react to what stands out from it.
-   Deciding what a hit is and which note to play happens in the page (voicelive.js). */
+   The page draws, records, and plays anything that isn't a sample (instruments, plugins). */
 const VL_EDGES = [40, 90, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 14000, 20000];
+const VL_PADS = 8;
 class VoiceLiveProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
-    this.mode = "off"; this.sens = 0.5; this.gate = 0.5; this.fastResp = false; this.training = false; this.minPeak = 0;
+    this.mode = "off"; this.sens = 0.5; this.gate = 0.5; this.ms = 12; this.training = false; this.minPeak = 0;
+    this.model = null; this.pitchOn = false; this.both = true; this.instant = true;
+    this.pads = new Array(VL_PADS).fill(null); this.voices = [];
     const sr = sampleRate;
     // beatbox
     this.ring = new Float32Array(16384); this.total = 0;
     this.fast = 0; this.slow = 0; this.noise = 0.002; this.armed = true; this.hitPeak = 0; this.last = -1e9; this.pending = null;
     this.relF = Math.exp(-1 / (0.004 * sr)); this.attS = 1 - Math.exp(-1 / (0.02 * sr));
     this.nUp = 1 - Math.exp(-1 / (1.5 * sr)); this.nDown = 1 - Math.exp(-1 / (0.15 * sr));
-    this.afterAcc = Math.round(0.012 * sr); this.afterFast = Math.round(0.006 * sr);
-    this.wins = {}; this.re = new Float32Array(1024); this.im = new Float32Array(1024);
-    // pitch: low-pass, decimate to about 16 kHz
+    this.wins = {}; this.mels = {}; this.re = new Float32Array(1024); this.im = new Float32Array(1024);
+    // pitch: low-pass, decimate to about 16 kHz, a reading every 2.5 ms over a short window
     this.D = Math.max(1, Math.round(sr / 16000)); this.dsr = sr / this.D;
     this.lp = [0, 0, 0, 0]; this.lpc = VoiceLiveProcessor.lowpass(Math.min(0.45 * this.dsr, 4000) / sr);
-    this.dw = 400; this.tauMax = Math.round(this.dsr / 65); this.dring = new Float32Array(2048); this.dn = 0; this.dc = 0;
-    this.hop = Math.round(this.dsr * 0.005); this.since = 0; this.d = new Float32Array(this.tauMax + 2); this.frame = new Float32Array(this.dw + this.tauMax + 2);
+    this.dw = Math.round(this.dsr * 0.018); this.tauMax = Math.round(this.dsr / 65); this.dring = new Float32Array(2048); this.dn = 0; this.dc = 0;
+    this.hop = Math.round(this.dsr * 0.0025); this.hopMs = (this.hop / this.dsr) * 1000; this.since = 0;
+    this.d = new Float32Array(this.tauMax + 2); this.frame = new Float32Array(this.dw + this.tauMax + 2);
     this.pnoise = 0.001;
     this.port.onmessage = (e) => {
       const m = e.data || {};
       if (m.mode) this.mode = m.mode;
       if (m.sens != null) this.sens = m.sens;
       if (m.gate != null) this.gate = m.gate;
-      if (m.fast != null) this.fastResp = !!m.fast;
+      if (m.ms != null) this.ms = m.ms;
       if (m.training != null) this.training = !!m.training;
       if (m.minPeak != null) this.minPeak = m.minPeak;
+      if (m.model !== undefined) this.model = m.model;
+      if (m.pitchOn != null) this.pitchOn = !!m.pitchOn;
+      if (m.both != null) this.both = !!m.both;
+      if (m.instant != null) this.instant = !!m.instant;
+      if (m.pad) this.pads[m.pad.i] = m.pad.L ? m.pad : null; // { i, id, L, R, rate, gain, sens, cut, off }
+      if (m.clearPads) { this.pads.fill(null); this.voices = []; }
+      if (m.play) this.play(m.play.i, m.play.v, 0);
     };
   }
   static lowpass(fc) { // biquad, Butterworth
@@ -145,6 +157,23 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
     }
   }
   win(N) { if (!this.wins[N]) { const w = new Float32Array(N); for (let i = 0; i < N; i++) w[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1)); this.wins[N] = w; } return this.wins[N]; }
+  /* 24 mel-spaced bands from 40 Hz to 16 kHz, for the shape of the sound (MFCC) */
+  mel(N) {
+    if (this.mels[N]) return this.mels[N];
+    const sr = sampleRate, M = 24, hz2m = (f) => 2595 * Math.log10(1 + f / 700), m2hz = (m) => 700 * (Math.pow(10, m / 2595) - 1);
+    const lo = hz2m(40), hi = hz2m(Math.min(16000, sr / 2 - 100)), pts = [];
+    for (let i = 0; i < M + 2; i++) pts.push(m2hz(lo + ((hi - lo) * i) / (M + 1)));
+    const F = [];
+    for (let m = 0; m < M; m++) {
+      const a = pts[m], c = pts[m + 1], b = pts[m + 2], row = [];
+      for (let k = 1; k < N / 2; k++) { const f = (k * sr) / N; const w = f <= a || f >= b ? 0 : f <= c ? (f - a) / (c - a) : (b - f) / (b - c); if (w > 0) row.push(k, w); }
+      // a band narrower than one bin takes the nearest bin
+      if (!row.length) row.push(Math.max(1, Math.min(N / 2 - 1, Math.round((c * N) / sr))), 1);
+      F.push(row);
+    }
+    const dct = []; for (let k = 1; k <= 12; k++) { const r = []; for (let i = 0; i < M; i++) r.push(Math.cos((Math.PI * k * (i + 0.5)) / M) * Math.sqrt(2 / M)); dct.push(r); }
+    return (this.mels[N] = { F, dct });
+  }
   spectrum(start, N) { // power spectrum of N samples starting at absolute sample `start`
     const R = this.ring, L = R.length, w = this.win(N), re = this.re.subarray(0, N), im = this.im.subarray(0, N);
     for (let i = 0; i < N; i++) { re[i] = R[(((start + i) % L) + L) % L] * w[i]; im[i] = 0; }
@@ -154,25 +183,85 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
   }
   /* what the hit sounds like in the `after` samples after onset `o`, minus the sound of the room just before it */
   features(o, after) {
-    const sr = sampleRate, L = this.ring.length;
+    const sr = sampleRate, R = this.ring, L = R.length;
     const N = after >= 0.01 * sr ? 1024 : 512, end = o + after;
     const P = this.spectrum(end - N, N), B = this.spectrum(o - N - 32, N);
-    const bands = new Array(VL_EDGES.length - 1).fill(0);
-    let tot = 0, cen = 0, lsum = 0, cnt = 0;
+    const nb = VL_EDGES.length - 1, bands = new Array(nb).fill(0), p = new Float32Array(N / 2);
+    let tot = 0, cen = 0, lsum = 0, cnt = 0, lowMax = 0, lowSum = 0, lowN = 0;
     for (let k = 1; k < N / 2; k++) {
-      const p = Math.max(0, P[k] - B[k]), f = (k * sr) / N;
-      tot += p; cen += p * f;
-      if (f >= 200) { lsum += Math.log(p + 1e-12); cnt++; }
-      for (let b = 0; b < bands.length; b++) if (f < VL_EDGES[b + 1]) { if (f >= VL_EDGES[b] || b === 0) bands[b] += p; break; }
+      const v = Math.max(0, P[k] - B[k]), f = (k * sr) / N;
+      p[k] = v; tot += v; cen += v * f;
+      if (f >= 200) { lsum += Math.log(v + 1e-12); cnt++; }
+      if (f >= 50 && f <= 500) { lowMax = Math.max(lowMax, v); lowSum += v; lowN++; }
+      for (let b = 0; b < nb; b++) if (f < VL_EDGES[b + 1]) { if (f >= VL_EDGES[b] || b === 0) bands[b] += v; break; }
     }
     tot = tot || 1e-12;
-    for (let b = 0; b < bands.length; b++) bands[b] /= tot;
+    for (let b = 0; b < nb; b++) bands[b] /= tot;
     let low = 0, lmid = 0, mid = 0, high = 0;
-    for (let b = 0; b < bands.length; b++) { const f = VL_EDGES[b]; if (f < 250) low += bands[b]; else if (f < 1000) lmid += bands[b]; else if (f < 4000) mid += bands[b]; else high += bands[b]; }
+    for (let b = 0; b < nb; b++) { const f = VL_EDGES[b]; if (f < 250) low += bands[b]; else if (f < 1000) lmid += bands[b]; else if (f < 4000) mid += bands[b]; else high += bands[b]; }
+    // where 85% of the energy lies below
+    let acc = 0, roll = 0; for (let k = 1; k < N / 2; k++) { acc += p[k]; if (acc >= 0.85 * tot) { roll = (k * sr) / N; break; } }
+    // the shape of the sound: log energy in 24 mel bands, turned into 12 numbers (MFCC 1 to 12)
+    const { F, dct } = this.mel(N), lm = new Array(F.length);
+    for (let m = 0; m < F.length; m++) { const r = F[m]; let e = 0; for (let j = 0; j < r.length; j += 2) e += p[r[j]] * r[j + 1]; lm[m] = 10 * Math.log10(e / tot + 1e-5); }
+    const mfcc = dct.map((row) => { let c = 0; for (let i = 0; i < row.length; i++) c += row[i] * lm[i]; return +c.toFixed(3); });
+    // loudness, start, noisiness, and how the sound moves in time
     let peak = 0, z = 0, prev = 0, at = 0;
-    for (let i = 0; i < after; i++) { const v = this.ring[(o + i) % L], a = Math.abs(v); if (a > peak) { peak = a; at = i; } if (i && (v >= 0) !== (prev >= 0)) z++; prev = v; }
+    const e3 = [0, 0, 0], third = after / 3, lpA = 1 - Math.exp((-2 * Math.PI * 250) / sr);
+    let y = 0, le1 = 0, le2 = 0;
+    for (let i = 0; i < after; i++) {
+      const v = R[(o + i) % L], a = Math.abs(v);
+      if (a > peak) { peak = a; at = i; }
+      if (i && (v >= 0) !== (prev >= 0)) z++; prev = v;
+      e3[Math.min(2, Math.floor(i / third))] += v * v;
+      y += (v - y) * lpA; if (i < after / 2) le1 += y * y; else le2 += y * y;
+    }
+    const et = e3[0] + e3[1] + e3[2] || 1e-12, env = e3.map((v) => +(v / et).toFixed(4));
+    const lowDecay = Math.max(-2, Math.min(1, Math.log10((le2 + 1e-10) / (le1 + 1e-10)) / 2));
+    // how tonal: the strongest repeat of the waveform (normalized autocorrelation, at about 8 kHz)
+    const Dd = Math.max(1, Math.round(sr / 8000)), n = Math.floor(after / Dd), xs = new Float32Array(n);
+    for (let i = 0; i < n; i++) { let s = 0; for (let j = 0; j < Dd; j++) s += R[(o + i * Dd + j) % L]; xs[i] = s / Dd; }
+    let period = 0;
+    const lmin = Math.max(2, Math.round(sr / Dd / 700)), lmax = Math.floor(n / 2);
+    for (let lag = lmin; lag <= lmax; lag++) {
+      let xy = 0, xx = 0, yy = 0;
+      for (let i = 0; i + lag < n; i++) { xy += xs[i] * xs[i + lag]; xx += xs[i] * xs[i]; yy += xs[i + lag] * xs[i + lag]; }
+      const r = xy / Math.sqrt(xx * yy + 1e-12); if (r > period) period = r;
+    }
     const flat = cnt ? Math.exp(lsum / cnt) / (tot / (N / 2) + 1e-12) : 0;
-    return { bands, low, lmid, mid, high, cen: cen / tot, zcr: z / after, flat: Math.min(1, flat), rise: at / after, peak, ms: Math.round((after / sr) * 1000) };
+    const peaky = lowN && lowSum > 0.05 * tot ? Math.max(0, Math.min(1, Math.log10(lowMax / (lowSum / lowN) + 1e-9) / 1.2)) : 0;
+    return { bands, low, lmid, mid, high, cen: cen / tot, zcr: z / after, flat: Math.min(1, flat), rise: at / after, peak, ms: Math.round((after / sr) * 1000),
+      mfcc, roll, env, lowDecay: +lowDecay.toFixed(4), period: +Math.max(0, period).toFixed(4), peaky: +peaky.toFixed(4) };
+  }
+  /* play pad i's sample now, `at` samples into this block */
+  play(i, vel, at) {
+    const pad = this.pads[i]; if (!pad) return;
+    if (pad.cut !== false) for (const v of this.voices) if (v.i === i && !v.fade) v.fade = 64;
+    const g = Math.pow(Math.max(1, vel) / 127, pad.sens ?? 1) * (pad.gain ?? 1);
+    this.voices.push({ i, pos: (pad.off || 0) - at * pad.rate, g, fade: 0, fadeN: 64 });
+    if (this.voices.length > 24) this.voices.shift();
+  }
+  render(outputs) {
+    if (!this.voices.length) return;
+    for (let k = this.voices.length - 1; k >= 0; k--) {
+      const v = this.voices[k], pad = this.pads[v.i], out = outputs[v.i];
+      if (!pad || !out || !out.length) { this.voices.splice(k, 1); continue; }
+      const oL = out[0], oR = out[1] || out[0], n = oL.length, L = pad.L, Rr = pad.R || pad.L, len = L.length;
+      let done = false;
+      for (let j = 0; j < n; j++) {
+        const pos = v.pos; v.pos += pad.rate;
+        if (pos < 0) continue;
+        const i0 = pos | 0; if (i0 + 1 >= len) { done = true; break; }
+        const fr = pos - i0;
+        let g = v.g;
+        if (v.fade) { g *= v.fade / v.fadeN; if (--v.fade <= 0) { done = true; break; } }
+        // a short fade-in so a sample that doesn't start at zero doesn't click
+        if (pos < 32) g *= pos / 32;
+        oL[j] += (L[i0] + (L[i0 + 1] - L[i0]) * fr) * g;
+        oR[j] += (Rr[i0] + (Rr[i0 + 1] - Rr[i0]) * fr) * g;
+      }
+      if (done) this.voices.splice(k, 1);
+    }
   }
   beat(x) {
     const sr = sampleRate, R = this.ring, L = R.length;
@@ -180,7 +269,7 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
     const s = this.sens, ratio = 3.2 - 1.6 * s, refr = Math.round(0.06 * sr);
     let floor = Math.max(0.2 * Math.pow(0.05, s), this.noise * (6 - 3 * s));
     if (this.minPeak && !this.training) floor = Math.max(floor, this.minPeak * (1.5 - 1.2 * s));
-    const after = this.training ? this.afterAcc : this.fastResp ? this.afterFast : this.afterAcc;
+    const after = Math.round(((this.training ? 20 : this.ms) / 1000) * sr);
     for (let i = 0; i < x.length; i++) {
       const v = x[i], a = Math.abs(v), n = this.total + i;
       R[n % L] = v;
@@ -191,15 +280,26 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (this.armed && !this.pending && n > 0.08 * sr && n - this.last > refr && this.fast > floor && this.fast > ratio * (this.slow + 1e-4)) {
         this.armed = false; this.last = n; this.hitPeak = this.fast;
         this.pending = { o: n, t: currentTime + i / sr, after };
-        this.port.postMessage({ type: "onset", t: this.pending.t });
       }
       if (this.pending && n - this.pending.o >= this.pending.after) {
-        const p = this.pending, f = this.features(p.o, p.after);
-        // when learning, also measure the hit the fast way, so either response setting can use the training
-        const msg = { type: "hit", t: p.t, f, at: currentTime };
-        if (this.training) msg.fFast = this.features(p.o, this.afterFast);
-        this.port.postMessage(msg);
+        const p = this.pending;
         this.pending = null;
+        if (this.training) {
+          // when learning, measure the hit at every response time, so any setting can use the training
+          const f20 = this.features(p.o, after), f12 = this.features(p.o, Math.round(0.012 * sr)), f6 = this.features(p.o, Math.round(0.006 * sr));
+          this.port.postMessage({ type: "hit", t: p.t, train: { f6, f12, f20 }, f: f12, at: currentTime });
+          continue;
+        }
+        const f = this.features(p.o, p.after);
+        let r = null; const played = [];
+        if (this.model) {
+          r = VL.decide(f, this.model, { pitch: this.pitchOn, both: this.both });
+          if (this.instant) for (const id of r.hits) {
+            const k = this.model.ids.indexOf(id);
+            if (k >= 0 && this.pads[k]) { this.play(k, VL.velocity(f.peak), i); played.push(id); }
+          }
+        }
+        this.port.postMessage({ type: "hit", t: p.t, f, r, played, at: currentTime });
       }
     }
   }
@@ -211,46 +311,52 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (++this.dc < this.D) continue;
       this.dc = 0; dr[this.dn++ % DL] = y;
       if (++this.since < this.hop || this.dn < this.dw + this.tauMax) continue;
-      this.since = 0; this.yin();
+      this.since = 0; this.yin(currentTime + i / sampleRate);
     }
   }
-  yin() {
-    const W = this.dw, T = this.tauMax, F = this.frame, dr = this.dring, DL = dr.length, start = this.dn - (W + T);
+  yin(t) {
+    const W = this.dw, T = this.tauMax, F = this.frame, dr = this.dring, DL = dr.length, start = this.dn - (W + T), dt = this.hopMs;
     for (let i = 0; i < W + T; i++) F[i] = dr[(start + i) % DL];
+    // loudness of the newest part only, so a note is heard the moment it starts
     let e = 0; for (let i = T; i < W + T; i++) e += F[i] * F[i];
-    const rms = Math.sqrt(e / W), t = currentTime;
+    const rms = Math.sqrt(e / W);
     // noise gate: a fixed level from the slider, and always clearly above the room's own noise
     const gate = Math.max(0.03 * Math.pow(0.06, this.gate), this.pnoise * (5 - 2.5 * this.gate));
     if (rms < gate) {
-      this.pnoise += (rms - this.pnoise) * (rms < this.pnoise ? 0.2 : 0.004);
-      this.port.postMessage({ type: "pitch", t, f: 0, conf: 0, rms, gate }); return;
+      this.pnoise += (rms - this.pnoise) * (rms < this.pnoise ? 0.1 : 0.002);
+      this.port.postMessage({ type: "pitch", t, f: 0, conf: 0, rms, gate, dt }); return;
     }
+    // compare the newest W samples with the ones before them (looking back), so the reading is about now
     const d = this.d; d[0] = 1; let run = 0, best = -1, bv = 1;
-    const tmin = Math.round(this.dsr / 1100);
+    const tmin = Math.round(this.dsr / 1100), base = T;
     for (let tau = 1; tau <= T; tau++) {
-      let sum = 0; for (let i = 0; i < W; i++) { const df = F[i] - F[i + tau]; sum += df * df; }
+      let sum = 0; for (let i = 0; i < W; i++) { const df = F[base + i] - F[base + i - tau]; sum += df * df; }
       run += sum; d[tau] = run > 0 ? (sum * tau) / run : 1;
     }
     for (let tau = tmin; tau < T; tau++) {
       if (d[tau] < 0.12) { while (tau + 1 < T && d[tau + 1] < d[tau]) tau++; best = tau; bv = d[tau]; break; }
       if (d[tau] < bv) { bv = d[tau]; best = tau; }
     }
-    if (best < 1 || bv > 0.3) { this.port.postMessage({ type: "pitch", t, f: 0, conf: 1 - bv, rms, gate }); return; }
+    if (best < 1 || bv > 0.3) { this.port.postMessage({ type: "pitch", t, f: 0, conf: 1 - bv, rms, gate, dt }); return; }
     const a = d[best - 1], b = d[best], cc = d[best + 1] ?? b, den = a - 2 * b + cc;
     const tau = best + (den ? (0.5 * (a - cc)) / den : 0);
-    this.port.postMessage({ type: "pitch", t, f: this.dsr / tau, conf: 1 - bv, rms, gate });
+    this.port.postMessage({ type: "pitch", t, f: this.dsr / tau, conf: 1 - bv, rms, gate, dt });
   }
-  process(inputs) {
+  process(inputs, outputs) {
     const inp = inputs[0];
-    if (!inp || !inp.length || this.mode === "off") return true;
-    const L = inp[0], R = inp[1] || inp[0], n = L.length, x = new Float32Array(n);
-    for (let i = 0; i < n; i++) x[i] = (L[i] + R[i]) * 0.5;
-    if (this.mode === "beat") this.beat(x); else this.pitch(x);
-    this.total += n;
+    if (inp && inp.length && this.mode !== "off") {
+      const L = inp[0], R = inp[1] || inp[0], n = L.length, x = new Float32Array(n);
+      for (let i = 0; i < n; i++) x[i] = (L[i] + R[i]) * 0.5;
+      if (this.mode === "beat" || this.mode === "both") this.beat(x);
+      if (this.mode === "pitch" || this.mode === "both") this.pitch(x);
+      this.total += n;
+    }
+    this.render(outputs);
     return true;
   }
 }
 registerProcessor("voicelive", VoiceLiveProcessor);
+
 
 // ---------------------------------------------------------------------------
 // Pitch correction (autotune) and plain pitch shifting.
