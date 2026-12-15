@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Musi-Co"
-!define VERSION "0.5.0"
+!define VERSION "0.6.0"
 !define PUBLISHER "Musi-Co contributors"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musi-Co"
 
