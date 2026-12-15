@@ -26,7 +26,7 @@ input[type=range]{height:auto;box-shadow:none;border:0;background:none;padding:0
 input[type=checkbox],input[type=radio]{height:15px;width:15px;accent-color:var(--accent);box-shadow:none}
 input[type=color]{width:34px;padding:2px}
 select option{background:var(--panel);color:var(--text)}
-.muted{color:var(--muted)}.ok{color:var(--pulse);font-weight:600}.warn{color:var(--amber);font-weight:600}.spacer{flex:1}.grow{flex:1;min-width:0}
+.muted{color:var(--muted)}.ok{color:var(--pulse);font-weight:600}.warn{color:var(--amber);font-weight:600}.bad{color:var(--red,#ff5a5a);font-weight:600}.spacer{flex:1}.grow{flex:1;min-width:0}
 .sel{user-select:text}.ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:300px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row.end{justify-content:flex-end}.row.nowrap{flex-wrap:nowrap}
 .col{display:flex;flex-direction:column;gap:10px}.pad{padding:14px}
@@ -325,6 +325,7 @@ canvas.meter{width:9px;height:150px;flex:none;border-radius:2px;border:1px solid
 .sug div{flex:1;display:flex;flex-direction:column;gap:2px}.sug small{color:var(--muted)}
 .stat{display:grid;grid-template-columns:1fr 1fr;gap:8px;font-family:var(--mono)}
 .stat div{padding:8px 10px;border-radius:7px;background:var(--sink)}.stat small{display:block;font-size:9px;color:var(--dim)}.stat b{font-size:17px;font-weight:500}
+.card.bad{border-color:var(--red,#ff5a5a)}.card.bad .log{max-height:200px}
 .log{font:10.5px/1.4 var(--mono);color:var(--muted);white-space:pre-wrap;max-height:130px;overflow:auto;background:var(--sink);border-radius:6px;padding:8px;margin:0;user-select:text}
 .settings{display:flex;height:100%}
 .settings nav{width:190px;flex:none;display:flex;flex-direction:column;gap:2px;padding:10px;border-right:1px solid var(--line);background:var(--bg-2);overflow:auto}

@@ -47,25 +47,70 @@ async function renderCopilot(body) {
   else if (S.cp === "mix") inner.append(mixView());
   else inner.append(masterView());
 }
+/* A short check of the computer for the AI engine: GPU seen by PyTorch, VRAM, free memory, disk. */
+async function diagCard(st) {
+  const card = h("div", { class: "card diag" });
+  const gb = (b) => (b / 2 ** 30).toFixed(1) + " GB";
+  const fill = (d) => {
+    card.innerHTML = "";
+    const t = d.torch || {}, nv = (d.nvidia || [])[0];
+    const gpu = t.cuda ? `${t.gpu} · ${gb(t.vram_total)} VRAM, ${gb(t.vram_free)} free` : nv ? `${nv.name} (not used by PyTorch)` : "No NVIDIA GPU found";
+    const warn = d.warnings || [];
+    card.append(h("div", { class: "row" }, h("b", { class: "grow" }, warn.length ? "Check of your computer" : "Your computer is ready"),
+      h("button", { class: "btn sm", onclick: () => load(1) }, "Check again")),
+      h("small", { class: t.cuda ? "ok" : "bad" }, "GPU: " + gpu + (t.torch ? ` · PyTorch ${t.torch}` : "")),
+      h("small", { class: "muted" }, `Memory: ${gb(d.ram_free)} free of ${gb(d.ram_total)}` + (nv ? ` · GPU in use now ${nv.util}%, ${gb(nv.vram_used)} used` : "")),
+      ...warn.map((w) => h("small", { class: "bad" }, "• " + w)));
+    if (t.error || (t.torch && !t.cuda && nv)) card.append(h("button", { class: "btn", onclick: () => trackJob(api("POST", "/api/ai/engine/repair"), "Repairing AI engine", () => WM.render("copilot"), () => WM.render("copilot")) }, "Repair engine (reinstall PyTorch for NVIDIA)"));
+  };
+  const load = async (fresh) => {
+    card.innerHTML = "";
+    card.append(h("small", { class: "muted" }, "Checking your GPU and memory…"));
+    try { const d = await api("GET", "/api/ai/engine/diagnose" + (fresh ? "?fresh=1" : "")); S.aiDiag = d; fill(d); }
+    catch (e) { card.innerHTML = ""; card.append(h("small", { class: "bad" }, "The check failed: " + e.message)); }
+  };
+  if (S.aiDiag && !st.starting) fill(S.aiDiag); else if (st.diag) fill(st.diag); else load(0);
+  return card;
+}
 async function genView() {
   const wrap = h("div", { class: "col" });
   if (S.components && !S.components.full) { wrap.append(h("div", { class: "card" }, h("b", {}, "AI needs the audio components"), h("button", { class: "btn primary", onclick: openComponents }, "Install components"))); return wrap; }
   let st;
   try { st = await api("GET", "/api/ai/engine"); } catch (e) { st = { installed: false }; }
+  const again = (ms) => setTimeout(() => WM.isOpen("copilot") && S.cp === "gen" && WM.render("copilot"), ms);
+  const logBox = (n = 8) => st.log ? h("pre", { class: "log" }, st.log.split("\n").filter((l) => l.trim()).slice(-n).join("\n")) : null;
+  if (st.busy) {
+    wrap.append(h("div", { class: "card" }, h("b", {}, { models: "Downloading the AI models…", repair: "Repairing the AI engine…" }[st.busy] || "Installing the AI engine…"),
+      h("p", { class: "muted" }, "The progress is in the box at the bottom right. You can keep working meanwhile.")));
+    again(4000);
+    return wrap;
+  }
   if (!st.installed) {
     wrap.append(h("div", { class: "card" }, h("b", {}, "Install the AI music engine"),
-      h("p", { class: "muted" }, "Musi-Co uses ACE-Step 1.5 (MIT) to make music on your own GPU. The first install downloads PyTorch and the engine (several GB); models download on first start."),
-      h("button", { class: "btn primary", onclick: () => trackJob(api("POST", "/api/ai/engine/install"), "Installing AI engine", () => WM.render("copilot")) }, "Install AI engine")));
+      h("p", { class: "muted" }, "Musi-Co uses ACE-Step 1.5 (MIT) to make music on your own NVIDIA GPU. It downloads PyTorch and the engine, then the models (about 15 GB in all, once)."),
+      h("button", { class: "btn primary", onclick: () => trackJob(api("POST", "/api/ai/engine/install"), "Installing AI engine", () => WM.render("copilot"), () => WM.render("copilot")) }, "Install AI engine")));
+    return wrap;
+  }
+  wrap.append(await diagCard(st));
+  if (!st.models_ready) {
+    wrap.append(h("div", { class: "card" }, h("b", {}, "Download the AI models"),
+      h("p", { class: "muted" }, "About 10 GB, once. The bar shows the size, speed and time left; if it stops, press again and it goes on where it stopped."),
+      h("button", { class: "btn primary", onclick: () => { trackJob(api("POST", "/api/ai/engine/models"), "Downloading AI models", () => WM.render("copilot"), () => WM.render("copilot")); again(800); } }, "Download models")));
     return wrap;
   }
   if (!st.running) {
-    wrap.append(h("div", { class: "card" }, h("b", {}, st.starting ? "Starting the engine…" : "AI engine installed"),
-      h("p", { class: "muted" }, st.starting ? "The first start downloads the ACE-Step models (a few GB)." : "Start it when you want to generate. It uses GPU memory while running."),
-      st.starting ? null : h("button", { class: "btn primary", onclick: async () => { try { await api("POST", "/api/ai/engine/start"); } catch (e) { toast(e.message, true); } WM.render("copilot"); } }, "Start engine"),
-      st.log ? h("pre", { class: "log" }, st.log.split("\n").slice(-8).join("\n")) : null));
-    if (st.starting) setTimeout(() => WM.isOpen("copilot") && S.cp === "gen" && WM.render("copilot"), 3000);
+    const title = st.starting ? "Loading the models into memory…" : st.crashed ? `The engine closed (code ${st.exit_code})` : "AI engine installed";
+    const note = st.starting ? "This takes one to a few minutes. Generate appears here when the engine is ready."
+      : st.crashed ? "Most often memory ran out. Close other big apps, then start it again. The last lines of its log are below."
+      : "Start it when you want to generate. It uses GPU and system memory while running.";
+    wrap.append(h("div", { class: "card" + (st.crashed ? " bad" : "") }, h("b", {}, title), h("p", { class: "muted" }, note),
+      st.starting ? null : h("button", { class: "btn primary", onclick: async () => { try { await api("POST", "/api/ai/engine/start"); } catch (e) { toast(e.message, true); } WM.render("copilot"); } }, st.crashed ? "Start again" : "Start engine"),
+      (st.starting || st.crashed) ? logBox() : null));
+    if (st.starting) again(3000);
     return wrap;
   }
+  if (S.genErr) wrap.append(h("div", { class: "card bad" }, h("div", { class: "row" }, h("b", { class: "grow" }, "The last generation stopped"), h("button", { class: "btn sm", onclick: () => { S.genErr = null; WM.render("copilot"); } }, "×")),
+    h("pre", { class: "log" }, S.genErr)));
   const g = S.gen = S.gen || { prompt: "Dark trap beat, oud melody, heavy 808, room for vocals", inst: true, lyrics: "", dur: 60, key: "", lang: "en" };
   const prompt = h("textarea", { rows: 4, "aria-label": "Describe the music" }, g.prompt);
   const inst = h("input", { type: "checkbox", checked: g.inst });
@@ -82,7 +127,9 @@ async function genView() {
     h("button", { class: "btn primary", onclick: async () => {
       Object.assign(g, { prompt: prompt.value, inst: inst.checked, lyrics: lyr.value, dur: +dur.value, key: key.value, lang: lang.value });
       await flush();
-      trackJob(api("POST", "/api/ai/generate", { prompt: g.prompt, lyrics: g.lyrics, instrumental: g.inst, duration: g.dur, key: g.key, language: g.lang, start_beat: 0 }), "Generating music", () => pull(true));
+      S.genErr = null;
+      trackJob(api("POST", "/api/ai/generate", { prompt: g.prompt, lyrics: g.lyrics, instrumental: g.inst, duration: g.dur, key: g.key, language: g.lang, start_beat: 0 }), "Generating music", () => pull(true),
+        (err) => { S.genErr = err; WM.isOpen("copilot") && WM.render("copilot"); });
     } }, "Generate"),
     h("button", { class: "btn", onclick: async () => { await api("POST", "/api/ai/engine/stop"); WM.render("copilot"); } }, "Stop engine (free GPU memory)"));
   return wrap;

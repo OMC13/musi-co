@@ -835,6 +835,23 @@ def ai_engine_install():
     return {"job": jobs.start("ai-install", ai.ace_install)}
 
 
+@app.post("/api/ai/engine/repair")
+def ai_engine_repair():
+    return {"job": jobs.start("ai-repair", ai.ace_install, True)}
+
+
+@app.post("/api/ai/engine/models")
+def ai_engine_models():
+    return {"job": jobs.start("ai-models", ai.ace_prepare_models)}
+
+
+@app.get("/api/ai/engine/diagnose")
+def ai_engine_diagnose(fresh: int = 0):
+    if not fresh and ai._last_diag and time.time() - ai._last_diag.get("time", 0) < 600:
+        return ai._last_diag
+    return ai.ace_diagnose()
+
+
 @app.post("/api/ai/engine/start")
 def ai_engine_start():
     return ai.ace_start()

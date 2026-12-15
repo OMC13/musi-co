@@ -203,10 +203,34 @@ def finish_export(job, folder, name: str, wav: str, master: bool, target_lufs: f
 
 
 # ================================================================ ACE-Step engine
+# Musi-Co runs ACE-Step's own API server as a child process and talks to it over HTTP.
+# What can go wrong on a normal laptop, and what this section does about it:
+#  - the models (about 10 GB) are downloaded once, as their own step with a real progress bar,
+#    never hidden inside "Generating..." (ACE-Step would otherwise fetch them silently on the first request);
+#  - the server is started with the models loaded right away, so Generate only runs when the engine is ready;
+#  - the 5 Hz language model is off by default (Musi-Co never asks it to "think"), which saves memory;
+#  - the server is started from the engine's own Python (no "uv run", which re-syncs and can wait on uv's lock),
+#    and stopped with its whole process tree, so Stop really frees the GPU and system memory;
+#  - generation shows the engine's own stage and progress, notices when the engine dies or stops moving,
+#    and says why instead of leaving the bar stuck;
+#  - a check of the computer (NVIDIA GPU seen by PyTorch, VRAM, free memory, disk) is one click away.
 ACE_DIR = ENGINES / "ACE-Step-1.5"
 ACE_ZIP = "https://codeload.github.com/ACE-Step/ACE-Step-1.5/zip/refs/heads/main"
-_ace_proc: subprocess.Popen | None = None
+ACE_CKPT = ACE_DIR / "checkpoints"
+ACE_MAIN_REPO = "ACE-Step/Ace-Step1.5"
+ACE_COMPONENTS = ("acestep-v15-turbo", "vae", "Qwen3-Embedding-0.6B", "acestep-5Hz-lm-1.7B")
+_WEIGHT_FILES = ("model.safetensors", "model.safetensors.index.json", "pytorch_model.bin", "pytorch_model.bin.index.json",
+                 "diffusion_pytorch_model.safetensors", "diffusion_pytorch_model.safetensors.index.json",
+                 "diffusion_pytorch_model.bin", "diffusion_pytorch_model.bin.index.json")
+ACE_MODELS_GB = 10.0          # rough size of ACE-Step/Ace-Step1.5 when the hub cannot be asked
 ACE_LOG = LOGS / "ace-step.log"
+STALL_SECONDS = 420           # no progress, no new log line, for this long = the engine is stuck
+_ace_proc: subprocess.Popen | None = None
+_ace_log_fh = None
+_ace_busy: str | None = None  # "install", "models" or "repair" while one of them runs
+_ace_lock = threading.Lock()
+_last_diag: dict | None = None
+_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
 def ace_port() -> int:
@@ -217,96 +241,479 @@ def ace_url(path: str) -> str:
     return f"http://127.0.0.1:{ace_port()}{path}"
 
 
+def _venv_python() -> Path | None:
+    for p in (ACE_DIR / ".venv" / "Scripts" / "python.exe", ACE_DIR / ".venv" / "bin" / "python"):
+        if p.exists():
+            return p
+    return None
+
+
+def ace_models_ready() -> bool:
+    """Same test ACE-Step makes before it decides to download the main model again."""
+    return all(any((ACE_CKPT / c / f).exists() for f in _WEIGHT_FILES) for c in ACE_COMPONENTS)
+
+
+def _log_tail(chars: int = 1500) -> str:
+    try:
+        return ACE_LOG.read_text("utf-8", errors="ignore")[-chars:] if ACE_LOG.exists() else ""
+    except Exception:
+        return ""
+
+
+def _log_size() -> int:
+    try:
+        return ACE_LOG.stat().st_size
+    except Exception:
+        return 0
+
+
+def _last_lines(n: int = 6) -> str:
+    lines = [l for l in _log_tail(4000).splitlines() if l.strip()]
+    return "\n".join(lines[-n:])
+
+
+def _health() -> dict | None:
+    try:
+        r = httpx.get(ace_url("/health"), timeout=1.5)
+        if r.status_code != 200:
+            return None
+        j = r.json()
+        return j.get("data") if isinstance(j, dict) and isinstance(j.get("data"), dict) else (j if isinstance(j, dict) else {})
+    except Exception:
+        return None
+
+
 def ace_status() -> dict:
     installed = (ACE_DIR / "pyproject.toml").exists() and (ACE_DIR / ".venv").exists()
-    running = False
-    try:
-        running = httpx.get(ace_url("/health"), timeout=1.5).status_code == 200
-    except Exception:
-        pass
-    starting = _ace_proc is not None and _ace_proc.poll() is None and not running
-    tail = ""
-    if ACE_LOG.exists():
-        try:
-            tail = ACE_LOG.read_text("utf-8", errors="ignore")[-1500:]
-        except Exception:
-            pass
-    return {"installed": installed, "running": running, "starting": starting, "log": tail,
-            "folder": str(ACE_DIR), "uv": bool(find_uv())}
+    h = _health()
+    running = h is not None
+    alive = _ace_proc is not None and _ace_proc.poll() is None
+    crashed = _ace_proc is not None and not alive and not running
+    return {"installed": installed, "running": running, "starting": alive and not running,
+            "crashed": crashed, "exit_code": _ace_proc.returncode if crashed else None,
+            "models_ready": ace_models_ready(), "busy": _ace_busy,
+            "models_loaded": bool(h.get("models_initialized", True)) if h else False,
+            "log": _log_tail(), "folder": str(ACE_DIR), "uv": bool(find_uv()), "diag": _last_diag}
 
 
-def ace_install(job) -> dict:
-    uv = find_uv()
-    if not uv:
-        raise RuntimeError("uv was not found. Reinstall Musi-Co.")
-    if not (ACE_DIR / "pyproject.toml").exists():
-        z = DOWNLOADS / "ace-step.zip"
-        job.update(0.01, "Downloading ACE-Step code")
-        with httpx.stream("GET", ACE_ZIP, follow_redirects=True, timeout=None) as r:
-            r.raise_for_status()
-            with open(z, "wb") as f:
-                for ch in r.iter_bytes(1 << 16):
-                    f.write(ch)
-        tmp = ENGINES / "_ace_tmp"
-        shutil.rmtree(tmp, ignore_errors=True)
-        with zipfile.ZipFile(z) as zz:
-            zz.extractall(tmp)
-        inner = next(tmp.iterdir())
-        shutil.rmtree(ACE_DIR, ignore_errors=True)
-        shutil.move(str(inner), str(ACE_DIR))
-        shutil.rmtree(tmp, ignore_errors=True)
-        z.unlink(missing_ok=True)
-    job.update(0.1, "Installing PyTorch and ACE-Step (several GB, this takes a while)")
-    with open(ACE_LOG, "w", encoding="utf-8") as log:
-        p = subprocess.Popen([uv, "sync"], cwd=ACE_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+class _Busy:
+    def __init__(self, what: str):
+        self.what = what
+
+    def __enter__(self):
+        global _ace_busy
+        with _ace_lock:
+            if _ace_busy:
+                raise RuntimeError("The AI engine is already busy with: " + _ace_busy + ". Wait for it to finish.")
+            _ace_busy = self.what
+
+    def __exit__(self, *a):
+        global _ace_busy
+        _ace_busy = None
+
+
+def _uv_env() -> dict:
+    env = dict(os.environ)
+    env.setdefault("UV_LOCK_TIMEOUT", "1800")  # torch is ~3 GB; a slow disk or antivirus can hold uv's lock for a while
+    env["PYTHONUTF8"] = "1"
+    return env
+
+
+def _run_logged(job, cmd: list[str], lo: float, hi: float, fail: str):
+    with open(ACE_LOG, "a", encoding="utf-8") as log:
+        log.write(f"\n=== Musi-Co: {' '.join(cmd[1:])} ({time.ctime()}) ===\n")
+        p = subprocess.Popen(cmd, cwd=ACE_DIR, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_uv_env(),
                              text=True, encoding="utf-8", errors="ignore", creationflags=_NO_WINDOW)
         n = 0
         for line in p.stdout:
             log.write(line)
             log.flush()
             n += 1
-            job.update(min(0.95, 0.1 + n / 400), line.strip()[:120])
+            job.update(min(hi, lo + (hi - lo) * n / 400), line.strip()[:120])
         if p.wait() != 0:
-            raise RuntimeError("Installing ACE-Step failed. See the log in Settings › AI engine.")
+            last = _last_lines(4)
+            if "lock" in last.lower():
+                fail += " Another uv was still running. Close other installs (or restart the computer) and try again."
+            raise RuntimeError(fail + ("\n" + last if last else ""))
+
+
+def ace_install(job, repair: bool = False) -> dict:
+    uv = find_uv()
+    if not uv:
+        raise RuntimeError("uv was not found. Reinstall Musi-Co.")
+    ace_stop()
+    with _Busy("repair" if repair else "install"):
+        if not (ACE_DIR / "pyproject.toml").exists():
+            z = DOWNLOADS / "ace-step.zip"
+            job.update(0.01, "Downloading ACE-Step code")
+            with httpx.stream("GET", ACE_ZIP, follow_redirects=True, timeout=None) as r:
+                r.raise_for_status()
+                with open(z, "wb") as f:
+                    for ch in r.iter_bytes(1 << 16):
+                        f.write(ch)
+            tmp = ENGINES / "_ace_tmp"
+            shutil.rmtree(tmp, ignore_errors=True)
+            with zipfile.ZipFile(z) as zz:
+                zz.extractall(tmp)
+            inner = next(tmp.iterdir())
+            keep = ACE_DIR / "checkpoints"
+            if keep.exists():  # never throw away downloaded models when the code is replaced
+                shutil.move(str(keep), str(ENGINES / "_ace_ckpt_keep"))
+            shutil.rmtree(ACE_DIR, ignore_errors=True)
+            shutil.move(str(inner), str(ACE_DIR))
+            if (ENGINES / "_ace_ckpt_keep").exists():
+                shutil.move(str(ENGINES / "_ace_ckpt_keep"), str(keep))
+            shutil.rmtree(tmp, ignore_errors=True)
+            z.unlink(missing_ok=True)
+        if repair:
+            job.update(0.05, "Reinstalling PyTorch for NVIDIA GPUs (about 3 GB)")
+            _run_logged(job, [uv, "sync", "--reinstall-package", "torch", "--reinstall-package", "torchaudio",
+                              "--reinstall-package", "torchvision"], 0.05, 0.9, "Reinstalling PyTorch failed.")
+        else:
+            job.update(0.1, "Installing PyTorch and ACE-Step (several GB, this takes a while)")
+            _run_logged(job, [uv, "sync"], 0.1, 0.45, "Installing ACE-Step failed. See the log in Settings › AI engine.")
+            _download_models(job, 0.45, 0.97)
+    job.update(0.98, "Checking your GPU")
+    try:
+        ace_diagnose()
+    except Exception:
+        pass
     return ace_status()
 
 
-_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+def ace_prepare_models(job) -> dict:
+    with _Busy("models"):
+        _download_models(job, 0.0, 1.0)
+    return ace_status()
+
+
+def _adopt_hub_copy():
+    """Older Musi-Co put the Model hub copy of ACE-Step in models/; ACE-Step looks in its own checkpoints/."""
+    old = MODELS / ACE_MAIN_REPO.replace("/", "__")
+    if not old.exists():
+        return
+    ACE_CKPT.mkdir(parents=True, exist_ok=True)
+    for c in ACE_COMPONENTS:
+        src, dst = old / c, ACE_CKPT / c
+        if src.is_dir() and any((src / f).exists() for f in _WEIGHT_FILES) and not any((dst / f).exists() for f in _WEIGHT_FILES):
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.move(str(src), str(dst))
+    if ace_models_ready():
+        shutil.rmtree(old, ignore_errors=True)
+
+
+def _fmt_eta(s: float) -> str:
+    return f"about {int(s // 60) + 1} min left" if s >= 60 else "less than a minute left"
+
+
+def _download_models(job, lo: float, hi: float):
+    _adopt_hub_copy()
+    if ace_models_ready():
+        (ACE_CKPT / ".musico_done").write_text(time.ctime())
+        return
+    from huggingface_hub import snapshot_download
+    ACE_CKPT.mkdir(parents=True, exist_ok=True)
+    job.update(lo, "Asking Hugging Face for the model size")
+    try:
+        total = model_info(ACE_MAIN_REPO)["size_bytes"]
+    except Exception:
+        total = 0
+    have = _dir_size(ACE_CKPT)
+    need = (total or ACE_MODELS_GB * 1e9) - have
+    free = shutil.disk_usage(ACE_DIR).free
+    if need > 0 and free < need + 1e9:
+        raise RuntimeError(f"Not enough disk space for the AI models: they need about {need / 1e9:.1f} GB more, "
+                           f"and the drive of {ACE_DIR} has {free / 1e9:.1f} GB free.")
+    err: list[Exception] = []
+
+    def run():
+        try:
+            snapshot_download(repo_id=ACE_MAIN_REPO, local_dir=str(ACE_CKPT))
+        except Exception as e:
+            err.append(e)
+
+    th = threading.Thread(target=run, daemon=True)
+    th.start()
+    hist: list[tuple[float, int]] = []
+    while th.is_alive():
+        size = _dir_size(ACE_CKPT)
+        now = time.time()
+        hist.append((now, size))
+        hist = [x for x in hist if now - x[0] <= 15]
+        speed = (hist[-1][1] - hist[0][1]) / max(1e-6, hist[-1][0] - hist[0][0]) if len(hist) > 1 else 0
+        frac = min(1.0, size / total) if total else 0.0
+        msg = f"Downloading the AI models (once): {size / 1e9:.1f}" + (f" / {total / 1e9:.1f} GB" if total else " GB")
+        if speed > 1e5:
+            msg += f" · {speed / 1e6:.1f} MB/s"
+            if total:
+                msg += " · " + _fmt_eta(max(0, total - size) / speed)
+        job.update(lo + (hi - lo) * frac * 0.99, msg)
+        th.join(1.0)
+    if err:
+        raise RuntimeError(f"Downloading the AI models failed: {err[0]}. Press the button again: the download goes on where it stopped.")
+    if not ace_models_ready():
+        raise RuntimeError("The AI models downloaded, but some parts are missing. Press Download again to finish them.")
+    (ACE_CKPT / ".musico_done").write_text(time.ctime())
+    job.update(hi, "AI models downloaded")
 
 
 def ace_start() -> dict:
-    global _ace_proc
-    if ace_status()["running"]:
+    global _ace_proc, _ace_log_fh
+    if _ace_busy:
+        raise RuntimeError("Wait for the AI engine " + {"models": "model download", "repair": "repair"}.get(_ace_busy, "install") + " to finish.")
+    if _health() is not None:
         return ace_status()
-    uv = find_uv()
-    if not uv or not (ACE_DIR / "pyproject.toml").exists():
+    if _ace_proc is not None and _ace_proc.poll() is None:
+        return ace_status()
+    if not (ACE_DIR / "pyproject.toml").exists() or not (ACE_DIR / ".venv").exists():
         raise RuntimeError("Install the AI engine first.")
+    if not ace_models_ready():
+        raise RuntimeError("Download the AI models first (the button above).")
+    _kill_port_owner(ace_port())
+    s = load_settings()
     env = dict(os.environ)
-    env.setdefault("ACESTEP_INIT_LLM", "auto")
-    log = open(ACE_LOG, "a", encoding="utf-8")
-    _ace_proc = subprocess.Popen([uv, "run", "acestep-api", "--port", str(ace_port())], cwd=ACE_DIR, env=env,
-                                 stdout=log, stderr=subprocess.STDOUT, creationflags=_NO_WINDOW)
+    env.update({
+        "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",  # live log lines, any language
+        "ACESTEP_PROJECT_ROOT": str(ACE_DIR),
+        "ACESTEP_NO_INIT": "false",           # load the models now, so Generate never waits on a silent download
+        "ACESTEP_INIT_LLM": "true" if s.get("ace_use_lm") else "false",
+        "ACESTEP_SAVE_MEMORY": "1",
+        "TOKENIZERS_PARALLELISM": "false",
+    })
+    env.pop("ACESTEP_CHECKPOINTS_DIR", None)
+    py = _venv_python()
+    uv = find_uv()
+    if py:
+        cmd = [str(py), "-m", "acestep.api_server", "--port", str(ace_port())]
+    elif uv:
+        cmd = [uv, "run", "--no-sync", "acestep-api", "--port", str(ace_port())]
+    else:
+        raise RuntimeError("The AI engine's Python was not found. Press Repair engine.")
+    if _ace_log_fh:
+        try:
+            _ace_log_fh.close()
+        except Exception:
+            pass
+    _ace_log_fh = open(ACE_LOG, "a", encoding="utf-8")
+    _ace_log_fh.write(f"\n=== Musi-Co started the engine ({time.ctime()}) ===\n")
+    _ace_log_fh.flush()
+    _ace_proc = subprocess.Popen(cmd, cwd=ACE_DIR, env=env, stdout=_ace_log_fh, stderr=subprocess.STDOUT,
+                                 creationflags=_NO_WINDOW)
     return ace_status()
+
+
+def _kill_tree(pid: int):
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, creationflags=_NO_WINDOW)
+    else:
+        try:
+            os.kill(pid, 15)
+        except Exception:
+            pass
+
+
+def _kill_port_owner(port: int):
+    """An engine left over from an earlier run (or a crash) keeps the port, the GPU and gigabytes of memory."""
+    if sys.platform != "win32":
+        return
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "TCP"], capture_output=True, text=True, creationflags=_NO_WINDOW).stdout
+    except Exception:
+        return
+    pids = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) >= 5 and parts[1].endswith(f":{port}") and parts[3].upper() == "LISTENING":
+            pids.add(parts[4])
+    for pid in pids:
+        try:
+            info = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                  text=True, creationflags=_NO_WINDOW).stdout.lower()
+        except Exception:
+            continue
+        if "python" in info or "acestep" in info or "uv.exe" in info:
+            _kill_tree(int(pid))
 
 
 def ace_stop() -> dict:
     global _ace_proc
     if _ace_proc and _ace_proc.poll() is None:
-        _ace_proc.terminate()
+        _kill_tree(_ace_proc.pid)
         try:
             _ace_proc.wait(10)
         except Exception:
             _ace_proc.kill()
+    elif _health() is not None:
+        _kill_port_owner(ace_port())
     _ace_proc = None
     return ace_status()
 
 
+# ---------------------------------------------------------------- check of the computer
+_DIAG_SCRIPT = r"""
+import json, sys
+o = {"python": sys.version.split()[0]}
+try:
+    import torch
+    o["torch"] = torch.__version__
+    o["cuda_build"] = torch.version.cuda
+    o["cuda"] = bool(torch.cuda.is_available())
+    if o["cuda"]:
+        p = torch.cuda.get_device_properties(0)
+        o["gpu"] = p.name
+        o["vram_total"] = p.total_memory
+        f, t = torch.cuda.mem_get_info(0)
+        o["vram_free"] = f
+        o["bf16"] = bool(torch.cuda.is_bf16_supported())
+except Exception as e:
+    o["error"] = repr(e)[:300]
+print("MUSICO_DIAG" + json.dumps(o))
+"""
+
+
+def _ram() -> tuple[int, int]:
+    """(total, available) bytes of system memory, without extra packages."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class MS(ctypes.Structure):
+                _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
+                            ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                            ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                            ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                            ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+            m = MS()
+            m.dwLength = ctypes.sizeof(MS)
+            ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m))
+            return int(m.ullTotalPhys), int(m.ullAvailPhys)
+        info = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            k, v = line.split(":", 1)
+            info[k] = int(v.split()[0]) * 1024
+        return info.get("MemTotal", 0), info.get("MemAvailable", 0)
+    except Exception:
+        return 0, 0
+
+
+def _nvidia_smi() -> list[dict]:
+    exe = shutil.which("nvidia-smi")
+    if not exe and sys.platform == "win32":
+        cand = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "nvidia-smi.exe"
+        exe = str(cand) if cand.exists() else None
+    if not exe:
+        return []
+    try:
+        out = subprocess.run([exe, "--query-gpu=name,memory.total,memory.used,driver_version,utilization.gpu",
+                              "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=15,
+                             creationflags=_NO_WINDOW).stdout
+    except Exception:
+        return []
+    gpus = []
+    for line in out.strip().splitlines():
+        p = [x.strip() for x in line.split(",")]
+        if len(p) >= 5:
+            try:
+                gpus.append({"name": p[0], "vram_total": int(float(p[1])) * 2**20, "vram_used": int(float(p[2])) * 2**20,
+                             "driver": p[3], "util": int(float(p[4]))})
+            except ValueError:
+                pass
+    return gpus
+
+
+def diag_warnings(d: dict) -> list[str]:
+    """Plain-language findings from a diagnose() result (kept separate so it can be tested)."""
+    w = []
+    t = d.get("torch") or {}
+    nv = d.get("nvidia") or []
+    if t.get("error"):
+        w.append("The engine's PyTorch would not load (" + t["error"][:120] + "). Press Repair engine.")
+    elif t and not t.get("cuda"):
+        if nv:
+            w.append(f"PyTorch in the AI engine can't use your {nv[0]['name']}, so it would run on the processor "
+                     "(very slow). Press Repair engine. If it stays, update the NVIDIA driver from nvidia.com.")
+        else:
+            w.append("No NVIDIA GPU was found. ACE-Step would run on the processor, which is very slow.")
+    vt = t.get("vram_total") or (nv[0]["vram_total"] if nv else 0)
+    if vt and vt < 7.5 * 2**30:
+        w.append(f"Your GPU has {vt / 2**30:.0f} GB. The engine keeps the model in system memory and moves it to the GPU "
+                 "step by step: it works, but it needs about 7 GB of free system memory.")
+    tot, av = d.get("ram_total", 0), d.get("ram_free", 0)
+    if tot and av < 6 * 2**30:
+        w.append(f"Only {av / 2**30:.1f} GB of {tot / 2**30:.0f} GB memory is free. Close the browser and other big apps "
+                 "before generating, or Windows will swap to disk and generation can take forever.")
+    if not d.get("models_ready") and d.get("disk_free", 1e12) < 12e9:
+        w.append(f"The AI models need about 10 GB, and the drive has {d['disk_free'] / 1e9:.0f} GB free.")
+    return w
+
+
+def ace_diagnose() -> dict:
+    global _last_diag
+    d: dict = {"time": time.time()}
+    d["ram_total"], d["ram_free"] = _ram()
+    try:
+        d["disk_free"] = shutil.disk_usage(ACE_DIR if ACE_DIR.exists() else ENGINES).free
+    except Exception:
+        d["disk_free"] = 0
+    d["nvidia"] = _nvidia_smi()
+    d["models_ready"] = ace_models_ready()
+    d["running"] = _health() is not None
+    py = _venv_python()
+    if py:
+        try:
+            out = subprocess.run([str(py), "-c", _DIAG_SCRIPT], cwd=ACE_DIR, capture_output=True, text=True,
+                                 timeout=120, creationflags=_NO_WINDOW).stdout
+            line = next((l for l in out.splitlines() if l.startswith("MUSICO_DIAG")), "")
+            d["torch"] = json.loads(line[len("MUSICO_DIAG"):]) if line else {"error": "no answer from the engine's Python"}
+        except subprocess.TimeoutExpired:
+            d["torch"] = {"error": "the engine's Python took more than 2 minutes to load PyTorch"}
+        except Exception as e:
+            d["torch"] = {"error": str(e)}
+    d["warnings"] = diag_warnings(d)
+    _last_diag = d
+    return d
+
+
+# ---------------------------------------------------------------- generation
+def _clean(text: str) -> str:
+    import re
+    text = re.sub(r"\x1b\[[0-9;]*m", "", text or "").strip()
+    text = re.sub(r"^\d{4}-\d\d-\d\d[ T][\d:.,]+\s*\|?\s*\w*\s*\|?\s*[\w.:]*\s*-?\s*", "", text)
+    return text.splitlines()[-1].strip()[:90] if text else ""
+
+
+def _parse_item(item) -> tuple[int, float, str, str]:
+    """(status, progress 0..1, stage text, error) from one /query_result entry."""
+    if not isinstance(item, dict):
+        return 0, 0.0, "", ""
+    st = item.get("status")
+    try:
+        st = int(st)
+    except (TypeError, ValueError):
+        st = 0
+    res = item.get("result")
+    try:
+        res = json.loads(res) if isinstance(res, str) else res
+    except Exception:
+        res = None
+    first = res[0] if isinstance(res, list) and res and isinstance(res[0], dict) else (res if isinstance(res, dict) else {})
+    try:
+        prog = float(first.get("progress") or 0)
+    except (TypeError, ValueError):
+        prog = 0.0
+    stage = _clean(str(item.get("progress_text") or "")) or str(first.get("stage") or "")
+    return st, max(0.0, min(1.0, prog)), stage, str(first.get("error") or "")
+
+
 def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60, bpm: float | None = None,
                  key: str = "", instrumental: bool = True, language: str = "en", start_beat: float = 0) -> dict:
-    if not ace_status()["running"]:
+    if _health() is None:
+        if _ace_proc is not None and _ace_proc.poll() is None:
+            raise RuntimeError("The AI engine is still loading the models. Generate again when the Co-pilot says it is ready.")
         raise RuntimeError("The AI engine is not running. Start it in the Co-pilot.")
+    duration = max(10.0, min(600.0, float(duration)))
     payload = {"prompt": prompt, "lyrics": "[Instrumental]" if instrumental or not lyrics.strip() else lyrics,
-               "audio_duration": float(duration), "audio_format": "wav", "batch_size": 1,
+               "audio_duration": duration, "audio_format": "wav", "batch_size": 1,
                "thinking": False, "inference_steps": 8, "vocal_language": language}
     if bpm:
         payload["bpm"] = int(bpm)
@@ -317,24 +724,59 @@ def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60
     if r.get("code") not in (200, None) or not r.get("data"):
         raise RuntimeError(r.get("error") or "ACE-Step refused the request")
     tid = r["data"]["task_id"]
-    t0 = time.time()
+    t0 = last_move = time.time()
+    sig = None
+    fails = 0
+    low_mem = False
+    last_mem = 0.0
     item = None
-    while time.time() - t0 < 1800:
-        q = httpx.post(ace_url("/query_result"), json={"task_id_list": [tid]}, timeout=30).json()
+    while True:
+        el = time.time() - t0
+        if _ace_proc is not None and _ace_proc.poll() is not None:
+            raise RuntimeError(f"The AI engine closed during generation (exit code {_ace_proc.returncode}). "
+                               "This is usually memory running out. Last lines of its log:\n" + _last_lines())
+        try:
+            q = httpx.post(ace_url("/query_result"), json={"task_id_list": [tid]}, timeout=30).json()
+            fails = 0
+        except Exception:
+            fails += 1
+            if fails >= 10:
+                raise RuntimeError("The AI engine stopped answering. Press Stop engine, then Start engine, and try again.\n" + _last_lines())
+            time.sleep(2)
+            continue
         data = q.get("data") or []
         item = data[0] if isinstance(data, list) and data else data
-        st = item.get("status") if isinstance(item, dict) else 0
+        st, prog, stage, err = _parse_item(item)
         if st == 1:
             break
         if st == 2:
-            raise RuntimeError("Generation failed: " + str(item.get("result") or ""))
-        el = time.time() - t0
-        job.update(min(0.9, 0.05 + el / (duration * 1.5 + 60)), f"Generating... {int(el)} s")
-        time.sleep(2)
+            raise RuntimeError("Generation failed: " + (err or stage or "ACE-Step gave no reason") + "\n" + _last_lines(4))
+        now = time.time()
+        s = (round(prog, 3), stage, _log_size())
+        if s != sig:
+            sig, last_move = s, now
+        elif now - last_move > STALL_SECONDS:
+            raise RuntimeError(f"Nothing moved for {STALL_SECONDS // 60} minutes, so Musi-Co stopped waiting. "
+                               "Press Check my computer in the Co-pilot to see what is short. Last lines of the engine log:\n" + _last_lines())
+        if el > 3600:
+            raise RuntimeError("Generation took more than an hour, so Musi-Co stopped waiting.\n" + _last_lines())
+        if now - last_mem > 10:
+            last_mem = now
+            tot, av = _ram()
+            low_mem = bool(tot) and av < 0.6 * 2**30
+        frac = 0.05 + 0.85 * prog if prog > 0 else min(0.3, 0.05 + el / (duration * 4 + 240))
+        msg = (stage or "Generating") + f" · {int(el)} s"
+        if low_mem:
+            msg += " · memory almost full, close other apps"
+        job.update(frac, msg)
+        time.sleep(1.5)
+    st, prog, stage, err = _parse_item(item)
     res = item.get("result")
     res = json.loads(res) if isinstance(res, str) else res
-    first = res[0] if isinstance(res, list) else res
-    url = first["file"]
+    first = res[0] if isinstance(res, list) and res else res
+    url = (first or {}).get("file") if isinstance(first, dict) else None
+    if not url:
+        raise RuntimeError("ACE-Step finished but gave no audio file. " + (err or "") + "\n" + _last_lines(4))
     job.update(0.93, "Downloading the audio")
     fname = f"gen_{int(time.time())}.wav"
     dest = store.folder / "media" / fname
@@ -353,7 +795,7 @@ def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60
 # ================================================================ model hub
 CURATED = [
     {"repo": "ACE-Step/Ace-Step1.5", "name": "ACE-Step 1.5 Turbo", "role": "Music generation", "cat": "Generate",
-     "vram": "~4.7 GB", "license": "MIT", "note": "The AI engine downloads this one for you on first start."},
+     "vram": "~4.7 GB", "license": "MIT", "note": "The model the Co-pilot uses (about 10 GB). Stored in the AI engine's folder."},
     {"repo": "ACE-Step/acestep-v15-xl-turbo", "name": "ACE-Step 1.5 XL Turbo", "role": "Music generation", "cat": "Generate",
      "vram": "12 GB+", "license": "MIT", "note": "Higher quality, needs a 12 GB+ GPU."},
     {"repo": "facebook/musicgen-small", "name": "MusicGen Small", "role": "Instrumental generation", "cat": "Generate",
@@ -364,6 +806,8 @@ CURATED = [
 
 
 def model_dir(repo: str) -> Path:
+    if repo == ACE_MAIN_REPO:
+        return ACE_CKPT
     return MODELS / repo.replace("/", "__")
 
 
@@ -376,7 +820,8 @@ def models_list() -> list[dict]:
     seen = set()
     for m in CURATED:
         d = model_dir(m["repo"])
-        out.append({**m, "installed": (d / ".musico_done").exists(), "size_bytes": _dir_size(d)})
+        ok = ace_models_ready() if m["repo"] == ACE_MAIN_REPO else (d / ".musico_done").exists()
+        out.append({**m, "installed": ok, "size_bytes": _dir_size(d) if ok else 0})
         seen.add(m["repo"])
     for d in MODELS.iterdir():
         if d.is_dir() and (d / ".musico_done").exists():
@@ -398,6 +843,9 @@ def model_info(repo: str, allow=None) -> dict:
 
 
 def model_download(job, repo: str, allow=None) -> dict:
+    if repo == ACE_MAIN_REPO:
+        ace_prepare_models(job)
+        return {"repo": repo, "folder": str(ACE_CKPT)}
     from huggingface_hub import snapshot_download
     allow = allow or next((m.get("allow") for m in CURATED if m["repo"] == repo), None)
     d = model_dir(repo)
@@ -427,6 +875,8 @@ def model_download(job, repo: str, allow=None) -> dict:
 
 
 def model_delete(repo: str):
+    if repo == ACE_MAIN_REPO:
+        ace_stop()
     shutil.rmtree(model_dir(repo), ignore_errors=True)
 
 

@@ -48,7 +48,7 @@ function toast(msg, err) {
   setTimeout(() => t.remove(), err ? 6500 : 3700);
 }
 
-async function trackJob(promise, label, onDone) {
+async function trackJob(promise, label, onDone, onErr) {
   let jid;
   try { jid = (await promise).job; } catch (e) { toast(e.message, true); return null; }
   const bar = h("i"), msg = h("small");
@@ -61,7 +61,7 @@ async function trackJob(promise, label, onDone) {
     bar.style.width = Math.max(2, j.progress * 100) + "%";
     msg.textContent = j.message || "";
     if (j.status === "done") { el.remove(); onDone && onDone(j.result); return j.result; }
-    if (j.status === "error") { el.remove(); toast(`${label} failed: ${j.error}`, true); return null; }
+    if (j.status === "error") { el.remove(); toast(`${label} failed: ${String(j.error).split("\n")[0]}`, true); onErr && onErr(j.error); return null; }
   }
 }
 
