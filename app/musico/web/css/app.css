@@ -534,3 +534,14 @@ canvas.pvthumb{width:100%;height:160px;border-radius:10px}
 .sl-results{display:flex;flex-direction:column;gap:4px}
 .sl-row{display:flex;align-items:center;gap:10px;padding:6px 10px;border-radius:8px;background:var(--sink)}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* Voice to beat & melody */
+.v2m{gap:10px}
+.v2m-seg{grid-template-columns:1fr 1fr}
+.v2m-intro{margin:0;line-height:1.45}
+.v2m-view{width:100%;height:150px;border-radius:8px;border:1px solid var(--line);cursor:pointer;display:block}
+canvas.lmeter.v2m-meter{min-width:120px;max-width:220px}
+.v2m-status{font-weight:600;color:#FF6B5E;font-variant-numeric:tabular-nums}
+.v2m-field select,.v2m-field input[type=range]{max-width:230px}
+.v2m-rec.live{animation:v2mpulse 1s ease-in-out infinite}
+@keyframes v2mpulse{50%{filter:brightness(1.25)}}

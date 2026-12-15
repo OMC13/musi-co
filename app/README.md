@@ -67,6 +67,14 @@ The **Record audio** window walks you through it: choose the microphone, check t
   <img src="../docs/audio.png" width="49%" alt="Audio settings with output and input meters">
 </p>
 
+### 🥁🎵 Voice to beat & melody (beatbox, hum)
+**Tools › Voice to beat & melody**, or press **Record** and pick *Beatbox or hum*. Beatbox into the microphone and Musi-Co finds every hit, sorts it into **kick, snare, hat or open hat**, and writes the beat as a new pattern in the channel rack. Hum, sing or whistle and it follows the pitch and writes the **notes in the piano roll**.
+
+- **Your own sounds**: the clearest kick, snare and hat of your take become sampler channels, so the beat sounds like your mouth. The longest note you held becomes a **"My Voice" sampler** that plays your melody. Or pick a kit (Trap, Boom Bap, House, Rock, Jazz, Tunisian darbouka) or any instrument.
+- Record with a metronome and a one-bar count-in (1 to 8 bars), or freely: your first sound becomes beat 1. You can also load a file.
+- Check the result before adding it: click a hit to change its sound, or a note to leave it out. Snap to 1/16 or 1/8, or keep your feel; for melodies, snap to a scale (major, minor, Hijaz, pentatonic) in the key Musi-Co hears, and move it up or down an octave.
+- Runs on your computer, with nothing to download: YIN pitch tracking for melodies, onset detection and spectral analysis for beats.
+
 ### 💾 Save the way you expect
 Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.
 
