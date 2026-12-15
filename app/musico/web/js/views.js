@@ -392,10 +392,11 @@ function drawMiniRoll(cv, notes, beats, color) {
   for (const n of notes) g.fillRect(n.s * bw, hh - (n.p - lo + 1) * rh, Math.max(2, n.d * bw - 1), Math.max(2, rh));
 }
 function dragData(e) { try { return JSON.parse(e.dataTransfer.getData("text/musico")); } catch (er) { return null; } }
-function dropIntoRack(m) {
-  if (m.kind === "sample") addChannel({ type: "sampler", sample: m.src, name: m.src.split("/").pop().replace(/\.\w+$/, "") });
-  else if (m.kind === "inst") addChannel({ type: m.synth === "sampler" ? "sampler" : "synth", synth: m.synth, preset: m.preset, name: m.preset });
-  else if (m.kind === "vst") addChannel({ type: "vst", path: m.p.path, plugin_name: m.p.plugin_name, name: m.p.name });
+function dropIntoRack(m, params) {
+  if (m.kind === "sample") return addChannel({ type: "sampler", sample: m.src, name: m.src.split("/").pop().replace(/\.\w+$/, ""), params });
+  if (m.kind === "inst") return addChannel({ type: m.synth === "sampler" ? "sampler" : "synth", synth: m.synth, preset: m.preset, name: m.preset });
+  if (m.kind === "vst") return addChannel({ type: "vst", path: m.p.path, plugin_name: m.p.plugin_name, name: m.p.name });
+  return null;
 }
 async function importToRack(files) {
   for (const f of files) { const fd = new FormData(); fd.append("file", f); try { const r = await api("POST", "/api/media/upload", null, fd); addChannel({ type: "sampler", sample: r.src, name: r.name }); } catch (e) { toast(e.message, true); } }
@@ -424,7 +425,7 @@ function addChannel(o) {
     let ins = 1; while (used.has(ins) && ins < d.mixer.length) ins++;
     if (ins >= d.mixer.length) d.mixer.push(newInsert(d.mixer.length));
     const ch = { id: uid(), name: o.name || "Channel", color: (INSTRUMENTS[o.synth]?.color) || COLORS[d.channels.length % COLORS.length], type: o.type, vol: 0.78, pan: 0, mute: false, root: 60, insert: ins, params: {} };
-    if (o.type === "sampler") { ch.sample = o.sample || ""; ch.preset = o.preset || ""; }
+    if (o.type === "sampler") { ch.sample = o.sample || ""; ch.preset = o.preset || ""; ch.params = { track: 1, ...(o.params || {}) }; }
     if (o.type === "synth") { ch.synth = o.synth; ch.preset = o.preset || ""; if (o.params) ch.params = { ...o.params }; }
     if (o.type === "vst") Object.assign(ch, { path: o.path, plugin_name: o.plugin_name || "", state: null });
     d.mixer[ins].name = ch.name.slice(0, 16);
@@ -1281,6 +1282,15 @@ function sampleView(ch, id) {
   const cv = h("canvas", { class: "envview", "data-hint": "The loaded sample. Drop a file here to replace it." });
   const box = h("div", { class: "samplebox" }, cv, h("div", { class: "row" },
     h("button", { class: "btn", onclick: async () => { const [f] = await pickFile("audio/*"); if (!f) return; const fd = new FormData(); fd.append("file", f); const r = await api("POST", "/api/media/upload", null, fd); edit((dd) => { const c = Song.channel(dd, id); c.sample = r.src; c.name = r.name; }); } }, "Load sample…"),
+    h("button", { class: "btn" + (resolveParams("sampler", ch.preset, ch.params).track ? " on" : ""), "data-hint": "On: the sample is re-pitched across the keyboard from its root note. Off: every key plays it as it is (best for drums).",
+      onclick: () => edit((dd) => { const c = Song.channel(dd, id); const on = resolveParams("sampler", c.preset, c.params).track; c.params = { ...(c.params || {}), track: on ? 0 : 1 }; }) }, "Play across keys"),
+    h("button", { class: "btn", "data-hint": "Listen to the sample and set its root note, so every key plays in tune", onclick: async () => {
+      const r = detectRoot(await loadSample(Song.channel(S.d, id)?.sample));
+      if (r == null) { toast("This sound has no clear pitch (like most drums), so the root note stays as it is.", true); return; }
+      const root = Math.max(36, Math.min(84, r));
+      edit((dd) => { const c = Song.channel(dd, id); c.root = root; c.params = { ...(c.params || {}), track: 1 }; });
+      toast(`Root note set to ${noteName(root)}.`);
+    } }, "Find root note"),
     h("span", { class: "muted ell" }, (ch.sample || "No sample").split("/").pop())));
   box.addEventListener("dragover", (e) => e.preventDefault());
   box.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); const m = dragData(e); if (m?.kind === "sample") edit((dd) => { Song.channel(dd, id).sample = m.src; }); });

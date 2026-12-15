@@ -75,18 +75,30 @@ class Sampler extends Instrument {
     if (p.cut && this.last) this.last.stop(t, true);
     const s = ctx.createBufferSource();
     s.buffer = p.reverse ? reversed(this.buf) : this.buf;
+    // the sample plays at its own pitch on its root note and is re-pitched for every other key
     const semis = (p.track ? pitch - (this.ch.root || 60) : 0) + p.pitch + p.fine / 100;
     s.playbackRate.value = Math.pow(2, semis / 12);
-    const g = ctx.createGain();
-    const peak = (vel / 127) * p.gain;
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(peak, t + Math.max(0.0015, p.attack));
-    s.connect(g).connect(this.out);
     const off = Math.min(this.buf.duration * 0.98, p.start * this.buf.duration);
+    if (p.loop) {
+      // sustain loop: holds the sound for as long as the key is down
+      s.loop = true;
+      s.loopStart = Math.min(this.buf.duration * 0.98, Math.max(off, p.loop_start * this.buf.duration));
+      s.loopEnd = this.buf.duration;
+    }
+    const g = ctx.createGain();
+    const peak = (Math.pow(vel / 127, p.vel_sens ?? 1)) * p.gain;
+    adsr(g.gain, t, Math.max(0.0015, p.attack), p.decay ?? 0.3, p.sustain ?? 1, peak);
+    let tail = g;
+    if ((p.cutoff ?? 20000) < 19500) {
+      const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = p.cutoff; f.Q.value = p.reso ?? 0.7;
+      s.connect(f).connect(g);
+    } else s.connect(g);
+    tail.connect(this.out);
     s.start(t, off);
-    const voice = { stop: (when, fast) => { release(g.gain, when, fast ? 0.01 : p.release); try { s.stop(when + (fast ? 0.05 : p.release * 2 + 0.05)); } catch (e) {} } };
+    let stopped = false;
+    const voice = { stop: (when, fast) => { if (stopped) return; stopped = true; release(g.gain, when, fast ? 0.01 : p.release); try { s.stop(when + (fast ? 0.05 : p.release * 2 + 0.05)); } catch (e) {} } };
     s.onended = () => { try { g.disconnect(); } catch (e) {} this.all.delete(voice); };
-    if (dur && p.hold) voice.stop(t + dur);
+    if (dur && (p.hold || p.loop)) voice.stop(t + dur);
     this.last = voice;
     this.track(pitch, voice);
   }
@@ -97,13 +109,55 @@ Sampler.DEFS = [
   { k: "fine", label: "Fine", min: -100, max: 100, def: 0, step: 1, unit: "ct", group: "Sample", bipolar: true },
   { k: "start", label: "Start", min: 0, max: 0.95, def: 0, group: "Sample" },
   { k: "attack", label: "Attack", min: 0.001, max: 1, def: 0.001, unit: "s", group: "Envelope" },
+  { k: "decay", label: "Decay", min: 0.01, max: 3, def: 0.3, unit: "s", group: "Envelope" },
+  { k: "sustain", label: "Sustain", min: 0, max: 1, def: 1, group: "Envelope" },
   { k: "release", label: "Release", min: 0.01, max: 3, def: 0.08, unit: "s", group: "Envelope" },
-  { k: "track", label: "Key track", kind: "toggle", def: 0, group: "Options" },
+  { k: "cutoff", label: "Cutoff", min: 60, max: 20000, def: 20000, unit: "Hz", log: true, group: "Filter" },
+  { k: "reso", label: "Reso", min: 0.1, max: 15, def: 0.7, group: "Filter" },
+  { k: "vel_sens", label: "Velocity", min: 0, max: 2, def: 1, group: "Filter" },
+  { k: "track", label: "Play across keys", kind: "toggle", def: 0, group: "Options" },
   { k: "hold", label: "Note length", kind: "toggle", def: 0, group: "Options" },
   { k: "cut", label: "Cut itself", kind: "toggle", def: 1, group: "Options" },
+  { k: "loop", label: "Loop while held", kind: "toggle", def: 0, group: "Options" },
+  { k: "loop_start", label: "Loop start", min: 0, max: 0.95, def: 0.3, group: "Options" },
   { k: "reverse", label: "Reverse", kind: "toggle", def: 0, group: "Options" },
 ];
-Sampler.PRESETS = { "One shot": {}, "Melodic sample": { track: 1, hold: 1, cut: 0, release: 0.3 }, "Reverse swell": { reverse: 1, attack: 0.2 } };
+Sampler.PRESETS = { "One shot": { track: 0 }, "Melodic sample": { track: 1, hold: 1, cut: 0, release: 0.3 }, "Sustained (loops)": { track: 1, hold: 1, cut: 0, loop: 1, loop_start: 0.3, attack: 0.01, release: 0.4 },
+  "Vocal chop": { track: 1, hold: 1, cut: 1, release: 0.12 }, "Reverse swell": { reverse: 1, attack: 0.2 } };
+
+/* the main pitch of a sample, as a MIDI note (null when it has no clear pitch, like most drums) */
+function detectRoot(buf) {
+  if (!buf) return null;
+  const sr = buf.sampleRate, d = buf.getChannelData(0), N = 2048;
+  // the loudest stretch after the attack
+  let best = 0, at = 0;
+  for (let i = 0; i + N < d.length && i < sr * 4; i += 512) { let e = 0; for (let j = 0; j < N; j += 4) e += d[i + j] * d[i + j]; if (e > best) { best = e; at = i; } }
+  const results = [];
+  for (const shift of [0, N, 2 * N, 3 * N]) {
+    const o = at + shift; if (o + N * 2 > d.length) break;
+    const f = yinFreq(d, o, N, sr); if (f) results.push(69 + 12 * Math.log2(f / 440));
+  }
+  if (results.length < 2) return null;
+  results.sort((a, b) => a - b);
+  const med = results[results.length >> 1];
+  if (results.filter((m) => Math.abs(m - med) < 0.6).length < Math.ceil(results.length / 2)) return null;
+  return Math.max(24, Math.min(96, Math.round(med)));
+}
+function yinFreq(d, o, N, sr) {
+  const W = N, maxLag = Math.min(N - 1, Math.floor(sr / 50)), minLag = Math.floor(sr / 1500);
+  const diff = new Float32Array(maxLag + 1);
+  for (let lag = 1; lag <= maxLag; lag++) { let s = 0; for (let i = 0; i < W; i++) { const x = d[o + i] - d[o + i + lag]; s += x * x; } diff[lag] = s; }
+  let run = 0; const cm = new Float32Array(maxLag + 1); cm[0] = 1;
+  for (let lag = 1; lag <= maxLag; lag++) { run += diff[lag]; cm[lag] = run ? (diff[lag] * lag) / run : 1; }
+  for (let lag = minLag; lag <= maxLag; lag++) {
+    if (cm[lag] < 0.15) {
+      while (lag + 1 <= maxLag && cm[lag + 1] < cm[lag]) lag++;
+      const a = cm[lag - 1], b = cm[lag], c = cm[lag + 1] ?? b, den = a + c - 2 * b, sh = den ? (a - c) / (2 * den) : 0;
+      return sr / (lag + sh);
+    }
+  }
+  return null;
+}
 
 /* ------------------------------------------------------------------ Musi 3xOsc */
 class Osc3 extends Instrument {

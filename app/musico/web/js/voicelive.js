@@ -280,6 +280,52 @@ if (typeof window !== "undefined") {
   }
   function chOptions(filter) { return S.d.channels.filter(filter).map((c) => [c.id, c.name]); }
 
+  /* any sound as a Voice Live sound: a file from the computer, a sound or instrument from the Browser, or a new instrument */
+  const MELODIC = { track: 1, hold: 1, cut: 0, release: 0.3 }, ONESHOT = { track: 0 };
+  const MORE = [["__file", "＋ A sound from my computer…"], ["__inst", "＋ A new instrument…"]];
+  async function tuneRoot(id) {
+    const ch = Song.channel(S.d, id); if (!ch || ch.type !== "sampler") return;
+    const r = detectRoot(await loadSample(ch.sample));
+    if (r != null) edit((d) => { const c = Song.channel(d, id); if (c) c.root = Math.max(36, Math.min(84, r)); });
+  }
+  async function uploadSound(file, melodic) {
+    const fd = new FormData(); fd.append("file", file);
+    try {
+      const r = await api("POST", "/api/media/upload", null, fd);
+      const id = addChannel({ type: "sampler", sample: r.src, name: r.name, params: melodic ? MELODIC : ONESHOT });
+      if (melodic) await tuneRoot(id);
+      return id;
+    } catch (e) { toast(e.message, true); return null; }
+  }
+  async function pickSound(melodic, assign, anchor) {
+    const v = await new Promise((res) => {
+      if (anchor === "__file") return res("__file");
+      const before = new Set(S.d.channels.map((c) => c.id));
+      const wrap = (items) => items.map((it) => (it && typeof it === "object" && !it.header ? { ...it, sub: it.sub ? wrap(it.sub) : undefined, on: it.on ? () => { it.on(); const n = S.d.channels.find((c) => !before.has(c.id)); res(n ? n.id : null); } : undefined } : it));
+      const skip = new Set(["Plugin library…", "Sampler (empty)", "Sampler from file…", "Get free plugins…"]);
+      Menu.at(anchor, wrap(addChannelMenu().filter((it) => !(it && skip.has(it.label)))));
+    });
+    let id = v;
+    if (v === "__file") { const [f] = await pickFile("audio/*,.wav,.mp3,.ogg,.flac,.aif,.aiff"); if (!f) return; id = await uploadSound(f, melodic); }
+    if (!id) return;
+    if (melodic) { const c = Song.channel(S.d, id); if (c?.type === "sampler" && !c.params?.track) edit((d) => { const cc = Song.channel(d, id); cc.params = { ...(cc.params || {}), ...MELODIC }; }); }
+    setCfg(assign.bind(null, id));
+    toast(`${Song.channel(S.d, id)?.name || "Sound"} is ready in Voice Live.`);
+  }
+  /* drop a sound from the Browser or a file from the computer onto a pad or the Sound field */
+  function soundDrop(el, melodic, assign) {
+    el.addEventListener("dragover", (e) => { e.preventDefault(); el.classList.add("vl-drop"); });
+    el.addEventListener("dragleave", () => el.classList.remove("vl-drop"));
+    el.addEventListener("drop", async (e) => {
+      e.preventDefault(); e.stopPropagation(); el.classList.remove("vl-drop");
+      const m = dragData(e); let id = null;
+      if (m) { id = dropIntoRack(m, melodic ? MELODIC : ONESHOT); if (id && melodic && m.kind === "sample") await tuneRoot(id); }
+      else if (e.dataTransfer.files?.length) id = await uploadSound(e.dataTransfer.files[0], melodic);
+      if (id) { setCfg(assign.bind(null, id)); toast(`${Song.channel(S.d, id)?.name || "Sound"} is ready in Voice Live.`); }
+    });
+    return el;
+  }
+
   function renderVoiceLive(b) {
     b.innerHTML = ""; b.classList.add("vl");
     const tools = WM.wins.voicelive.tools; tools.innerHTML = "";
@@ -318,7 +364,11 @@ if (typeof window !== "undefined") {
     const keyLabel = VLS.key === "auto" ? (dk ? `Auto · ${VL.NAMES[dk.root]} ${dk.mode}` : "Auto · listening…") : VL.NAMES[+VLS.key];
     const chList = chOptions((c) => c.type !== "audio");
     b.append(h("div", { class: "vl-row vl-ctrls" },
-      sel("Sound", vlCfg().ch && Song.channel(S.d, vlCfg().ch) ? vlCfg().ch : "", [["", `Selected channel${S.selCh && Song.channel(S.d, S.selCh) ? " · " + Song.channel(S.d, S.selCh).name : ""}`], ...chList], (v) => setCfg((c) => { c.ch = v || null; })),
+      (() => { const asg = (id, c) => { c.ch = id; }, cur = vlCfg().ch && Song.channel(S.d, vlCfg().ch) ? vlCfg().ch : "";
+        const f = sel("Sound", cur, [["", `Selected channel${S.selCh && Song.channel(S.d, S.selCh) ? " · " + Song.channel(S.d, S.selCh).name : ""}`], ...chList, ...MORE],
+          (v) => { if (v.startsWith("__")) { $("select", f).value = cur; pickSound(true, asg, v === "__file" ? "__file" : f); } else setCfg((c) => { c.ch = v || null; }); });
+        f.dataset.tip = "Pick the sound your voice plays. You can also drop a sound from the Browser or a file from your computer here.";
+        return soundDrop(f, true, asg); })(),
       VLS.scale === "custom" ? null : sel("Key", VLS.key, [["auto", keyLabel], ...VL.NAMES.map((n, i) => [i, n])], (v) => { VLS.key = v; vlSave(); vlMode(); WM.render("voicelive"); }),
       sel("Scale", VLS.scale, Object.keys(VL.SCALE_LABEL).filter((k) => k !== "custom" || VLS.scale === "custom").map((k) => [k, VL.SCALE_LABEL[k]]), (v) => { VLS.scale = v; vlSave(); vlMode(); WM.render("voicelive"); }),
       sel("Octave", VLS.octave, [[-2, "−2"], [-1, "−1"], [0, "As sung"], [1, "+1"], [2, "+2"]], (v) => { VLS.octave = +v; vlSave(); allOff(); vlMode(); }),
@@ -342,10 +392,13 @@ if (typeof window !== "undefined") {
       const pad = h("div", { class: "vl-pad" + (tr ? " training" : ""), "data-cls": c, style: { "--c": VL.COLOR[c] } },
         h("div", { class: "vl-pad-name" }, VL.LABEL[c]), h("div", { class: "vl-pad-hint" }, VL.HINT[c]),
         h("div", { class: "vl-dots" }, ...Array.from({ length: TRAIN_N }, (_, i) => h("i", { class: i < Math.min(n, TRAIN_N) ? "on" : "" }))),
-        sel("Plays", id || "", [["", "Nothing"], ...drums], (v) => setCfg((cf) => { (cf.pads = cf.pads || {})[c] = v || null; }), "vl-plays"),
+        (() => { const asg = (nid, cf) => { (cf.pads = cf.pads || {})[c] = nid; };
+          const f = sel("Plays", id || "", [["", "Nothing"], ...drums, ...MORE], (v) => { if (v.startsWith("__")) { $("select", f).value = id || ""; pickSound(false, asg, v === "__file" ? "__file" : f); } else setCfg((cf) => { (cf.pads = cf.pads || {})[c] = v || null; }); }, "vl-plays");
+          return f; })(),
         h("div", { class: "vl-pad-btns" },
           h("button", { class: "btn sm" + (tr ? " primary" : ""), onclick: () => { if (tr) vl.training = null; else { if (!vl.on) vlStart(); vl.training = c; vl.trainCount = 0; } WM.render("voicelive"); } }, tr ? `Listening… ${vl.trainCount}/${TRAIN_N}` : n ? "Train again" : "Train"),
           n ? h("button", { class: "btn sm", "data-tip": "Forget this sound", onclick: () => { delete VLT[c]; vlTrainSave(); WM.render("voicelive"); } }, "✕") : null));
+      soundDrop(pad, false, (nid, cf) => { (cf.pads = cf.pads || {})[c] = nid; });
       pad.addEventListener("pointerdown", (e) => { if (e.target.closest("button,select")) return; vl.flash[c] = performance.now(); if (id) { const ch = Song.channel(S.d, id); E.keyOn(id, ch?.root || 60, 110); setTimeout(() => E.keyOff(id, ch?.root || 60), 250); } });
       grid.append(pad);
     }
@@ -357,7 +410,7 @@ if (typeof window !== "undefined") {
     b.append(h("div", { class: "vl-row vl-ctrls" },
       slider("Sensitivity", VLS.sens, (v) => { VLS.sens = v; vlSave(); vlMode(); }, "Higher catches softer hits; lower ignores breaths and room noise"),
       h("span", { class: "muted" }, trained >= 2 ? `Using your trained sounds (${trained} of 4).` : "Works right away for kick, snare and hat. Train your own sounds for better results, and to use the open hat.")));
-    b.append(h("small", { class: "muted vl-foot" }, "To train: press Train on a pad, then make that sound 6 times with short pauses. Each hit plays the pad's sound the moment you make it."));
+    b.append(h("small", { class: "muted vl-foot" }, "To train: press Train on a pad, then make that sound 6 times with short pauses. Each hit plays the pad's sound the moment you make it. Drop any sound from the Browser or your computer on a pad to use it."));
   }
 
   /* the big note and how in tune you are */
