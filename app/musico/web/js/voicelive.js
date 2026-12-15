@@ -311,7 +311,7 @@ if (typeof window !== "undefined") {
     vl.on = false; vl.training = null;
     if (VLS.monitor) Mic.setMonitor(false, Mic.cfg().monVol);
     if (vl.node) { vl.node.port.postMessage({ mode: "off" }); try { Mic.gain && Mic.gain.disconnect(vl.node); } catch (e) {} }
-    if (!Mic.recording && !AudioCfg.get().monitor) Mic.close();
+    if (!Mic.recording && !AudioCfg.get().monitor && !(window.Looper && Looper.usingMic())) Mic.close();
     if (WM.isOpen("voicelive")) WM.render("voicelive");
   }
   function vlMode() {

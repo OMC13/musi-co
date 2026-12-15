@@ -208,7 +208,7 @@ function devName(d) { return (d.label || "Device").replace(/^Default - /, "Defau
 
 /* ---- the Recorder window: everything needed to record a voice, in order */
 function openRecorder() {
-  WM.open("recorder", { icon: "mic", title: "Record audio", x: Math.max(30, innerWidth / 2 - 330), y: 40, w: 640, h: 600, color: "#FF3B30", keep: true, render: renderRecorder, onClose: () => { if (!Mic.recording && !AudioCfg.get().monitor) Mic.close(); } });
+  WM.open("recorder", { icon: "mic", title: "Record audio", x: Math.max(30, innerWidth / 2 - 330), y: 40, w: 640, h: 600, color: "#FF3B30", keep: true, render: renderRecorder, onClose: () => { if (!Mic.recording && !AudioCfg.get().monitor && !(window.Looper && Looper.usingMic())) Mic.close(); } });
 }
 async function renderRecorder(b) {
   b.innerHTML = ""; b.classList.add("col", "pad", "recorder");

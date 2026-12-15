@@ -389,13 +389,15 @@ async function modelsPane() {
 }
 const SHORTCUTS = [
   ["Space", "Play / stop"], ["L", "Switch PAT / SONG mode"], ["Ctrl+T", "Typing keyboard to piano on/off"], ["F4", "New pattern"], ["F2", "Rename pattern"],
-  ["F5", "Playlist"], ["F6", "Channel rack"], ["F7", "Piano roll"], ["F8", "Plugin library"], ["F9", "Mixer"], ["Alt+F8", "Browser"], ["Shift+F4", "Patterns"], ["F10", "Settings"], ["F11", "AI Co-pilot"], ["F1", "Shortcuts"],
+  ["F5", "Playlist"], ["F6", "Channel rack"], ["F7", "Piano roll"], ["F8", "Plugin library"], ["F9", "Mixer"], ["Alt+F8", "Browser"], ["Shift+F4", "Patterns"], ["Shift+F3", "Voice Live"], ["Shift+F2", "Looper"], ["F10", "Settings"], ["F11", "AI Co-pilot"], ["F1", "Shortcuts"],
   ["Channel rack: Del", "Delete the selected channels"], ["Channel rack: Ctrl+A", "Select every channel"], ["Channel rack: drag on empty space", "Select several channels"], ["Alt+↑ / Alt+↓", "Move the selected channel"],
   ["Playlist: Ctrl+B", "Duplicate the selected clip"], ["Right-click", "Options everywhere · right-drag deletes clips and notes"], ["Window title: right-click", "Snap the window to half the screen"], ["Alt+drag a window", "Move it without edge snapping"],
   ["Numpad + / −", "Next / previous pattern"], ["Ctrl+S", "Save"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["Ctrl+R", "Export WAV"], ["Ctrl+Shift+R", "Master and export"], ["Ctrl+O", "Songs"], ["Ctrl+Shift+O", "Open a .musico file"], ["Ctrl+Shift+S", "Save as .musico file"],
   ["Esc", "Close the focused window"], ["P / D / B / T", "Draw / delete / paint / mute tool (typing keyboard off)"],
   ["Piano roll: Ctrl+A, Ctrl+C, Ctrl+V", "Select all, copy, paste"], ["Piano roll: Del, ↑ ↓ (Shift = octave), ← →", "Delete, transpose, move"], ["Piano roll: Ctrl+drag", "Box select"], ["Piano roll / playlist: Shift+drag", "Duplicate"],
   ["Double-click a knob", "Reset"], ["Right-click a knob", "Reset or type a value"], ["Shift+drag a knob", "Fine adjust"],
+  ["Looper: 1 to 5", "REC / PLAY on that track (Shift+1 to 5 clears it)"], ["Looper: Q W E R T", "STOP a track (hold to clear)"], ["Looper: A S D F", "INPUT FX A to D"], ["Looper: Z X C V", "TRACK FX A to D"],
+  ["Looper: Space", "ALL START / STOP"], ["Looper: U, B, G", "Undo/redo, rhythm, tap tempo (remap in MENU, KEYS & MIDI)"],
 ];
 async function keysPane() { return h("div", { class: "col" }, h("table", { class: "keys" }, ...SHORTCUTS.map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v))))); }
 async function aboutPane() {

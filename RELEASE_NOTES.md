@@ -1,3 +1,18 @@
+## Musi-Co 0.7.0
+
+### New
+- **Looper**: a five-track loop station for voice and beatbox, next to Voice Live (the loop button beside the microphone button, or **Shift+F2**). Its panel is laid out like a hardware loop station: INPUT FX on the left, a screen with four knobs in the middle, TRACK FX, rhythm, tap tempo, undo/redo and ALL START/STOP on the right, and five tracks below, each with a big REC/PLAY pad and its light ring, a STOP button and a fader.
+  - **Record, overdub, play**: press REC/PLAY to record, again to overdub, again to play. The first loop sets the tempo; the others start on the bar and stay a whole number of measures, so everything stays in time. Hold STOP to clear a track.
+  - **Undo and redo** the last recording or overdub on each track.
+  - **Per track**: reverse, one shot, half or double speed, loop sync on or off, overdub or replace, fixed length in measures, fade in and out, stop at the end of the loop, level and pan.
+  - **INPUT FX and TRACK FX**: four at a time from four banks of four, each on a toggle or held down. 30 effects, among them filter, sweep, isolator, slicer, beat roll, delay, tape echo, reverb, octave, harmony, hard tune, robot, radio, lo-fi and distortion. Tempo effects follow the looper's tempo.
+  - **Rhythm**: 15 patterns (rock, hip-hop, boom bap, trap, house, maqsoum, saidi, malfuf, ayoub and more) in three kits, with a count-in before the first loop.
+  - **99 memories**: save the five loops with their settings and effects, and load them back later.
+  - **Play it hands-free**: keys 1 to 5, Q W E R T, A S D F, Z X C V and Space by default, and any key or MIDI pad or pedal can be set in MENU > KEYS & MIDI.
+  - **Latency is corrected**: what you record lines up with what you hear, and an offset can be set by hand.
+  - **Send loops to the playlist** turns each loop into an audio clip in your song.
+  - The source can be the microphone, the song, or both.
+
 ## Musi-Co 0.6.2
 
 ### New

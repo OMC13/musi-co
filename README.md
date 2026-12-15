@@ -85,6 +85,14 @@ Press the **microphone button next to the Drum pad** (or **Shift + F3**). As you
 - **Record into pattern** plays the pattern and writes what you perform: beats on the step grid, notes in the piano roll, snapped to 1/16 or 1/8 or kept as you played them.
 - Use headphones so the instruments don't get back into the microphone. Runs on your computer in the audio engine, with nothing to download.
 
+### 🔁 Looper (five-track loop station)
+Press the **loop button next to Voice Live** (or **Shift + F2**). It works like a hardware loop station, on your computer:
+
+- **Five synced tracks**: REC, overdub and PLAY on one pad per track, STOP (hold to clear), a fader each, and undo/redo. The first loop sets the tempo and the rest lock to it.
+- **INPUT FX and TRACK FX**: four banks of four from 30 effects (filters, sweep, isolator, slicer, beat roll, delay, reverb, octave, harmony, hard tune, robot and more), on a toggle or held.
+- **Rhythm** with 15 patterns, Arabic rhythms included, and a count-in. **Tap tempo**, **99 memories**, reverse, one shot, half or double speed, fades.
+- Play it with keys or a MIDI controller, and send your loops to the playlist when you're done.
+
 ### 💾 Save the way you expect
 Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.
 

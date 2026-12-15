@@ -148,14 +148,14 @@ function buildToolbar() {
     ADD: () => [{ label: "Channel", sub: addChannelMenu() }, { label: "Mixer track", on: () => edit((d) => d.mixer.push(newInsert(d.mixer.length))) }, { label: "Pattern", key: "F4", on: newPattern }],
     PATTERNS: () => [{ label: "New pattern", key: "F4", on: newPattern }, { label: "From a template", sub: templateMenu() }, { label: "Rename…", key: "F2", on: renamePattern }, { label: "Clone", on: () => edit((d) => { const p = JSON.parse(JSON.stringify(Song.pattern(d))); p.id = uid(); p.name += " (2)"; d.patterns.push(p); d.current_pattern = p.id; }) }, "-",
       ...S.d.patterns.map((p) => ({ label: p.name, checked: p.id === S.d.current_pattern, on: () => selectPattern(p.id) }))],
-    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Voice Live", key: "Shift+F3", on: () => WM.toggle("voicelive", () => openVoiceLive()) }, { label: "Mixer", key: "F9", on: openMixer },
+    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Voice Live", key: "Shift+F3", on: () => WM.toggle("voicelive", () => openVoiceLive()) }, { label: "Looper", key: "Shift+F2", on: () => WM.toggle("looper", openLooper) }, { label: "Mixer", key: "F9", on: openMixer },
       { label: "Patterns", key: "Shift+F4", on: openPatterns }, { label: "Browser", key: "Alt+F8", on: toggleBrowser }, { label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "AI Co-pilot", key: "F11", on: () => openCopilot() },
       "-", { label: "Theme", sub: Object.entries(THEMES).map(([k, t]) => ({ label: t.label, checked: Theme.name === k, on: () => Theme.set(k) })) }, { label: "Window edge snapping", checked: WM.snapOn !== false, on: () => { WM.snapOn = WM.snapOn === false; try { localStorage.setItem("wm:snap", WM.snapOn ? "1" : "0"); } catch (e) {} } },
       { label: "Reset window layout", on: resetLayout }],
     OPTIONS: () => [{ label: "Settings…", key: "F10", on: () => openSettings("general") }, { label: "Audio settings", on: () => openSettings("audio") }, { label: "MIDI & keyboard", on: () => openSettings("midi") }, { label: "Appearance & themes", on: () => openSettings("appearance") },
       { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "Components…", on: openComponents }, { label: "MCP for AI agents", on: openMcp }, "-",
       { label: "Metronome", checked: E.metronome, on: () => { E.metronome = !E.metronome; UI.renderTop(); } }, { label: "Typing keyboard to piano", key: "Ctrl+T", checked: S.typing, on: toggleTyping }],
-    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Sound library (real instruments, Freesound)", on: () => openSoundLib() }, { label: "Record audio…", on: openRecorder }, { label: "Voice Live (beatbox and hum into instruments)", key: "Shift+F3", on: () => openVoiceLive() }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
+    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Sound library (real instruments, Freesound)", on: () => openSoundLib() }, { label: "Record audio…", on: openRecorder }, { label: "Voice Live (beatbox and hum into instruments)", key: "Shift+F3", on: () => openVoiceLive() }, { label: "Looper (five-track loop station)", key: "Shift+F2", on: openLooper }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
       { label: "Get free plugins", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }, { label: "Icon library", on: () => openIconLibrary() }, { label: "MCP for AI agents", on: openMcp }],
     HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "Check for updates", on: () => checkUpdates(false) }, { label: "Musi-Co on GitHub", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co" }) },
       { label: "Report a problem", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co/issues" }) }, "-", { label: "Support Musi-Co ♥", on: openSupport }, { label: "About Musi-Co", on: () => openSettings("about") }],
@@ -196,7 +196,7 @@ function buildToolbar() {
   for (const b of $$("[data-win]")) b.addEventListener("click", () => {
     const k = b.dataset.win;
     if (k === "browser") return toggleBrowser();
-    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot(), patterns: openPatterns, library: () => openLibrary(), drumpad: openDrumPad, voicelive: () => openVoiceLive() }[k];
+    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot(), patterns: openPatterns, library: () => openLibrary(), drumpad: openDrumPad, voicelive: () => openVoiceLive(), looper: openLooper }[k];
     WM.toggle(k, open);
   });
   $("#mcpPill").addEventListener("click", () => WM.toggle("mcp", openMcp));
@@ -249,6 +249,7 @@ function noteUp(p) {
 }
 function onKeyDown(e) {
   if (e.key === "Escape" && $("#picker")) { closePicker(); return; }
+  if (looperKeyDown(e)) { e.preventDefault(); return; }
   if (!e.target.closest?.("input,textarea,select") && padKeyDown(e)) return;
   const t = e.target;
   if (t.matches && t.matches("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") t.blur(); return; }
@@ -267,6 +268,7 @@ function onKeyDown(e) {
     return;
   }
   if (e.altKey && e.key === "F8") { e.preventDefault(); toggleBrowser(); return; }
+  if (e.shiftKey && e.key === "F2") { e.preventDefault(); WM.toggle("looper", openLooper); return; }
   if (e.shiftKey && e.key === "F3") { e.preventDefault(); WM.toggle("voicelive", () => openVoiceLive()); return; }
   if (e.shiftKey && e.key === "F4") { e.preventDefault(); WM.toggle("patterns", openPatterns); return; }
   if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && S.selCh) { e.preventDefault(); moveChannel(S.selCh, e.key === "ArrowUp" ? -1 : 1); return; }
@@ -287,6 +289,7 @@ function onKeyDown(e) {
   }
 }
 function onKeyUp(e) {
+  if (looperKeyUp(e)) return;
   if (WM.focused === "drumpad" && padConfig().pads.some((p) => p.key === e.code)) return; if (S.typing && e.code in KEYMAP) noteUp(12 * S.octave + KEYMAP[e.code]); }
 
 /* ------------------------------------------------------------------ MIDI keyboards */
@@ -301,6 +304,7 @@ const MIDI = {
     } catch (e) { this.status = "MIDI access was refused."; }
   },
   msg([st, a, b]) {
+    if (Looper.midi([st, a, b])) return; // pads and pedals assigned to the looper drive it instead of playing notes
     const c = st & 0xf0;
     if (c === 0x90 && b > 0) noteDown(a, b);
     else if (c === 0x80 || (c === 0x90 && b === 0)) noteUp(a);

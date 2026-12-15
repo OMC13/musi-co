@@ -21,10 +21,11 @@ MODELS = DATA / "models"            # Hugging Face snapshots
 ENGINES = DATA / "engines"          # ACE-Step and other AI engines
 KIT = DATA / "kit"                  # built-in drum kit
 LOGS = DATA / "logs"
+LOOPER = DATA / "looper"            # the looper's saved memories: memNN/memory.json + trackN.wav
 SETTINGS_FILE = DATA / "settings.json"
 PORT_FILE = DATA / "port.txt"
 
-for p in (PROJECTS, PLUGINS, DOWNLOADS, MODELS, ENGINES, KIT, LOGS):
+for p in (PROJECTS, PLUGINS, DOWNLOADS, MODELS, ENGINES, KIT, LOGS, LOOPER):
     p.mkdir(parents=True, exist_ok=True)
 
 APP_DIR = Path(__file__).resolve().parent

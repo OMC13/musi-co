@@ -17,7 +17,7 @@ import importlib.util
 import subprocess
 
 from . import __version__, jobs, project as P, songfile
-from .paths import DOWNLOADS, INSTALL_DIR, PLUGINS, SR, WEB_DIR, find_uv, load_settings, update_settings
+from .paths import DOWNLOADS, INSTALL_DIR, LOOPER, PLUGINS, SR, WEB_DIR, find_uv, load_settings, update_settings
 
 AUDIO_MODULES = ("numpy", "pedalboard", "soundfile", "sounddevice", "pyloudnorm", "matchering", "huggingface_hub", "mcp")
 
@@ -964,6 +964,102 @@ def app_restart():
     _stop_live()
     threading.Timer(0.8, lambda: os._exit(0)).start()
     return ok()
+
+
+# ------------------------------------------------------------------ looper memories (99 slots, kept outside any song)
+def _mem_dir(n: int) -> Path:
+    if not 1 <= n <= 99:
+        raise HTTPException(404)
+    return LOOPER / f"mem{n:02d}"
+
+
+def _mem_meta(d: Path) -> dict | None:
+    try:
+        return json.loads((d / "memory.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+@app.get("/api/looper/memories")
+def looper_memories():
+    out = []
+    for n in range(1, 100):
+        m = _mem_meta(_mem_dir(n))
+        if m:
+            out.append({"n": n, "name": str(m.get("name", ""))[:16], "bpm": m.get("bpm"),
+                        "tracks": [i for i, t in enumerate(m.get("tracks") or []) if t]})
+    return {"memories": out}
+
+
+@app.get("/api/looper/memory/{n}")
+def looper_memory(n: int):
+    m = _mem_meta(_mem_dir(n))
+    if not m:
+        raise HTTPException(404, "This memory is empty.")
+    return m
+
+
+@app.put("/api/looper/memory/{n}")
+async def looper_memory_save(n: int, request: Request):
+    d = _mem_dir(n)
+    form = await request.form()
+    try:
+        meta = json.loads(form.get("meta") or "{}")
+    except ValueError:
+        raise HTTPException(400, "Bad memory data.")
+    if not isinstance(meta, dict):
+        raise HTTPException(400, "Bad memory data.")
+    tmp = LOOPER / f".mem{n:02d}_{uuid.uuid4().hex[:8]}"
+    tmp.mkdir(parents=True)
+    try:
+        for i in range(1, 6):
+            f = form.get(f"track{i}")
+            if f is None or isinstance(f, str):
+                continue
+            data = await f.read()
+            if data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+                raise HTTPException(400, f"Track {i} is not a WAV file.")
+            (tmp / f"track{i}.wav").write_bytes(data)
+        meta["name"] = str(meta.get("name") or f"MEMORY {n:02d}")[:16]
+        (tmp / "memory.json").write_text(json.dumps(meta), "utf-8")
+        old = None
+        if d.exists():
+            old = d.with_name(d.name + f".old_{uuid.uuid4().hex[:6]}")
+            d.rename(old)
+        tmp.rename(d)
+        if old:
+            shutil.rmtree(old, ignore_errors=True)
+    finally:
+        if tmp.exists():
+            shutil.rmtree(tmp, ignore_errors=True)
+    return ok()
+
+
+@app.put("/api/looper/memory/{n}/name")
+def looper_memory_rename(n: int, body: dict = Body(...)):
+    d = _mem_dir(n)
+    m = _mem_meta(d)
+    if not m:
+        raise HTTPException(404, "This memory is empty.")
+    m["name"] = str(body.get("name") or "")[:16] or f"MEMORY {n:02d}"
+    (d / "memory.json").write_text(json.dumps(m), "utf-8")
+    return ok()
+
+
+@app.delete("/api/looper/memory/{n}")
+def looper_memory_delete(n: int):
+    shutil.rmtree(_mem_dir(n), ignore_errors=True)
+    return ok()
+
+
+@app.get("/api/looper/memory/{n}/track/{i}")
+def looper_memory_track(n: int, i: int):
+    if not 1 <= i <= 5:
+        raise HTTPException(404)
+    p = _mem_dir(n) / f"track{i}.wav"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 app.mount("/", StaticFiles(directory=str(WEB_DIR), html=True), name="web")
