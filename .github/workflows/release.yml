@@ -1,26 +1,45 @@
-# Push a tag like v0.3.1 and GitHub builds the Windows installer and publishes the release.
-# Musi-Co checks these releases for updates.
+# Push to main with a new version in app/pyproject.toml: GitHub builds the installer,
+# creates the tag and publishes the release (notes from RELEASE_NOTES.md).
+# Installed copies of Musi-Co check these releases for updates.
 name: Release
 on:
   push:
-    tags: ["v*"]
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: v
+        run: |
+          v=$(grep -m1 '^version' app/pyproject.toml | sed 's/.*"\(.*\)".*/\1/')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git rev-parse "v$v" >/dev/null 2>&1; then echo "exists=true" >> "$GITHUB_OUTPUT"; else echo "exists=false" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-python@v5
+        if: steps.v.outputs.exists == 'false'
         with:
           python-version: "3.12"
       - name: Install NSIS
+        if: steps.v.outputs.exists == 'false'
         run: sudo apt-get update && sudo apt-get install -y nsis
       - name: Build installer
-        run: ./build.sh
+        if: steps.v.outputs.exists == 'false'
+        run: |
+          ./build.sh
+          cp "dist/Musi-Co-Setup-${{ steps.v.outputs.version }}.exe" dist/Musi-Co-Setup-x64.exe
       - name: Publish release
+        if: steps.v.outputs.exists == 'false'
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Musi-Co-Setup-*.exe
-          generate_release_notes: true
+          tag_name: v${{ steps.v.outputs.version }}
+          name: Musi-Co ${{ steps.v.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          files: |
+            dist/Musi-Co-Setup-x64.exe
+            dist/Musi-Co-Setup-${{ steps.v.outputs.version }}.exe
