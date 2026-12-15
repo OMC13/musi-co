@@ -65,6 +65,8 @@ def wait_job(jid: str, timeout=3600) -> dict:
             return j["result"]
         if j["status"] == "error":
             raise ToolError(j["error"])
+        if j["status"] == "cancelled":
+            raise ToolError("Stopped in Musi-Co.")
         time.sleep(1)
     raise ToolError("Still running in Musi-Co.")
 

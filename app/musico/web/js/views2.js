@@ -72,9 +72,118 @@ async function diagCard(st) {
   if (S.aiDiag && !st.starting) fill(S.aiDiag); else if (st.diag) fill(st.diag); else load(0);
   return card;
 }
+const GB = (b) => (b / 2 ** 30).toFixed(1) + " GB";
+function memoryCard() {
+  const card = h("div", { class: "card mem" });
+  const closeEng = h("input", { type: "checkbox", checked: !!S.memCloseEngine });
+  closeEng.addEventListener("change", () => (S.memCloseEngine = closeEng.checked));
+  const fill = (m) => {
+    card.innerHTML = "";
+    const pct = m.ram_total ? Math.round(100 - (m.ram_free / m.ram_total) * 100) : 0;
+    card.append(h("div", { class: "row" }, h("b", { class: "grow" }, `Memory ${pct}% used · ${GB(m.ram_free)} free of ${GB(m.ram_total)}`),
+      h("button", { class: "btn sm primary", title: "Frees only what Musi-Co holds. Other programs are never closed.", onclick: async (e) => {
+        e.target.disabled = true; e.target.textContent = "Freeing…";
+        try {
+          const r = await api("POST", "/api/ai/memory/free", { close_engine: closeEng.checked });
+          const gain = (r.after - r.before) / 2 ** 30;
+          toast((gain > 0.05 ? `Freed ${gain.toFixed(1)} GB. ` : "Done. ") + (r.done || []).join(" "));
+          fill(r);
+          if (closeEng.checked) WM.render("copilot");
+        } catch (er) { toast(er.message, true); e.target.disabled = false; e.target.textContent = "Free memory"; }
+      } }, "Free memory")),
+      h("div", { class: "pbar" }, h("i", { style: { width: pct + "%", background: pct > 90 ? "var(--red,#ff5a5a)" : "" } })),
+      h("small", { class: "muted" }, `Musi-Co ${GB(m.musico)}` + (m.engine_running ? ` · AI engine ${GB(m.engine)}` : "")),
+      m.engine_running ? h("label", { class: "row" }, closeEng, h("small", {}, "Also close the AI engine and its models (it reloads the next time you generate)")) : null);
+    if (m.heavy && m.heavy.length) card.append(h("details", {}, h("summary", {}, h("small", {}, "What uses the most memory (to close yourself if you want)")),
+      ...m.heavy.map((p) => h("small", { class: "muted", style: { display: "block" } }, `${p.name} · ${GB(p.bytes)}`))));
+  };
+  card.append(h("small", { class: "muted" }, "Reading memory…"));
+  api("GET", "/api/ai/memory").then(fill).catch(() => card.remove());
+  return card;
+}
+function sourcePicker(providers) {
+  const kind = S.genKind = S.genKind || "music";
+  const opts = [];
+  if (kind === "music") opts.push(["local", "This computer (ACE-Step, free, offline)"]);
+  for (const p of providers) if (p.kinds.includes(kind)) opts.push([p.id, `${p.name} online` + (p.has_key ? "" : " (needs your free key)")]);
+  if (!opts.some(([v]) => v === S.genSrc)) S.genSrc = opts[0][0];
+  const sel = h("select", { "aria-label": "Where to generate" }, ...opts.map(([v, l]) => h("option", { value: v, selected: v === S.genSrc }, l)));
+  sel.addEventListener("change", () => { S.genSrc = sel.value; WM.render("copilot"); });
+  const tab = (k, label) => h("button", { class: "btn sm" + (kind === k ? " primary" : ""), onclick: () => { S.genKind = k; WM.render("copilot"); } }, label);
+  return h("div", { class: "col" }, h("div", { class: "row" }, tab("music", "Music"), tab("voice", "Voice")), h("label", { class: "field" }, h("span", {}, "Make it on"), sel));
+}
+function keyCard(p) {
+  const inp = h("input", { type: "password", placeholder: p.has_key ? `Saved (${p.key_hint}). Paste a new one to replace it` : `Paste your ${p.name} API key`, "aria-label": `${p.name} API key` });
+  return h("div", { class: "card" }, h("b", {}, p.name), h("small", { class: "muted" }, p.free),
+    h("div", { class: "row nowrap" }, inp,
+      h("button", { class: "btn sm", onclick: async () => {
+        if (!inp.value.trim()) { toast("Paste the key first"); return; }
+        try { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: inp.value }); toast("Key saved on this computer"); WM.render("copilot"); } catch (e) { toast(e.message, true); }
+      } }, "Save"),
+      p.has_key ? h("button", { class: "btn sm", onclick: async () => { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: "" }); toast("Key removed"); WM.render("copilot"); } }, "Remove") : null,
+      h("button", { class: "btn sm", onclick: () => api("POST", "/api/open-url", { url: p.key_url }) }, "Get a free key")),
+    h("small", { class: "muted" }, "The key stays on this computer and is sent only to " + p.name + "."));
+}
+function cloudView(p, wrap) {
+  wrap.append(keyCard(p));
+  if (!p.has_key) return wrap;
+  if (S.genErr) wrap.append(h("div", { class: "card bad" }, h("div", { class: "row" }, h("b", { class: "grow" }, "The last generation stopped"), h("button", { class: "btn sm", onclick: () => { S.genErr = null; WM.render("copilot"); } }, "×")), h("pre", { class: "log" }, S.genErr)));
+  const kind = S.genKind;
+  const g = S.gen = S.gen || { prompt: "Dark trap beat, oud melody, heavy 808, room for vocals", inst: true, lyrics: "", dur: 60, key: "", lang: "en" };
+  const v = S.voiceGen = S.voiceGen || { text: "", voice: "", style: "" };
+  const models = (kind === "music" ? p.music_models : p.voice_models) || [];
+  const model = h("select", { "aria-label": "Model" }, ...models.map((m) => h("option", { value: m, selected: (S.cloudModel || {})[p.id + kind] === m }, m)));
+  model.addEventListener("change", () => { S.cloudModel = { ...(S.cloudModel || {}), [p.id + kind]: model.value }; });
+  const lang = h("select", { "aria-label": "Language" }, ...[["en", "English"], ["ar", "Arabic"], ["fr", "French"], ["es", "Spanish"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]].map(([x, l]) => h("option", { value: x, selected: g.lang === x }, l)));
+  const send = (body, label) => trackJob(api("POST", "/api/ai/cloud/generate", { provider: p.id, kind, model: model.value, language: lang.value, start_beat: 0, ...body }), label, () => pull(true),
+    (err) => { S.genErr = err; WM.isOpen("copilot") && WM.render("copilot"); });
+  if (kind === "music") {
+    const prompt = h("textarea", { rows: 4, "aria-label": "Describe the music" }, g.prompt);
+    const inst = h("input", { type: "checkbox", checked: g.inst });
+    const lyr = h("textarea", { rows: 5, placeholder: "[Verse]\n…\n[Chorus]\n…", "aria-label": "Lyrics" }, g.lyrics);
+    const lyrBox = h("label", { class: "field", hidden: g.inst }, h("span", {}, "Lyrics"), lyr);
+    inst.addEventListener("change", () => { lyrBox.hidden = inst.checked; });
+    const dur = h("input", { type: "number", min: 10, max: 300, value: Math.min(300, g.dur), "aria-label": "Length in seconds" });
+    const key = h("input", { value: g.key, placeholder: "e.g. A minor", "aria-label": "Key" });
+    wrap.append(h("label", { class: "field" }, h("span", {}, "Describe the music"), prompt),
+      h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", {}, "Length (s)"), dur), h("label", { class: "field grow" }, h("span", {}, "Key"), key)),
+      h("label", { class: "row" }, inst, "Instrumental"), lyrBox,
+      h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", {}, "Vocal language"), lang), h("label", { class: "field grow" }, h("span", {}, "Model"), model)),
+      h("small", { class: "muted" }, `Tempo follows the song (${S.d.bpm} BPM). Your computer does no work; the result lands on a new playlist track.`),
+      h("button", { class: "btn primary", onclick: async () => {
+        Object.assign(g, { prompt: prompt.value, inst: inst.checked, lyrics: lyr.value, dur: +dur.value, key: key.value, lang: lang.value });
+        await flush(); S.genErr = null;
+        send({ prompt: g.prompt, lyrics: g.lyrics, instrumental: g.inst, duration: g.dur, key: g.key }, `Generating on ${p.name}`);
+      } }, "Generate"));
+  } else {
+    const text = h("textarea", { rows: 5, placeholder: "The words to speak", "aria-label": "Words to speak" }, v.text);
+    const voices = p.voices || [];
+    const voice = h("input", { value: v.voice || voices[0] || "", list: "voices-" + p.id, "aria-label": "Voice" });
+    const dl = h("datalist", { id: "voices-" + p.id }, ...voices.map((x) => h("option", { value: x })));
+    const style = h("input", { value: v.style, placeholder: "e.g. Say cheerfully, like a radio host", "aria-label": "How to say it" });
+    wrap.append(h("label", { class: "field" }, h("span", {}, "Words to speak"), text),
+      h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", {}, "Voice"), voice, dl), h("label", { class: "field grow" }, h("span", {}, "Language"), lang)),
+      p.id === "gemini" ? h("label", { class: "field" }, h("span", {}, "How to say it (optional)"), style) : null,
+      h("label", { class: "field" }, h("span", {}, "Model"), model),
+      h("small", { class: "muted" }, "The voice lands on a new playlist track."),
+      h("button", { class: "btn primary", onclick: async () => {
+        Object.assign(v, { text: text.value, voice: voice.value, style: style.value });
+        await flush(); S.genErr = null;
+        send({ text: v.text, voice: v.voice, style: v.style }, `Making a voice on ${p.name}`);
+      } }, "Make the voice"));
+  }
+  return wrap;
+}
 async function genView() {
   const wrap = h("div", { class: "col" });
   if (S.components && !S.components.full) { wrap.append(h("div", { class: "card" }, h("b", {}, "AI needs the audio components"), h("button", { class: "btn primary", onclick: openComponents }, "Install components"))); return wrap; }
+  let providers = [];
+  try { providers = await api("GET", "/api/ai/cloud"); } catch (e) { /* offline is fine */ }
+  wrap.append(memoryCard(), sourcePicker(providers));
+  if (S.genSrc !== "local") {
+    const p = providers.find((x) => x.id === S.genSrc);
+    if (p) return cloudView(p, wrap);
+  }
   let st;
   try { st = await api("GET", "/api/ai/engine"); } catch (e) { st = { installed: false }; }
   const again = (ms) => setTimeout(() => WM.isOpen("copilot") && S.cp === "gen" && WM.render("copilot"), ms);
@@ -111,6 +220,8 @@ async function genView() {
   }
   if (S.genErr) wrap.append(h("div", { class: "card bad" }, h("div", { class: "row" }, h("b", { class: "grow" }, "The last generation stopped"), h("button", { class: "btn sm", onclick: () => { S.genErr = null; WM.render("copilot"); } }, "×")),
     h("pre", { class: "log" }, S.genErr)));
+  wrap.append(planCard(st));
+  if (st.generating) wrap.append(h("small", { class: "muted" }, "A generation is running" + (st.waiting ? `, and ${st.waiting} more waiting` : "") + ". A new one waits for it, so they never fight for memory. Its Stop button is in the box at the bottom right."));
   const g = S.gen = S.gen || { prompt: "Dark trap beat, oud melody, heavy 808, room for vocals", inst: true, lyrics: "", dur: 60, key: "", lang: "en" };
   const prompt = h("textarea", { rows: 4, "aria-label": "Describe the music" }, g.prompt);
   const inst = h("input", { type: "checkbox", checked: g.inst });
@@ -133,6 +244,20 @@ async function genView() {
     } }, "Generate"),
     h("button", { class: "btn", onclick: async () => { await api("POST", "/api/ai/engine/stop"); WM.render("copilot"); } }, "Stop engine (free GPU memory)"));
   return wrap;
+}
+function planCard(st) {
+  const plan = st.plan || {};
+  const sel = h("select", { "aria-label": "Memory use" }, ...[["auto", "Automatic"], ["low", "Low memory (slower, safest)"], ["normal", "Normal (fastest, needs more memory)"]]
+    .map(([v, l]) => h("option", { value: v, selected: (plan.mode || S.aiMode || "auto") === v }, l)));
+  sel.addEventListener("change", async () => {
+    try {
+      const r = await api("PUT", "/api/ai/memory-mode", { mode: sel.value }); S.aiMode = sel.value;
+      if (r.restart_needed) toast("Applies the next time the engine starts. Press Stop engine, then Start engine.");
+    } catch (e) { toast(e.message, true); }
+  });
+  return h("details", { class: "card" }, h("summary", {}, h("b", {}, "Memory use: " + (plan.label || "Automatic"))),
+    ...(plan.notes || []).map((n) => h("small", { class: "muted", style: { display: "block" } }, "• " + n)),
+    h("label", { class: "field" }, h("span", {}, "Mode"), sel));
 }
 function mixView() {
   const wrap = h("div", { class: "col" });

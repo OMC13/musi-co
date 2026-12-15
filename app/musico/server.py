@@ -802,6 +802,13 @@ def job(jid: str):
     return j
 
 
+@app.post("/api/jobs/{jid}/cancel")
+def job_cancel(jid: str):
+    if not jobs.cancel(jid):
+        raise RuntimeError("This task can't be stopped (it may have just finished).")
+    return ok()
+
+
 # ---------------------------------------------------------------- engine ops (MCP)
 @app.put("/api/catalog")
 def put_catalog(body: dict = Body(...)):
@@ -860,6 +867,54 @@ def ai_engine_start():
 @app.post("/api/ai/engine/stop")
 def ai_engine_stop():
     return ai.ace_stop()
+
+
+@app.get("/api/ai/memory")
+def ai_memory():
+    return ai.memory_report()
+
+
+@app.post("/api/ai/memory/free")
+def ai_memory_free(body: dict = Body(default={})):
+    return ai.free_memory(bool(body.get("close_engine")))
+
+
+@app.get("/api/ai/plan")
+def ai_plan():
+    return ai.memory_plan()
+
+
+@app.put("/api/ai/memory-mode")
+def ai_memory_mode(body: dict = Body(...)):
+    mode = body.get("mode", "auto")
+    if mode not in ("auto", "low", "normal"):
+        raise RuntimeError("Unknown memory mode")
+    update_settings(ai_memory_mode=mode)
+    return {"mode": mode, "plan": ai.memory_plan(), "restart_needed": ai.ace_status()["running"]}
+
+
+@app.get("/api/ai/cloud")
+def ai_cloud():
+    from . import cloud
+    return cloud.providers()
+
+
+@app.put("/api/ai/cloud/{provider}/key")
+def ai_cloud_key(provider: str, body: dict = Body(...)):
+    from . import cloud
+    return cloud.set_key(provider, body.get("key"))
+
+
+@app.post("/api/ai/cloud/generate")
+def ai_cloud_generate(body: dict = Body(...)):
+    from . import cloud
+    st = store()
+    jid = jobs.start("cloud-" + str(body.get("kind", "music")), cloud.generate, st, body.get("provider", ""),
+                     body.get("kind", "music"), body.get("prompt", ""), body.get("lyrics", ""),
+                     float(body.get("duration", 60)), body.get("bpm") or st.data["bpm"], body.get("key", ""),
+                     bool(body.get("instrumental", True)), body.get("language", "en"), float(body.get("start_beat", 0)),
+                     body.get("voice", ""), body.get("model", ""), body.get("text", ""), body.get("style", ""))
+    return {"job": jid}
 
 
 @app.post("/api/ai/generate")

@@ -1,0 +1,297 @@
+"""Online music and voice generators with free tiers, next to the local ACE-Step engine.
+
+Each service needs the user's own API key (made on the service's site and pasted in the Co-pilot).
+Keys stay in settings.json on this computer and are only sent to that service.
+Free tiers change; the notes below say what each service listed when this was written (December 2026).
+"""
+import base64
+import io
+import struct
+import time
+from pathlib import Path
+
+import httpx
+
+from .jobs import Cancelled
+from .paths import load_settings, update_settings
+
+PROVIDERS = {
+    "deapi": {
+        "name": "deAPI", "kinds": ["music", "voice"], "key_url": "https://app.deapi.ai",
+        "music_models": ["AceStep_1_5_XL_Turbo_INT8", "AceStep_1_5_Turbo", "AceStep_1_5_XL_Base_INT8"],
+        "voice_models": ["Kokoro"], "voices": ["af_sky", "af_bella", "am_adam", "bf_emma", "bm_george"],
+        "free": "ACE-Step 1.5 (also the bigger XL model) on their GPUs, so your laptop does nothing. "
+                "$5 of free credit when you sign up, then about $0.002 a song. "
+                "Free accounts: 1 song a minute and 15 a day; 300 voice lines a day.",
+    },
+    "elevenlabs": {
+        "name": "ElevenLabs", "kinds": ["music", "voice"], "key_url": "https://elevenlabs.io/app/settings/api-keys",
+        "music_models": ["music_v1"], "voice_models": ["eleven_multilingual_v2", "eleven_flash_v2_5"],
+        "voices": ["JBFqnCBsd6RMkjVDRZzb"],
+        "free": "Free plan: about 10,000 characters of speech a month and a few minutes of music through the API. "
+                "Using the music commercially needs a paid plan.",
+    },
+    "gemini": {
+        "name": "Google Gemini (voice)", "kinds": ["voice"], "key_url": "https://aistudio.google.com/apikey",
+        "voice_models": ["gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"],
+        "voices": ["Kore", "Puck", "Charon", "Fenrir", "Aoede", "Leda", "Orus", "Zephyr"],
+        "free": "Speech is in Gemini's free tier, with daily limits. "
+                "Google's music model (Lyria) is paid only in the API, so it is not offered here.",
+    },
+}
+
+DEAPI = "https://api.deapi.ai"
+ELEVEN = "https://api.elevenlabs.io"
+GEMINI = "https://generativelanguage.googleapis.com/v1beta"
+TIMEOUT = 900  # a cloud job that takes longer than 15 minutes is treated as lost
+
+
+def _keys() -> dict:
+    return dict(load_settings().get("cloud_keys") or {})
+
+
+def key_for(provider: str) -> str:
+    k = (_keys().get(provider) or "").strip()
+    if not k:
+        raise RuntimeError(f"Add your {PROVIDERS[provider]['name']} API key in the Co-pilot (Generate) first.")
+    return k
+
+
+def set_key(provider: str, key: str | None) -> dict:
+    if provider not in PROVIDERS:
+        raise KeyError(provider)
+    keys = _keys()
+    key = (key or "").strip()
+    if key:
+        keys[provider] = key
+    else:
+        keys.pop(provider, None)
+    update_settings(cloud_keys=keys)
+    return providers()
+
+
+def providers() -> list[dict]:
+    """What the UI shows. Keys never go back to the page, only whether one is saved and its last 4 characters."""
+    keys = _keys()
+    out = []
+    for pid, p in PROVIDERS.items():
+        k = keys.get(pid) or ""
+        out.append({"id": pid, **p, "has_key": bool(k), "key_hint": ("…" + k[-4:]) if len(k) >= 8 else ""})
+    return out
+
+
+def _fail(r: httpx.Response, name: str) -> RuntimeError:
+    body = (r.text or "")[:300].strip()
+    if r.status_code in (401, 403):
+        return RuntimeError(f"{name} refused the API key (HTTP {r.status_code}). Check it in the Co-pilot (Generate). {body}")
+    if r.status_code == 402:
+        return RuntimeError(f"{name}: the free credit is used up (HTTP 402). {body}")
+    if r.status_code == 429:
+        wait = r.headers.get("Retry-After")
+        return RuntimeError(f"{name}: the free limit is reached for now" + (f", try again in {wait} s" if wait else "")
+                            + f". {body}")
+    return RuntimeError(f"{name} answered HTTP {r.status_code}. {body}")
+
+
+def _check(job, what="Stopped. Nothing was added."):
+    if job.cancelled:
+        raise Cancelled(what)
+
+
+# ---------------------------------------------------------------- deAPI
+def _deapi_wait(job, client: httpx.Client, rid: str, lo: float, hi: float, label: str) -> str:
+    t0 = time.time()
+    while True:
+        _check(job, "Stopped. deAPI may still finish it on their side, but nothing was added.")
+        r = client.get(f"{DEAPI}/api/v2/jobs/{rid}")
+        if r.status_code >= 400:
+            raise _fail(r, "deAPI")
+        d = (r.json() or {}).get("data") or {}
+        st = d.get("status")
+        if st == "done":
+            if not d.get("result_url"):
+                raise RuntimeError("deAPI finished but gave no file.")
+            return d["result_url"]
+        if st == "error":
+            raise RuntimeError("deAPI could not make it: " + str(d.get("error_reason") or d.get("error_code") or "no reason given")
+                               + (" (you can try again)" if d.get("retryable") else ""))
+        p = float(d.get("progress") or 0) / 100
+        el = int(time.time() - t0)
+        job.update(lo + (hi - lo) * p, f"{label} on deAPI: {st or 'queued'} · {el} s")
+        if el > TIMEOUT:
+            raise RuntimeError("deAPI took more than 15 minutes, so Musi-Co stopped waiting.")
+        time.sleep(3)
+
+
+def _deapi_music(job, client, prompt, lyrics, duration, bpm, key, instrumental, language, model) -> bytes:
+    model = model or PROVIDERS["deapi"]["music_models"][0]
+    base = "Base" in model
+    form = {"caption": prompt or "music", "model": model,
+            "lyrics": "[Instrumental]" if instrumental or not lyrics.strip() else lyrics,
+            "duration": str(int(max(30 if base else 10, min(300, duration)))),
+            "inference_steps": "30" if base else "8", "guidance_scale": "7" if base else "1",
+            "seed": "-1", "format": "mp3"}
+    if bpm and 50 <= float(bpm) <= 200:
+        form["bpm"] = str(int(bpm))
+    if key:
+        form["keyscale"] = key
+    if language and not instrumental:
+        form["vocal_language"] = language
+    r = client.post(f"{DEAPI}/api/v2/audio/music", data=form)
+    if r.status_code >= 400:
+        raise _fail(r, "deAPI")
+    rid = ((r.json() or {}).get("data") or {}).get("request_id")
+    if not rid:
+        raise RuntimeError("deAPI did not start the job: " + r.text[:200])
+    url = _deapi_wait(job, client, rid, 0.08, 0.88, "Making the music")
+    return _download(job, url)
+
+
+def _deapi_voice(job, client, text, voice, model, language) -> bytes:
+    lang = {"en": "en-us", "fr": "fr-fr", "es": "es", "it": "it", "pt": "pt-br", "ja": "ja", "zh": "zh", "hi": "hi"}.get(language or "en", "en-us")
+    form = {"text": text, "model": model or "Kokoro", "lang": lang, "speed": "1", "format": "mp3",
+            "sample_rate": "24000", "voice": voice or "af_sky"}
+    r = client.post(f"{DEAPI}/api/v2/audio/speech", data=form)
+    if r.status_code >= 400:
+        raise _fail(r, "deAPI")
+    rid = ((r.json() or {}).get("data") or {}).get("request_id")
+    if not rid:
+        raise RuntimeError("deAPI did not start the job: " + r.text[:200])
+    return _download(job, _deapi_wait(job, client, rid, 0.08, 0.88, "Making the voice"))
+
+
+def _download(job, url: str) -> bytes:
+    job.update(0.9, "Downloading the audio")
+    buf = io.BytesIO()
+    with httpx.stream("GET", url, timeout=120, follow_redirects=True) as r:
+        if r.status_code >= 400:
+            raise RuntimeError(f"The finished file could not be downloaded (HTTP {r.status_code}).")
+        for ch in r.iter_bytes(1 << 16):
+            _check(job)
+            buf.write(ch)
+    return buf.getvalue()
+
+
+# ---------------------------------------------------------------- ElevenLabs
+def _eleven_music(job, key, prompt, lyrics, duration, instrumental, model) -> bytes:
+    text = prompt or "music"
+    if lyrics.strip() and not instrumental:
+        text += "\nLyrics:\n" + lyrics.strip()
+    job.update(0.1, "Making the music on ElevenLabs (the bar moves when it is done)")
+    with httpx.Client(timeout=TIMEOUT) as c:
+        r = c.post(f"{ELEVEN}/v1/music", params={"output_format": "mp3_44100_128"}, headers={"xi-api-key": key},
+                   json={"prompt": text[:4000], "music_length_ms": int(max(3, min(600, duration)) * 1000),
+                         "model_id": model or "music_v1", "force_instrumental": bool(instrumental)})
+    if r.status_code >= 400:
+        raise _fail(r, "ElevenLabs")
+    return r.content
+
+
+def _eleven_voice(job, key, text, voice, model) -> bytes:
+    job.update(0.2, "Making the voice on ElevenLabs")
+    vid = voice or PROVIDERS["elevenlabs"]["voices"][0]
+    with httpx.Client(timeout=300) as c:
+        r = c.post(f"{ELEVEN}/v1/text-to-speech/{vid}", params={"output_format": "mp3_44100_128"},
+                   headers={"xi-api-key": key}, json={"text": text, "model_id": model or "eleven_multilingual_v2"})
+    if r.status_code >= 400:
+        raise _fail(r, "ElevenLabs")
+    return r.content
+
+
+# ---------------------------------------------------------------- Gemini speech
+def _pcm_to_wav(pcm: bytes, rate: int = 24000) -> bytes:
+    head = b"RIFF" + struct.pack("<I", 36 + len(pcm)) + b"WAVEfmt " + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+    return head + b"data" + struct.pack("<I", len(pcm)) + pcm
+
+
+def _gemini_voice(job, key, text, voice, model, style) -> bytes:
+    model = model or PROVIDERS["gemini"]["voice_models"][0]
+    voice = voice or "Kore"
+    spoken = f"{style.strip()}: {text}" if style and style.strip() else text
+    job.update(0.2, "Making the voice with Gemini")
+    bodies = [  # the newer form first, then the older one some models still expect
+        {"contents": [{"parts": [{"text": spoken}]}],
+         "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"voice": voice}}}},
+        {"contents": [{"parts": [{"text": spoken}]}],
+         "generationConfig": {"responseModalities": ["AUDIO"],
+                              "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}},
+    ]
+    r = None
+    with httpx.Client(timeout=300) as c:
+        for body in bodies:
+            _check(job)
+            r = c.post(f"{GEMINI}/models/{model}:generateContent", headers={"x-goog-api-key": key}, json=body)
+            if r.status_code != 400:
+                break
+    if r.status_code >= 400:
+        raise _fail(r, "Gemini")
+    try:
+        part = r.json()["candidates"][0]["content"]["parts"][0]["inlineData"]
+        data = base64.b64decode(part["data"])
+    except Exception:
+        raise RuntimeError("Gemini answered without audio: " + r.text[:200])
+    if data[:4] == b"RIFF":
+        return data
+    rate = 24000
+    mime = part.get("mimeType", "")
+    if "rate=" in mime:
+        try:
+            rate = int(mime.split("rate=")[1].split(";")[0])
+        except ValueError:
+            pass
+    return _pcm_to_wav(data, rate)
+
+
+# ---------------------------------------------------------------- the job
+def generate(job, store, provider: str, kind: str, prompt: str = "", lyrics: str = "", duration: float = 60,
+             bpm: float | None = None, key: str = "", instrumental: bool = True, language: str = "en",
+             start_beat: float = 0, voice: str = "", model: str = "", text: str = "", style: str = "") -> dict:
+    job.allow_cancel()
+    if provider not in PROVIDERS:
+        raise RuntimeError(f"Unknown online service: {provider}")
+    p = PROVIDERS[provider]
+    if kind not in p["kinds"]:
+        raise RuntimeError(f"{p['name']} does not make {kind} here.")
+    api_key = key_for(provider)
+    if kind == "voice" and not (text or "").strip():
+        raise RuntimeError("Type the words to speak first.")
+    job.update(0.03, f"Sending to {p['name']}")
+    if provider == "deapi":
+        with httpx.Client(timeout=120, headers={"Authorization": f"Bearer {api_key}", "Accept": "application/json"}) as c:
+            data = (_deapi_music(job, c, prompt, lyrics, duration, bpm, key, instrumental, language, model)
+                    if kind == "music" else _deapi_voice(job, c, text, voice, model, language))
+    elif provider == "elevenlabs":
+        data = (_eleven_music(job, api_key, prompt, lyrics, duration, instrumental, model)
+                if kind == "music" else _eleven_voice(job, api_key, text, voice, model))
+    else:
+        data = _gemini_voice(job, api_key, text, voice, model, style)
+    _check(job)
+    return _add_to_project(job, store, data, (prompt if kind == "music" else text), provider, kind, start_beat)
+
+
+def _add_to_project(job, store, data: bytes, title: str, provider: str, kind: str, start_beat: float) -> dict:
+    """Save as WAV in the project's media folder and put it on the playlist, like a local generation."""
+    from .project import add_audio
+    from .vst import SR, read_audio, write_wav
+    if len(data) < 200:
+        raise RuntimeError("The service sent back an empty file.")
+    job.update(0.95, "Adding it to the project")
+    media = store.folder / "media"
+    media.mkdir(parents=True, exist_ok=True)
+    stamp = int(time.time())
+    raw = media / f".{provider}_{stamp}.{'wav' if data[:4] == b'RIFF' else 'mp3'}"
+    fname = f"{'gen' if kind == 'music' else 'voice'}_{provider}_{stamp}.wav"
+    dest = media / fname
+    try:
+        raw.write_bytes(data)
+        y = read_audio(str(raw))
+        write_wav(dest, y)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    finally:
+        raw.unlink(missing_ok=True)
+    secs = y.shape[1] / SR
+    label = ("AI " if kind == "music" else "Voice ") + (title[:20] or PROVIDERS[provider]["name"])
+    ch = store.edit(lambda d: add_audio(d, "media:" + fname, label, start_beat, secs))
+    return {"channel": ch["id"], "file": fname, "provider": provider}

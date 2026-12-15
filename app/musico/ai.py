@@ -13,6 +13,7 @@ import httpx
 import numpy as np
 import pyloudnorm as pyln
 
+from .jobs import Cancelled
 from .paths import DOWNLOADS, ENGINES, LOGS, MODELS, SR, find_uv, load_settings
 
 meter = pyln.Meter(SR)
@@ -231,6 +232,10 @@ _ace_busy: str | None = None  # "install", "models" or "repair" while one of the
 _ace_lock = threading.Lock()
 _last_diag: dict | None = None
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+ACE_TMP = ACE_DIR / ".cache" / "acestep" / "tmp"
+_gen_lock = threading.Lock()  # one generation at a time: a second one waits instead of fighting for memory
+_gen_waiting = 0
+_ace_plan: dict = {}          # how the engine was started (memory plan), shown in the Co-pilot
 
 
 def ace_port() -> int:
@@ -293,7 +298,8 @@ def ace_status() -> dict:
             "crashed": crashed, "exit_code": _ace_proc.returncode if crashed else None,
             "models_ready": ace_models_ready(), "busy": _ace_busy,
             "models_loaded": bool(h.get("models_initialized", True)) if h else False,
-            "log": _log_tail(), "folder": str(ACE_DIR), "uv": bool(find_uv()), "diag": _last_diag}
+            "log": _log_tail(), "folder": str(ACE_DIR), "uv": bool(find_uv()), "diag": _last_diag,
+            "plan": _ace_plan if (alive or running) else {}, "generating": _gen_lock.locked(), "waiting": _gen_waiting}
 
 
 class _Busy:
@@ -471,6 +477,7 @@ def ace_start() -> dict:
         raise RuntimeError("Download the AI models first (the button above).")
     _kill_port_owner(ace_port())
     s = load_settings()
+    plan = memory_plan(s)
     env = dict(os.environ)
     env.update({
         "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1",  # live log lines, any language
@@ -479,7 +486,9 @@ def ace_start() -> dict:
         "ACESTEP_INIT_LLM": "true" if s.get("ace_use_lm") else "false",
         "ACESTEP_SAVE_MEMORY": "1",
         "TOKENIZERS_PARALLELISM": "false",
+        "ACESTEP_TMPDIR": str(ACE_TMP),       # a known place, so Stop and Free memory can clean it
     })
+    env.update(plan["env"])
     env.pop("ACESTEP_CHECKPOINTS_DIR", None)
     py = _venv_python()
     uv = find_uv()
@@ -495,11 +504,55 @@ def ace_start() -> dict:
         except Exception:
             pass
     _ace_log_fh = open(ACE_LOG, "a", encoding="utf-8")
-    _ace_log_fh.write(f"\n=== Musi-Co started the engine ({time.ctime()}) ===\n")
+    _ace_log_fh.write(f"\n=== Musi-Co started the engine ({time.ctime()}) · {plan['label']} · "
+                      + " ".join(f"{k}={v}" for k, v in plan["env"].items()) + " ===\n")
     _ace_log_fh.flush()
     _ace_proc = subprocess.Popen(cmd, cwd=ACE_DIR, env=env, stdout=_ace_log_fh, stderr=subprocess.STDOUT,
                                  creationflags=_NO_WINDOW)
+    _ace_plan.clear()
+    _ace_plan.update(plan)
     return ace_status()
+
+
+def _vram_total() -> int:
+    t = (_last_diag or {}).get("torch") or {}
+    if t.get("vram_total"):
+        return int(t["vram_total"])
+    nv = (_last_diag or {}).get("nvidia")
+    if nv is None:
+        nv = _nvidia_smi()
+    return int(nv[0]["vram_total"]) if nv else 0
+
+
+def memory_plan(s: dict | None = None, ram_free: int | None = None, vram_total: int | None = None) -> dict:
+    """How to run ACE-Step on this computer right now.
+    Small GPU: models visit the GPU one at a time (ACE-Step's own advice for 4-8 GB cards).
+    Little free memory: the audio is decoded in smaller pieces, so the last step needs less memory at once."""
+    s = s if s is not None else load_settings()
+    mode = s.get("ai_memory_mode", "auto")
+    if ram_free is None:
+        ram_free = _ram()[1]
+    if vram_total is None:
+        vram_total = _vram_total()
+    env: dict[str, str] = {}
+    notes: list[str] = []
+    if mode == "normal":
+        return {"mode": mode, "label": "Normal", "env": env, "notes": ["ACE-Step's own defaults."]}
+    small_gpu = mode == "low" or (0 < vram_total <= 8.5 * 2**30)
+    tight = mode == "low" or (0 < ram_free < 6 * 2**30)
+    if small_gpu:
+        env["ACESTEP_OFFLOAD_TO_CPU"] = "true"
+        env["ACESTEP_OFFLOAD_DIT_TO_CPU"] = "true"
+        notes.append((f"Your GPU has {vram_total / 2**30:.0f} GB, so " if vram_total else "")
+                     + "the models go to the GPU one at a time, so they never overflow it.")
+    if tight or small_gpu:
+        chunk = 64 if tight else 128
+        env["ACESTEP_VAE_DECODE_CHUNK_SIZE"] = str(chunk)
+        notes.append(f"The audio is decoded in small pieces ({chunk})" + (", because memory is short." if tight else "."))
+    label = "Low memory" if (small_gpu or tight) else "Normal"
+    if mode == "auto":
+        label += " (automatic)"
+    return {"mode": mode, "label": label, "env": env, "notes": notes or ["ACE-Step's own defaults."]}
 
 
 def _kill_tree(pid: int):
@@ -546,7 +599,26 @@ def ace_stop() -> dict:
     elif _health() is not None:
         _kill_port_owner(ace_port())
     _ace_proc = None
+    _ace_plan.clear()
+    clean_ace_tmp()
     return ace_status()
+
+
+def clean_ace_tmp() -> int:
+    """Delete what ACE-Step left in its temp folder (finished or half-made audio). Only while it is stopped."""
+    if _health() is not None or (_ace_proc is not None and _ace_proc.poll() is None):
+        return 0
+    freed = 0
+    if ACE_TMP.exists():
+        for f in list(ACE_TMP.rglob("*")):
+            if f.is_file():
+                try:
+                    n = f.stat().st_size
+                    f.unlink()
+                    freed += n
+                except OSError:
+                    pass
+    return freed
 
 
 # ---------------------------------------------------------------- check of the computer
@@ -705,8 +777,50 @@ def _parse_item(item) -> tuple[int, float, str, str]:
     return st, max(0.0, min(1.0, prog)), stage, str(first.get("error") or "")
 
 
+def _stop_running_generation(job, restart: bool = True):
+    """ACE-Step has no cancel: close the engine (that ends every task in it and frees its memory),
+    clean its temp folder, then start it again so the next Generate works."""
+    job.update(None, "Stopping: closing the AI engine")
+    ace_stop()
+    if restart:
+        try:
+            ace_start()
+        except Exception:
+            pass
+
+
 def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60, bpm: float | None = None,
                  key: str = "", instrumental: bool = True, language: str = "en", start_beat: float = 0) -> dict:
+    global _gen_waiting
+    job.allow_cancel()
+    _gen_waiting += 1
+    try:
+        while not _gen_lock.acquire(timeout=1):
+            if job.cancelled:
+                raise Cancelled("Stopped before it started")
+            job.update(0.01, "Waiting for the generation before it to finish")
+    finally:
+        _gen_waiting -= 1
+    try:
+        return _generate(job, store, prompt, lyrics, duration, bpm, key, instrumental, language, start_beat)
+    finally:
+        _gen_lock.release()
+
+
+def _wait_for_memory(job, need: int = int(1.5 * 2**30), limit: float = 90):
+    """When almost no memory is free, wait a little for it (other apps closing) instead of pushing Windows into swap."""
+    t0 = time.time()
+    while time.time() - t0 < limit:
+        tot, av = _ram()
+        if not tot or av >= need:
+            return
+        if job.cancelled:
+            raise Cancelled("Stopped before it started")
+        job.update(0.02, f"Waiting for free memory: {av / 2**30:.1f} GB free. Close a big app, or press Free memory")
+        time.sleep(2)
+
+
+def _generate(job, store, prompt, lyrics, duration, bpm, key, instrumental, language, start_beat) -> dict:
     if _health() is None:
         if _ace_proc is not None and _ace_proc.poll() is None:
             raise RuntimeError("The AI engine is still loading the models. Generate again when the Co-pilot says it is ready.")
@@ -719,6 +833,9 @@ def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60
         payload["bpm"] = int(bpm)
     if key:
         payload["key_scale"] = key
+    _wait_for_memory(job)
+    if job.cancelled:
+        raise Cancelled("Stopped before it started")
     job.update(0.03, "Sending to ACE-Step")
     r = httpx.post(ace_url("/release_task"), json=payload, timeout=60).json()
     if r.get("code") not in (200, None) or not r.get("data"):
@@ -731,6 +848,9 @@ def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60
     last_mem = 0.0
     item = None
     while True:
+        if job.cancelled:
+            _stop_running_generation(job)
+            raise Cancelled("Generation stopped. The AI engine was restarted to free its memory.")
         el = time.time() - t0
         if _ace_proc is not None and _ace_proc.poll() is not None:
             raise RuntimeError(f"The AI engine closed during generation (exit code {_ace_proc.returncode}). "
@@ -780,16 +900,117 @@ def ace_generate(job, store, prompt: str, lyrics: str = "", duration: float = 60
     job.update(0.93, "Downloading the audio")
     fname = f"gen_{int(time.time())}.wav"
     dest = store.folder / "media" / fname
-    with httpx.stream("GET", ace_url(url) if url.startswith("/") else url, timeout=None) as rr:
-        rr.raise_for_status()
-        with open(dest, "wb") as f:
-            for ch in rr.iter_bytes(1 << 16):
-                f.write(ch)
+    try:
+        with httpx.stream("GET", ace_url(url) if url.startswith("/") else url, timeout=None) as rr:
+            rr.raise_for_status()
+            with open(dest, "wb") as f:
+                for ch in rr.iter_bytes(1 << 16):
+                    if job.cancelled:
+                        raise Cancelled("Generation stopped. Nothing was added.")
+                    f.write(ch)
+    except BaseException:
+        dest.unlink(missing_ok=True)   # never leave half a file in the project
+        raise
     from .project import add_audio
     from .vst import read_audio
     secs = read_audio(str(dest)).shape[1] / SR
     ch = store.edit(lambda d: add_audio(d, "media:" + fname, "AI " + (prompt[:20] or "music"), start_beat, secs))
     return {"channel": ch["id"], "file": fname}
+
+
+# ---------------------------------------------------------------- free memory (Musi-Co's own only)
+def _proc_rss(pid: int) -> int:
+    """Memory a process uses, in bytes (0 when unknown)."""
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True,
+                                 text=True, timeout=10, creationflags=_NO_WINDOW).stdout
+            return _csv_kb(out.strip().splitlines()[0].split('","')[-1]) if out.strip().startswith('"') else 0
+        for line in Path(f"/proc/{pid}/status").read_text().splitlines():
+            if line.startswith("VmRSS:"):
+                return int(line.split()[1]) * 1024
+    except Exception:
+        pass
+    return 0
+
+
+def _csv_kb(field: str) -> int:
+    digits = "".join(c for c in field if c.isdigit())
+    return int(digits) * 1024 if digits else 0
+
+
+def _engine_pid() -> int | None:
+    return _ace_proc.pid if _ace_proc is not None and _ace_proc.poll() is None else None
+
+
+def heavy_processes(n: int = 6) -> list[dict]:
+    """The programs using the most memory, grouped by name. Read only: Musi-Co never closes other programs."""
+    totals: dict[str, int] = {}
+    try:
+        if sys.platform == "win32":
+            out = subprocess.run(["tasklist", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=15,
+                                 creationflags=_NO_WINDOW).stdout
+            for line in out.splitlines():
+                parts = line.strip().strip('"').split('","')
+                if len(parts) >= 5:
+                    totals[parts[0]] = totals.get(parts[0], 0) + _csv_kb(parts[4])
+        else:
+            out = subprocess.run(["ps", "-eo", "rss=,comm="], capture_output=True, text=True, timeout=15).stdout
+            for line in out.splitlines():
+                p = line.split(None, 1)
+                if len(p) == 2 and p[0].isdigit():
+                    totals[p[1].strip()] = totals.get(p[1].strip(), 0) + int(p[0]) * 1024
+    except Exception:
+        return []
+    top = sorted(totals.items(), key=lambda kv: -kv[1])[:n]
+    return [{"name": k, "bytes": v} for k, v in top]
+
+
+def _trim_own_memory():
+    """Give memory this process no longer uses back to Windows (like a boost, but only for Musi-Co)."""
+    import gc
+    gc.collect()
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            k = ctypes.windll.kernel32
+            k.SetProcessWorkingSetSize(k.GetCurrentProcess(), ctypes.c_size_t(-1), ctypes.c_size_t(-1))
+        except Exception:
+            pass
+
+
+def memory_report() -> dict:
+    tot, av = _ram()
+    eng = _engine_pid()
+    return {"ram_total": tot, "ram_free": av, "musico": _proc_rss(os.getpid()),
+            "engine": _proc_rss(eng) if eng else 0, "engine_running": eng is not None or _health() is not None,
+            "generating": _gen_lock.locked(), "heavy": heavy_processes()}
+
+
+def free_memory(close_engine: bool = False) -> dict:
+    """Free what Musi-Co itself holds: finished jobs, its own unused memory, the AI engine's temp files,
+    and (if asked, and nothing is generating) the AI engine with its models. Other programs are never touched."""
+    from . import jobs
+    before = _ram()[1]
+    done = []
+    if close_engine:
+        if _gen_lock.locked():
+            done.append("The AI engine was kept, because a generation is running. Stop it first.")
+        elif _engine_pid() is not None or _health() is not None:
+            ace_stop()
+            done.append("Closed the AI engine and its models.")
+    n = jobs.forget_finished()
+    if n:
+        done.append(f"Cleared {n} finished tasks.")
+    freed = clean_ace_tmp()
+    if freed:
+        done.append(f"Deleted {freed / 2**20:.0f} MB of the engine's temporary audio.")
+    _trim_own_memory()
+    time.sleep(1.0)
+    after = _ram()[1]
+    rep = memory_report()
+    rep.update({"before": before, "after": after, "done": done})
+    return rep
 
 
 # ================================================================ model hub

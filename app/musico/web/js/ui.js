@@ -52,7 +52,11 @@ async function trackJob(promise, label, onDone, onErr) {
   let jid;
   try { jid = (await promise).job; } catch (e) { toast(e.message, true); return null; }
   const bar = h("i"), msg = h("small");
-  const el = h("div", { class: "toast job" }, h("b", {}, label), h("div", { class: "pbar" }, bar), msg);
+  const stop = h("button", { class: "btn sm", hidden: true, title: "Stop this and clean up what it left", onclick: async () => {
+    stop.disabled = true; stop.textContent = "Stopping…";
+    try { await api("POST", `/api/jobs/${jid}/cancel`); } catch (e) { toast(e.message, true); stop.disabled = false; stop.textContent = "Stop"; }
+  } }, "Stop");
+  const el = h("div", { class: "toast job" }, h("div", { class: "row" }, h("b", { class: "grow" }, label), stop), h("div", { class: "pbar" }, bar), msg);
   $("#toasts").append(el);
   for (;;) {
     await new Promise((r) => setTimeout(r, 600));
@@ -60,6 +64,8 @@ async function trackJob(promise, label, onDone, onErr) {
     try { j = await api("GET", `/api/jobs/${jid}`); } catch (e) { continue; }
     bar.style.width = Math.max(2, j.progress * 100) + "%";
     msg.textContent = j.message || "";
+    stop.hidden = !j.can_cancel;
+    if (j.status === "cancelled") { el.remove(); toast(j.message || `${label} stopped`); onErr && onErr(null); return null; }
     if (j.status === "done") { el.remove(); onDone && onDone(j.result); return j.result; }
     if (j.status === "error") { el.remove(); toast(`${label} failed: ${String(j.error).split("\n")[0]}`, true); onErr && onErr(j.error); return null; }
   }
