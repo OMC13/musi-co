@@ -1,66 +1,205 @@
-# Musi-Co
+<p align="center"><img src="../docs/icon.png" width="120" alt="Musi-Co logo"></p>
+<h1 align="center">Musi-Co</h1>
+<p align="center"><b>A free, open-source music studio for Windows, with an FL Studio-style workflow.</b><br>
+Channel rack · playlist · piano roll · mixer · drum pad · 14 built-in instruments · 12 sample packs · 31 beat templates · mic recording · VST3 · ASIO · AI mixing &amp; mastering · built-in MCP for AI agents.</p>
 
-Free, open-source music studio for Windows with an FL Studio-style workflow: browser, channel rack, playlist, piano roll and mixer; built-in instruments, effects and sample packs; VST3 plugins; ASIO; a built-in MCP server for AI agents; and local AI music generation, mixing and mastering.
+<p align="center">
+  <a href="https://github.com/OMC13/musi-co/releases/latest"><img src="https://img.shields.io/github/v/release/OMC13/musi-co?label=download&color=FF5A3C" alt="Latest release"></a>
+  <a href="https://github.com/OMC13/musi-co/releases"><img src="https://img.shields.io/github/downloads/OMC13/musi-co/total?color=E8B04B" alt="Downloads"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%2010%20%7C%2011-2FD3B5" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/license-GPL--3.0-green" alt="GPL-3.0 license">
+  <img src="https://img.shields.io/badge/MCP-built--in-8C9BFF" alt="Built-in MCP server">
+  <a href="https://ba9chich.com/en/omarcherifx33"><img src="https://img.shields.io/badge/support-Ba9chich-e8557a" alt="Support on Ba9chich"></a>
+</p>
 
-Made by Omar Cherif in Tunisia. Musi-Co is an independent project. FL Studio is a trademark of Image-Line; Musi-Co follows a similar workflow and shortcuts but is not affiliated with it.
+## ⬇️ Download
 
-## Install
+<table align="center">
+  <tr><th>Version</th><th>Download</th><th>Requirements</th></tr>
+  <tr>
+    <td><b>⭐ Installer (recommended)</b><br><sub>No admin rights, Start menu and desktop icons, updates itself</sub></td>
+    <td align="center"><a href="https://github.com/OMC13/musi-co/releases/latest/download/Musi-Co-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Setup%20.exe-FF5A3C?style=for-the-badge&logo=windows&logoColor=white" alt="Download the installer"></a></td>
+    <td>Windows 10 / 11 (64-bit)<br><sub>Internet on first start (about 40 MB)</sub></td>
+  </tr>
+  <tr>
+    <td><b>Source code</b><br><sub>For developers only</sub></td>
+    <td align="center"><a href="https://github.com/OMC13/musi-co/archive/refs/heads/main.zip"><img src="https://img.shields.io/badge/Download-Source%20.zip-555E6B?style=flat-square&logo=github&logoColor=white" alt="Download the source code"></a></td>
+    <td>Python 3.12 + <a href="https://docs.astral.sh/uv/">uv</a></td>
+  </tr>
+</table>
 
-1. Download `Musi-Co-Setup-<version>.exe` from [Releases](https://github.com/OMC13/musi-co/releases) and run it (no admin rights; installs to `%LOCALAPPDATA%\Programs\Musi-Co`).
-2. The first time you open Musi-Co, a small window downloads Python 3.12 (about 40 MB). Then Musi-Co offers to install its audio components (sample packs, VST3, recording, export, AI, MCP) from inside the app.
-3. Updates: Musi-Co checks the GitHub releases once a day and installs new versions from Settings › Updates.
+<p align="center"><sub>Not sure? Take the <b>orange button</b>, open the file and follow the steps.<br>
+Windows may say <i>“Windows protected your PC”</i> the first time, because Musi-Co isn't signed with a paid certificate: click <b>More info → Run anyway</b>.<br>
+The first start downloads Python once; Musi-Co then offers to add its audio components (sample packs, VST3, recording, export, AI) from inside the app.</sub></p>
 
-If nothing opens, run `Musi-Co (debug).cmd` in the install folder to see the error.
+<p align="center"><img src="../docs/hero.png" width="100%" alt="Musi-Co with the playlist, channel rack and mixer"></p>
 
-## What's inside
+<p align="center">Created by <b>Omar Chereef</b>, a designer and motion designer from Tunisia who builds tools with AI.</p>
 
-- **Channel rack (F6)**: FL-style rows with mute, pan, volume, mixer track, step buttons and a select light. Drag on empty space to select several channels; Del deletes them; each row has its own delete button. Right-click empty steps for fill, shift, reverse and randomize.
-- **Patterns**: the pattern box in the top bar and the Patterns window (Shift+F4) with previews, colors, clone and drag-to-playlist.
-- **Piano roll (F7)**, **Playlist (F5)**, **Mixer (F9)** with 10 FL-style effect slots per track, each with its own mix knob.
-- **Right-click everywhere**: channels, steps, clips, notes (chords, legato, transpose), tracks, mixer strips, effect slots, browser items, knobs and window titles. Right-drag erases clips and notes.
-- **Windows** move from anywhere on their title bar and snap to each other and to the edges (Alt+drag moves freely; right-click a title to snap to half the screen).
-- **Plugin library (F8)**: every instrument and effect as a visual tile; click, right-click for presets, or drag.
-- **Browser (Alt+F8)**: folder icons with their own color and symbol; change them in the icon library.
-- **Themes**: Musi-Co, Studio Slate, Midnight, Tunis, Neon, Sand (light) and Graphite, plus any accent color.
+---
 
-## Built-in instruments
+## ✨ What's inside
 
-Musi 3xOsc, 808, Keys, Supersaw, Pluck (guitar, oud, harp), Organ and Sampler, plus:
+### 🎛️ The workflow you know
+**Channel rack (F6)**, **playlist (F5)**, **piano roll (F7)** and **mixer (F9)**, with PAT / SONG mode, patterns, the typing keyboard and the same shortcuts as FL Studio. Windows move from anywhere on their title bar, resize from **every edge and corner**, stick to each other, and **snap like Windows 11**: drop one on a side to fill half the screen, on a corner for a quarter, or on the top to maximize.
 
-- **Musi Winds**: flute, clarinet, oboe, sax, ney, shakuhachi, recorder, pan flute
-- **Musi Brass**: trumpet, muted trumpet, trombone, French horn, tuba, sections and stabs
-- **Musi Strings**: violin, viola, cello, contrabass, ensembles, tremolo, Arabic violin
-- **Musi Mallets**: marimba, xylophone, vibraphone, glockenspiel, kalimba, steel drum, bells, handpan
-- **Musi Percussion**: darbuka, Tunisian darbouka, bendir, riq, tabla, taiko, timpani, conga, bongo
-- **Musi Mezwed**: Tunisian mezwed (with drone and ornaments), zokra and gasba
-- **Musi Citra**: layers up to four instruments in one channel
+<p align="center">
+  <img src="../docs/rack.png" width="49%" alt="Channel rack with multi-selection and the channel menu">
+  <img src="../docs/piano.png" width="49%" alt="Piano roll">
+</p>
 
-Each family has its own look and a live visual.
+### 🥁 Drum pad (F3)
+A 4×4 pad grid next to the piano roll. Each pad plays any channel or a sample you drop on it, with its own note, color, velocity and **keyboard key** (1–4, Q–R, A–F, Z–V by default). Load a whole kit from a pack in one click, and record the pads straight into the pattern.
 
-## Sample packs
+<p align="center">
+  <img src="../docs/drumpad.png" width="49%" alt="Drum pad with pad settings">
+  <img src="../docs/templates.png" width="49%" alt="Pattern templates">
+</p>
 
-Trap, Boom Bap, House, Arabic Perc, FX, Drill, Rock, Metal, Orchestra, Jazz, Lo-fi and **Tunisia** (darbouka, bendir, tar, tbal, chkachek, mezwed, zokra, gasba, Fazzani and Stambeli loops). Add your own sample folders in the browser.
+### 🧩 Four beats ready, 31 templates
+Every new song starts with four drum patterns (Basic, Trap, Boom Bap, House). **Patterns › From a template** adds ready-made beats in many styles: Trap, Drill, Boom Bap, Lo-fi, House, Techno, Disco, UK Garage, Rock, Funk, Pop, Metal, Jazz, Reggaeton, Afrobeat, Dancehall, Drum & Bass, Dubstep, **Tunisian (Fazzani, Stambeli, Mezoued)** and **Arabic (Maqsum, Baladi, Saidi, Malfuf)**. Musi-Co picks the right sounds from the packs.
 
-## Audio
+### 🎙️ Record your voice
+The **Record audio** window walks you through it: choose the microphone, check the level, hear yourself (monitoring), pick the mixer track and press Record. The take lands in the playlist at the playhead. A 3-second **mic check** records and plays you back.
 
-Settings › Audio: output device, sample rate and latency; ASIO output (ASIO4ALL, FL Studio ASIO or your interface's driver) with a buffer size; recording input by driver type with a level test.
+<p align="center">
+  <img src="../docs/recorder.png" width="49%" alt="Record audio window">
+  <img src="../docs/audio.png" width="49%" alt="Audio settings with output and input meters">
+</p>
 
-## VST3
+### 💾 Save the way you expect
+Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.
 
-Settings › Plugins installs open-source plugins in one click (Surge XT, Vaporizer2, Dexed, OB-Xf, Odin 2, Cardinal, sfizz, Ninjas 2, Dragonfly Reverb, ChowMatrix, BYOD, Wolf Shaper, LSP, Airwindows, CHOW Tape) and links to free plugins on their official sites (Vital, Spitfire LABS, Decent Sampler, TAL-NoiseMaker, Tyrell N6, OTT, Supermassive, TDR Nova, Kilohearts Essentials, Youlean, Melda Free Bundle, Ample Guitar). Any other VST3 is found after Rescan.
+### 🖱️ Right-click everywhere
+Channels, steps (fill every 2 / 4 / 8, shift, reverse, randomize), clips (make unique, split, duplicate), notes (chords, legato, transpose, velocity), tracks, mixer strips, effect slots, browser items, knobs and window titles. Right-drag erases clips and notes. Drag on empty space in the channel rack to **select several channels** and delete them at once.
 
-## AI and MCP
+### 🎻 14 built-in instruments, each with its own look
+| Family | Instruments |
+| --- | --- |
+| Synths | Musi 3xOsc, Musi 808, Musi Supersaw |
+| Keys | Musi Keys (FM electric piano, bells), Musi Organ |
+| Plucked | Musi Pluck (guitar, oud, harp) |
+| Orchestra | **Musi Winds** (flute, clarinet, oboe, sax, ney), **Musi Brass** (trumpet, trombone, horn, sections), **Musi Strings** (violin, viola, cello, ensembles, Arabic violin) |
+| Percussion | **Musi Mallets** (marimba, vibraphone, kalimba, steel drum, bells), **Musi Percussion** (darbuka, Tunisian darbouka, bendir, riq, tabla, taiko, timpani) |
+| 🇹🇳 Tunisian | **Musi Mezwed** (mezwed with drone and ornaments, zokra, gasba) |
+| Layers | **Musi Citra**: up to four instruments in one channel |
+| Samples | Sampler |
 
-Co-pilot (F11): Generate (ACE-Step 1.5, local), Mix assistant, Master (-14 LUFS or match a reference). The **MCP** button shows the config for Claude Desktop, Claude Code, Cursor and other MCP clients.
+Every instrument has presets, a live visual and a playable keyboard.
 
-## Build
+<p align="center">
+  <img src="../docs/mezwed.png" width="49%" alt="Musi Mezwed, the Tunisian reed instrument">
+  <img src="../docs/strings.png" width="49%" alt="Musi Strings with its vibrating-string visual">
+</p>
+<p align="center">
+  <img src="../docs/citra.png" width="49%" alt="Musi Citra layering four instruments">
+  <img src="../docs/library.png" width="49%" alt="The plugin picker (F8)">
+</p>
 
-`./build.sh` (needs Python 3 and NSIS) makes `dist/Musi-Co-Setup-<version>.exe`. Pushing a tag such as `v0.3.1` builds and publishes a release with GitHub Actions.
+### 🧰 Plugin picker (F8)
+Like FL Studio: every generator and effect appears as a small picture of its own interface, with categories along the bottom. **Click to preview** the sound in a window with a keyboard and its presets; add it by dragging onto the channel rack or a mixer slot, or with right-click. Presets in the browser preview the same way.
 
-## Support
+### 🥁 12 sample packs
+| Pack | What's in it |
+| --- | --- |
+| 🇹🇳 **Musi Tunisia** | darbouka doum / tek / sak, bendir, tar, tbal, chkachek, mezwed, zokra, gasba, Fazzani and Stambeli loops |
+| Musi Trap · Drill | kicks, 808s (with slides), snares, hats, rolls |
+| Musi Boom Bap · Lo-fi | dusty drums, vinyl crackle, tape hiss, lo-fi keys |
+| Musi House | four-on-the-floor kit |
+| Musi Rock · Metal | drums, toms, power chords, palm mutes, chugs, beat loops |
+| Musi Orchestra | timpani, orchestra hit, string swells, pizzicato, harp, snare roll |
+| Musi Jazz | brushes, ride, upright bass, Rhodes chords, vibes |
+| Musi Arabic Perc · FX | darbuka, bendir, riq, risers, impacts |
 
-[Ba9chich](https://ba9chich.com/en/omarcherifx33) · [Instagram](https://www.instagram.com/omar_chereef/) · [TikTok](https://www.tiktok.com/@omar_chereef) · ⭐ this repository.
+Add your own sample folders in the browser. Every browser folder has its own **folder icon, color and symbol**, which you can change in the icon library.
+
+### 🎚️ Mixer
+Insert tracks with pan, volume, mute, solo, routing and recording, and **10 FL-style effect slots** per track, each with its own mix knob. Built-in effects: EQ, compressor, reverb, delay, chorus, drive, filter, limiter, sidechain ducker and stereo width.
+
+<p align="center"><img src="../docs/mixer.png" width="100%" alt="Mixer with effect slots"></p>
+
+### 🔌 VST3 and audio
+- **One-click open-source plugins**: Surge XT, Vaporizer2, Dexed, OB-Xf, Odin 2, Cardinal, sfizz, Ninjas 2, Dragonfly Reverb, ChowMatrix, BYOD, Wolf Shaper, LSP, Airwindows, CHOW Tape.
+- **Free plugins** from their official sites: Vital, Spitfire LABS, Decent Sampler, TAL-NoiseMaker, Tyrell N6, OTT, Supermassive, TDR Nova, Kilohearts Essentials, Youlean, Melda Free Bundle, Ample Guitar. Any other VST3 is found after **Rescan**.
+- **Audio settings**: output device, volume, level meter and a left/right speaker test; microphone with gain, live level meter, monitoring and mic check; sample rate and latency; **ASIO** output (ASIO4ALL, FL Studio ASIO or your interface's driver) with a buffer size; and a list of every audio device by driver (MME, DirectSound, WASAPI, ASIO).
+
+### 🤖 AI and MCP
+- **Co-pilot (F11)**: generate music locally with ACE-Step 1.5, a mix assistant that renders every track and suggests fixes, and mastering to −14 LUFS or to match a reference song.
+- **Model hub**: download models from Hugging Face from the settings.
+- **Built-in MCP server**: Claude, Cursor and other AI agents can read your song, add channels, write beats and notes, arrange, mix, master, export and generate while Musi-Co is open. The **MCP** button shows the config to paste.
+
+<p align="center">
+  <img src="../docs/mcp.png" width="49%" alt="MCP window">
+  <img src="../docs/themes.png" width="49%" alt="Themes and accent colors">
+</p>
+
+### 🎨 Themes
+Musi-Co, Studio Slate, Midnight, **Tunis**, Neon, Sand (light) and Graphite, plus any accent color.
+
+<p align="center">
+  <img src="../docs/tunis-theme.png" width="49%" alt="Tunis theme">
+  <img src="../docs/light.png" width="49%" alt="Sand light theme">
+</p>
+
+### 🔄 Always up to date
+Musi-Co checks this repository's releases once a day. Settings › Updates downloads and installs a new version in one click. Your songs and settings stay.
+
+---
+
+## ⌨️ Keyboard shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Play / stop | Space |
+| Pattern / song mode | L |
+| Playlist · channel rack · piano roll · drum pad · mixer | F5 · F6 · F7 · F3 · F9 |
+| Plugin picker · browser · patterns | F8 · Alt + F8 · Shift + F4 |
+| Settings · AI co-pilot · shortcuts | F10 · F11 · F1 |
+| New pattern · rename pattern | F4 · F2 |
+| Typing keyboard on / off | Ctrl + T |
+| Delete selected channels · select all channels | Del · Ctrl + A (in the channel rack) |
+| Move the selected channel | Alt + ↑ / Alt + ↓ |
+| Duplicate the selected clip | Ctrl + B |
+| Undo · redo · save · export | Ctrl + Z · Ctrl + Y · Ctrl + S · Ctrl + R |
+| Move a window without snapping | Alt + drag |
+
+---
+
+## 💜 Support Musi-Co
+Musi-Co is free and open source, and I build it in my spare time. If it helps your music, you can support its development with a small tip on **[Ba9chich](https://ba9chich.com/en/omarcherifx33)**. Every bit helps me keep improving it and building more free tools.
+
+You can also ⭐ **star this repository**, report bugs, suggest ideas in [Issues](https://github.com/OMC13/musi-co/issues), follow on [Instagram](https://www.instagram.com/omar_chereef/) and [TikTok](https://www.tiktok.com/@omar_chereef), and share Musi-Co with a friend.
+
+---
+
+## 🛠️ Build from source
+Requirements: Python 3 and [NSIS](https://nsis.sourceforge.io/) (`makensis`).
+
+```bash
+./build.sh         # → dist/Musi-Co-Setup-x.y.z.exe
+```
+
+Run without installing (Windows):
+
+```bat
+cd app
+uv sync --extra full
+uv run musico
+```
+
+**Releasing:** raise `version` in `app/pyproject.toml` (and `app/musico/__init__.py`), write the changes in `RELEASE_NOTES.md` and push to `main`. The GitHub Action builds the installer, creates the tag and publishes the release. Every installed copy of Musi-Co then gets an update notification.
+
+```
+app/musico/          Python engine: FastAPI server, project store, MCP server, VST3 hosting (pedalboard),
+                     sample packs, ASIO bridge, AI mixing/mastering, updater
+app/musico/web/      the interface: channel rack, playlist, piano roll, mixer, instruments (Web Audio), themes
+installer/           NSIS installer and the Musi-Co.exe launcher
+```
+
+## Credits
+VST3 hosting: [pedalboard](https://github.com/spotify/pedalboard) (GPL-3.0). Mastering: [matchering](https://github.com/sergree/matchering). Loudness: [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm). Audio I/O: [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) / PortAudio. Music generation: [ACE-Step 1.5](https://github.com/ace-step/ACE-Step). Window: [pywebview](https://github.com/r0x0r/pywebview). Environments: [uv](https://github.com/astral-sh/uv).
+
+FL Studio is a trademark of Image-Line. Musi-Co follows a similar workflow and shortcuts but is not affiliated with Image-Line.
 
 ## License
-
-GPL-3.0-or-later. Third-party plugins and models keep their own licenses. Data: `%LOCALAPPDATA%\Musi-Co`.
+[GPL-3.0-or-later](LICENSE) © Omar Chereef. Third-party plugins and models keep their own licenses.

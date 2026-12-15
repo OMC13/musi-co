@@ -3,7 +3,7 @@
 
 /* ================================================================== COMPONENTS (installed from inside the app) */
 async function openComponents() {
-  WM.open("components", { title: "Musi-Co components", x: Math.max(20, innerWidth / 2 - 300), y: 70, w: 600, h: 430, color: "#2FD3B5", render: async (b) => { b.innerHTML = ""; b.classList.add("col", "pad"); b.append(await componentsPane()); } });
+  WM.open("components", { icon: "box", title: "Musi-Co components", x: Math.max(20, innerWidth / 2 - 300), y: 70, w: 600, h: 430, color: "#2FD3B5", render: async (b) => { b.innerHTML = ""; b.classList.add("col", "pad"); b.append(await componentsPane()); } });
 }
 async function componentsPane() {
   const c = S.components = await api("GET", "/api/components");
@@ -34,7 +34,7 @@ function needsComponents(err) { if (String(err).includes("audio components")) { 
 /* ================================================================== CO-PILOT */
 function openCopilot(tab) {
   if (tab) S.cp = tab;
-  WM.open("copilot", { title: "AI Co-pilot", keep: true, x: Math.max(40, innerWidth - 640), y: 60, w: 380, h: 560, color: "#FF5A3C", render: renderCopilot });
+  WM.open("copilot", { icon: "copilot", title: "AI Co-pilot", keep: true, x: Math.max(40, innerWidth - 640), y: 60, w: 380, h: 560, color: "#FF5A3C", render: renderCopilot });
 }
 async function renderCopilot(body) {
   body.innerHTML = "";
@@ -167,20 +167,20 @@ function openExport() {
       h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "WAV mix"), h("small", {}, "24-bit, exactly as you hear it.")), h("button", { class: "btn", onclick: async () => { const r = await exportSong({}); if (r) showResult(r); } }, "Export")),
       h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "Mastered WAV (-14 LUFS)"), h("small", {}, "Loud and ready for streaming. Use Co-pilot › Master for a reference song.")), h("button", { class: "btn primary", onclick: async () => { const r = await exportSong({ master: true }); if (r) showResult(r); } }, "Master and export")));
   };
-  const showResult = (r) => WM.open("export", { title: "Exported", render: (b) => { b.innerHTML = ""; b.append(resultCard(r)); } });
-  WM.open("export", { title: "Export", x: 300, y: 120, w: 520, h: 300, render: body });
+  const showResult = (r) => WM.open("export", { icon: "disc", title: "Exported", render: (b) => { b.innerHTML = ""; b.append(resultCard(r)); } });
+  WM.open("export", { icon: "disc", title: "Export", x: 300, y: 120, w: 520, h: 300, render: body });
 }
 
 /* ================================================================== SONGS */
 async function openSongs() {
   const list = await api("GET", "/api/projects");
-  WM.open("songs", { title: "Songs", x: 260, y: 80, w: 620, h: 480, render: (b) => {
+  WM.open("songs", { icon: "folder", title: "Songs", x: 260, y: 80, w: 620, h: 480, render: (b) => {
     b.innerHTML = ""; b.classList.add("col", "pad");
     const name = h("input", { value: "New song", "aria-label": "Song name" });
     const tempo = h("input", { type: "number", value: 130, min: 20, max: 999, style: { width: "80px" }, "aria-label": "Tempo" });
-    b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "New song")), name, tempo, h("button", { class: "btn primary", onclick: async () => { E.stop(); await flush(); await api("POST", "/api/project/new", { name: name.value, bpm: +tempo.value }); WM.close("songs"); await pull(true); WM.closeTransient(); } }, "Create")));
+    b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "New song")), name, tempo, h("button", { class: "btn primary", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/new", { name: name.value, bpm: +tempo.value }); WM.close("songs"); await pull(true); WM.closeTransient(); } }, "Create")));
     for (const p of list) b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, p.name), h("small", {}, `${p.bpm} BPM · ${p.channels} channels · ${new Date(p.modified * 1000).toLocaleString()}`)),
-      p.id === S.d.id ? h("span", { class: "badge" }, "Open") : h("button", { class: "btn", onclick: async () => { E.stop(); await flush(); await api("POST", "/api/project/open", { id: p.id }); WM.close("songs"); WM.closeTransient(); await pull(true); } }, "Open")));
+      p.id === S.d.id ? h("span", { class: "badge" }, "Open") : h("button", { class: "btn", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/open", { id: p.id }); WM.close("songs"); WM.closeTransient(); await pull(true); } }, "Open")));
   } });
 }
 
@@ -194,7 +194,7 @@ const SET_ICONS = {
 async function openSettings(pane = "general") {
   if (pane === "mcp") return openMcp();
   S.setPane = pane;
-  WM.open("settings", { title: "Settings", x: 180, y: 40, w: 900, h: 620, color: "#8C9BFF", render: async (b) => {
+  WM.open("settings", { icon: "btnSettings", title: "Settings", x: 180, y: 40, w: 900, h: 620, color: "#8C9BFF", render: async (b) => {
     b.innerHTML = ""; b.classList.add("settings");
     const groups = [[["general", "General"], ["appearance", "Appearance"], ["audio", "Audio"], ["midi", "MIDI & keyboard"]], [["plugins", "Plugins (VST3)"], ["models", "AI models"], ["components", "Components"]], [["updates", "Updates"], ["keys", "Shortcuts"], ["about", "About"]]];
     const navBtn = ([k, l]) => { const ic = svg("svg", { viewBox: "0 0 24 24" }); ic.append(svg("path", { d: SET_ICONS[k] })); return h("button", { class: S.setPane === k ? "on" : "", onclick: () => { S.setPane = k; WM.render("settings"); } }, ic, l); };
@@ -216,7 +216,10 @@ async function generalPane() {
   snap.addEventListener("change", () => { S.snap = +snap.value; $("#snap").value = snap.value; drawPlaylist(); drawPiano(); });
   const oct = h("select", {}, ...Array.from({ length: 9 }, (_, i) => h("option", { value: i, selected: S.octave === i }, "C" + (i + 1))));
   oct.addEventListener("change", () => { S.octave = +oct.value; UI.renderTop(); });
+  const auto = h("select", {}, ...[[0, "Off (save with Ctrl+S)"], [1, "Every minute"], [2, "Every 2 minutes"], [5, "Every 5 minutes"], [10, "Every 10 minutes"]].map(([m, l]) => h("option", { value: m, selected: (S.autosave || 0) === m }, l)));
+  auto.addEventListener("change", () => setAutosave(+auto.value));
   return h("div", { class: "col" }, h("h3", {}, "General"),
+    setRow("Auto-save", "Saves your song by itself. When it's off, closing without saving asks you first.", auto),
     setRow("Typing keyboard to piano", "Letters play notes. Turn off to use letters as shortcuts (Ctrl+T).", toggleCtl(S.typing, () => toggleTyping())),
     setRow("Keyboard octave", "The octave of the bottom row (Z…M).", oct),
     setRow("Default snap", "Playlist and piano roll grid.", snap),
@@ -242,52 +245,76 @@ async function audioPane() {
   const cfg = AudioCfg.get();
   let d = { available: false, inputs: [], outputs: [], error: "" };
   try { d = await api("GET", "/api/audio/devices"); } catch (e) { d.error = e.message; }
-  let outs = [];
-  try { outs = (await navigator.mediaDevices.enumerateDevices()).filter((x) => x.kind === "audiooutput"); } catch (e) {}
-  const named = outs.some((o) => o.label);
-  const wrap = h("div", { class: "col" });
-  // ---- output
-  const driver = h("select", {}, h("option", { value: "wasapi", selected: cfg.driver !== "asio" }, "Windows audio (WASAPI, shared)"), h("option", { value: "asio", selected: cfg.driver === "asio", disabled: !d.asio }, "ASIO (low latency)" + (d.asio ? "" : " · not available")));
-  const outSel = h("select", {}, h("option", { value: "" }, "Windows default"), ...outs.filter((o) => o.deviceId !== "default").map((o) => h("option", { value: o.deviceId, selected: cfg.out === o.deviceId }, o.label || "Output " + o.deviceId.slice(0, 6))));
+  const web = await webDevices();
+  const wrap = h("div", { class: "col audiopane" });
+  // ------------------------------------------------ OUTPUT
+  const driver = h("select", {}, h("option", { value: "wasapi", selected: cfg.driver !== "asio" }, "Windows audio (WASAPI, shared)"), h("option", { value: "asio", selected: cfg.driver === "asio", disabled: !d.asio }, "ASIO (low latency)" + (d.asio ? "" : " · no ASIO driver found")));
+  const outSel = h("select", {}, h("option", { value: "" }, "Windows default"), ...web.outs.filter((o) => o.deviceId !== "default").map((o) => h("option", { value: o.deviceId, selected: cfg.out === o.deviceId }, devName(o))));
   outSel.addEventListener("change", async () => { AudioCfg.set({ out: outSel.value }); try { await E.setOutput(outSel.value); toast("Output device changed."); } catch (e) { toast(e.message, true); } });
   const asioOuts = d.outputs.filter((o) => /asio/i.test(o.hostapi));
   const asioSel = h("select", {}, h("option", { value: "" }, asioOuts.length ? "Choose an ASIO driver…" : "No ASIO driver found"), ...asioOuts.map((o) => h("option", { value: o.id, selected: d.asio_output === o.id }, o.name)));
   const blockSel = h("select", {}, ...[64, 128, 256, 512, 1024, 2048].map((n) => h("option", { value: n, selected: (d.asio_block || 256) === n }, `${n} samples (${((n / (E.ctx.sampleRate || 44100)) * 1000).toFixed(1)} ms)`)));
   const asioBox = h("div", { class: "col", hidden: cfg.driver !== "asio" },
-    setRow("ASIO driver", "ASIO4ALL, FL Studio ASIO, or your audio interface's own driver.", asioSel),
-    setRow("Buffer size", "Smaller is faster but can crackle.", blockSel),
+    setRow("ASIO driver", "ASIO4ALL, FL Studio ASIO, or your audio interface's own driver.", asioSel), setRow("Buffer size", "Smaller is faster but can crackle.", blockSel),
     h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => { await api("POST", "/api/audio/asio", { device: asioSel.value === "" ? null : +asioSel.value, block: +blockSel.value }); AudioCfg.set({ driver: "asio" }); try { const i = await E.asioStart(); toast(`ASIO on: ${i.device}, ${i.latency_ms} ms.`); } catch (e) { toast("ASIO: " + e.message, true); } WM.render("settings"); } }, E.asio ? "Restart ASIO" : "Start ASIO"),
-      E.asio ? h("span", { class: "ok" }, `Running · ${E.asio.info.device} · ${E.asio.info.latency_ms} ms`) : h("span", { class: "muted" }, "Not running")),
-    h("small", { class: "muted" }, "With ASIO, the mix goes from Musi-Co to the driver through the engine. It adds a little delay, so use the smallest buffer that plays cleanly. VST plugin windows and recording use the same audio system."));
+      E.asio ? h("span", { class: "ok" }, `Running · ${E.asio.info.device} · ${E.asio.info.latency_ms} ms`) : h("span", { class: "muted" }, "Not running")));
+  const wasBox = h("div", { class: "col", hidden: cfg.driver === "asio" }, setRow("Output device", "Speakers or headphones.", outSel));
   driver.addEventListener("change", () => { AudioCfg.set({ driver: driver.value }); if (driver.value !== "asio") { E.asioStop(); toast("Playing through Windows audio."); } asioBox.hidden = driver.value !== "asio"; wasBox.hidden = driver.value === "asio"; });
-  const wasBox = h("div", { class: "col", hidden: cfg.driver === "asio" }, setRow("Output device", named ? "Speakers or headphones for Musi-Co." : "Device names appear after you allow access below.", outSel));
+  const vol = h("input", { type: "range", min: -40, max: 6, step: 0.5, value: S.d.mixer[0].vol_db || 0, "aria-label": "Output volume" });
+  const volTxt = h("span", { class: "mono" }, (S.d.mixer[0].vol_db || 0).toFixed(1) + " dB");
+  vol.addEventListener("input", () => { editQuiet((dd) => (dd.mixer[0].vol_db = +vol.value)); volTxt.textContent = (+vol.value).toFixed(1) + " dB"; UI.masterKnob && UI.masterKnob.setValue(+vol.value); });
+  vol.addEventListener("change", commit);
   const rate = h("select", {}, ...[[0, "Automatic (44.1 kHz)"], [44100, "44.1 kHz"], [48000, "48 kHz"], [88200, "88.2 kHz"], [96000, "96 kHz"]].map(([v, l]) => h("option", { value: v, selected: (cfg.rate || 0) === v }, l)));
   const lat = h("select", {}, ...[["interactive", "Lowest (interactive)"], ["balanced", "Balanced"], ["playback", "Safe (playback)"]].map(([v, l]) => h("option", { value: v, selected: cfg.latency === v }, l)));
   rate.addEventListener("change", () => AudioCfg.set({ rate: +rate.value }));
   lat.addEventListener("change", () => AudioCfg.set({ latency: lat.value }));
-  wrap.append(h("h3", {}, "Output"), setRow("Driver", "How Musi-Co plays sound.", driver), wasBox, asioBox,
+  const outMeter = levelMeter(outputLevel);
+  wrap.append(h("div", { class: "acard" }, h("div", { class: "ahead" }, glyphSvg("headphones", "currentColor", 20), h("h3", {}, "Output"), h("span", { class: "spacer" }), h("span", { class: "badge acc" }, `${E.ctx.sampleRate} Hz · ${Math.round((E.ctx.baseLatency || 0) * 1000 + (E.ctx.outputLatency || 0) * 1000)} ms`)),
+    setRow("Driver", "How Musi-Co plays sound.", driver), wasBox, asioBox,
+    setRow("Volume", "The master output.", h("div", { class: "row nowrap" }, vol, volTxt)),
+    setRow("Output level", "Moves while Musi-Co plays.", outMeter),
+    setRow("Speaker test", "Plays three notes on each side.", h("div", { class: "row nowrap" }, h("button", { class: "btn sm", onclick: () => testTone("L") }, "◀ Left"), h("button", { class: "btn sm", onclick: () => testTone("C") }, "Both"), h("button", { class: "btn sm", onclick: () => testTone("R") }, "Right ▶"))),
     setRow("Sample rate", "Applies after restarting the audio engine.", rate), setRow("Latency", "Raise it if you hear crackles.", lat),
-    h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { await flush(); location.reload(); } }, "Restart the audio engine"),
-      !named ? h("button", { class: "btn", onclick: async () => { try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach((t) => t.stop()); WM.render("settings"); } catch (e) { toast("Access was refused: " + e.message, true); } } }, "Show device names") : null,
-      h("small", { class: "muted" }, `Now: ${E.ctx.sampleRate} Hz · ${Math.round((E.ctx.baseLatency || 0) * 1000)} ms buffer${E.ctx.outputLatency ? " · " + Math.round(E.ctx.outputLatency * 1000) + " ms output" : ""}`)));
-  // ---- input
-  wrap.append(h("h3", {}, "Recording input"));
-  if (!d.available) wrap.append(h("p", { class: "muted" }, "Recording needs the audio components. " + (d.error || "")));
-  else {
-    const apis = [...new Set(d.inputs.map((i) => i.hostapi))];
-    const apiSel = h("select", {}, h("option", { value: "" }, "All drivers"), ...apis.map((a) => h("option", { value: a }, a)));
-    const inSel = h("select", {});
-    const fillIn = () => { inSel.innerHTML = ""; inSel.append(h("option", { value: "" }, "Windows default"), ...d.inputs.filter((i) => !apiSel.value || i.hostapi === apiSel.value).map((i) => h("option", { value: i.id, selected: d.selected == i.id }, `${i.name} · ${i.hostapi} · ${i.channels} ch`))); };
-    apiSel.addEventListener("change", fillIn); fillIn();
-    inSel.addEventListener("change", () => api("POST", "/api/audio/input", { device: inSel.value === "" ? null : +inSel.value }).then(() => toast("Input saved.")));
-    const bar = h("i"), meter = h("div", { class: "meterbar grow" }, bar);
-    const test = h("button", { class: "btn", onclick: async () => {
-      try { await api("POST", "/api/audio/monitor", { device: inSel.value === "" ? null : +inSel.value, seconds: 6 }); } catch (e) { return toast(e.message, true); }
-      const t0 = Date.now(); const tick = async () => { if (!meter.isConnected || Date.now() - t0 > 6500) { bar.style.width = "0"; return; } try { const r = await api("GET", "/api/audio/monitor"); bar.style.width = Math.min(100, Math.sqrt(r.level) * 100) + "%"; } catch (e) {} setTimeout(tick, 120); }; tick();
-    } }, "Test (6 s)");
-    wrap.append(setRow("Driver", "Filter the list by driver type.", apiSel), setRow("Microphone or interface", "Used when a mixer track is armed.", inSel), setRow("Input level", "Speak or play to see the level.", h("div", { class: "row nowrap" }, test, meter)),
-      h("small", { class: "muted" }, "To record: Mixer › select a track › Arm, then press Record and Play. Use headphones so the speakers don't leak into the mic."));
-  }
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: async () => { await flush(); S.reloading = true; location.reload(); } }, "Restart the audio engine"))));
+  // ------------------------------------------------ INPUT
+  const ic = Mic.cfg();
+  const inSel = h("select", { "aria-label": "Microphone" }, ...web.ins.map((x) => h("option", { value: x.deviceId === "default" ? "" : x.deviceId, selected: (ic.inDevice || "") === (x.deviceId === "default" ? "" : x.deviceId) }, devName(x))));
+  inSel.addEventListener("change", async () => { AudioCfg.set({ inDevice: inSel.value }); try { await Mic.open(inSel.value); } catch (e) { toast(e.message, true); } });
+  let micErr = null; try { await Mic.open(); } catch (e) { micErr = e.message; }
+  const dbv = h("b", { class: "dbval" }, "−∞ dB");
+  const inMeter = levelMeter(() => { const l = Mic.level(); dbv.textContent = dbText(l.db); dbv.classList.toggle("clip", !!l.clip); return l; });
+  const gain = h("input", { type: "range", min: 0, max: 3, step: 0.01, value: ic.inGain, "aria-label": "Input gain" }), gainTxt = h("span", { class: "mono" }, Math.round(ic.inGain * 100) + "%");
+  gain.addEventListener("input", () => { Mic.setGain(+gain.value); gainTxt.textContent = Math.round(gain.value * 100) + "%"; });
+  const monOn = h("input", { type: "checkbox", checked: ic.monitor }), monVol = h("input", { type: "range", min: 0, max: 1.5, step: 0.01, value: ic.monVol, "aria-label": "Monitor volume" });
+  const applyMon = () => Mic.setMonitor(monOn.checked, +monVol.value);
+  monOn.addEventListener("change", applyMon); monVol.addEventListener("input", applyMon);
+  const eng = h("select", {}, h("option", { value: "window", selected: cfg.recEngine !== "driver" }, "Musi-Co (recommended)"), h("option", { value: "driver", selected: cfg.recEngine === "driver", disabled: !d.available }, "Audio driver (MME, WASAPI, ASIO)" + (d.available ? "" : " · needs components")));
+  eng.addEventListener("change", () => AudioCfg.set({ recEngine: eng.value }));
+  const drvIn = h("select", {}, h("option", { value: "" }, "Windows default"), ...d.inputs.map((i) => h("option", { value: i.id, selected: d.selected == i.id }, `${i.name} · ${i.hostapi} · ${i.channels} ch`)));
+  drvIn.addEventListener("change", () => api("POST", "/api/audio/input", { device: drvIn.value === "" ? null : +drvIn.value }).then(() => toast("Driver input saved.")));
+  wrap.append(h("div", { class: "acard" }, h("div", { class: "ahead" }, glyphSvg("mic", "currentColor", 20), h("h3", {}, "Input (microphone)"), h("span", { class: "spacer" }), Mic.stream ? h("span", { class: "badge acc" }, "● Live") : h("span", { class: "badge" }, "Closed")),
+    micErr ? h("p", { class: "warn" }, `The microphone can't be opened: ${micErr}. Allow microphone access in Windows Settings › Privacy & security › Microphone.`) : null,
+    setRow("Microphone", "Your mic, headset or audio interface input.", inSel),
+    setRow("Level", "Speak or sing: stay in green and yellow, never red.", h("div", { class: "row nowrap" }, inMeter, dbv)),
+    setRow("Input gain", "Makes the microphone louder or quieter.", h("div", { class: "row nowrap" }, gain, gainTxt)),
+    setRow("Hear yourself", "Live monitoring through your output. Use headphones to avoid feedback.", h("div", { class: "row nowrap" }, h("label", { class: "row nowrap" }, monOn, "On"), monVol)),
+    setRow("Mic check", "Records 3 seconds and plays them back.", h("button", { class: "btn", onclick: (e) => micCheck(e.currentTarget) }, "Start mic check")),
+    setRow("Record with", "Use the driver for ASIO interfaces.", eng),
+    cfg.recEngine === "driver" ? setRow("Driver input", "Only for recording with the driver.", drvIn) : null,
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: openRecorder }, "🎙 Open the recorder"), h("small", { class: "muted" }, "The recorder walks you through recording a take step by step."))));
+  // ------------------------------------------------ ALL DEVICES
+  const tbl = h("div", { class: "devgrid" });
+  const devRow = (icon, name, sub, tags, on) => h("div", { class: "devrow" + (on ? " on" : "") }, glyphSvg(icon, "currentColor", 16), h("div", { class: "grow col", style: { gap: "1px" } }, h("b", {}, name), sub ? h("small", { class: "muted" }, sub) : null), ...tags.map((t) => h("span", { class: "badge" + (t.acc ? " acc" : "") }, t.t)));
+  const grp = (title, rows) => rows.length ? [h("h4", {}, title), ...rows] : [];
+  tbl.append(...grp("Windows · outputs", web.outs.filter((o) => o.deviceId !== "default" && o.deviceId !== "communications").map((o) => devRow("headphones", devName(o), null, (cfg.out || "") === o.deviceId ? [{ t: "In use", acc: 1 }] : [], (cfg.out || "") === o.deviceId))),
+    ...grp("Windows · inputs", web.ins.filter((o) => o.deviceId !== "default" && o.deviceId !== "communications").map((o) => devRow("mic", devName(o), null, (ic.inDevice || "") === o.deviceId ? [{ t: "In use", acc: 1 }] : [], (ic.inDevice || "") === o.deviceId))));
+  if (d.available) for (const api_ of d.hostapis) {
+    const outs = d.outputs.filter((o) => o.hostapi === api_), ins = d.inputs.filter((o) => o.hostapi === api_);
+    if (!outs.length && !ins.length) continue;
+    tbl.append(h("h4", {}, `Driver · ${api_}`), ...outs.map((o) => devRow("headphones", o.name, `${Math.round(o.rate)} Hz${o.latency ? " · " + Math.round(o.latency * 1000) + " ms" : ""}`, [{ t: `${o.channels} out` }, ...(o.default ? [{ t: "Default", acc: 1 }] : [])])),
+      ...ins.map((o) => devRow("mic", o.name, `${Math.round(o.rate)} Hz`, [{ t: `${o.channels} in` }, ...(o.default ? [{ t: "Default", acc: 1 }] : [])])));
+  } else tbl.append(h("small", { class: "muted" }, "Install the audio components to see every driver (MME, DirectSound, WASAPI, ASIO)."));
+  wrap.append(h("div", { class: "acard" }, h("div", { class: "ahead" }, glyphSvg("bars", "currentColor", 20), h("h3", {}, "All audio devices"), h("span", { class: "spacer" }), h("button", { class: "btn sm", onclick: () => WM.render("settings") }, "Refresh")), tbl));
   return wrap;
 }
 async function midiPane() {
@@ -351,29 +378,6 @@ async function modelsPane() {
   wrap.append(h("p", { class: "muted" }, "Download open models from Hugging Face; everything runs on this computer. ACE-Step is used by the Co-pilot; other models are stored for upcoming features."),
     h("div", { class: "row" }, q, h("button", { class: "btn", onclick: search }, "Search")), results, h("h3", {}, "Recommended"), ...models.map(item));
   return wrap;
-}
-async function audioPane() {
-  const d = await api("GET", "/api/audio/devices");
-  const wrap = h("div", { class: "col" });
-  wrap.append(h("h3", {}, "Microphone"));
-  if (!d.available) wrap.append(h("p", { class: "muted" }, "Recording is not available: " + d.error));
-  else {
-    const sel = h("select", { "aria-label": "Microphone" }, h("option", { value: "" }, "System default"), ...d.inputs.map((i) => h("option", { value: i.id, selected: d.selected == i.id }, `${i.name} (${i.hostapi})`)));
-    sel.addEventListener("change", () => api("POST", "/api/audio/input", { device: sel.value === "" ? null : +sel.value }).then(() => toast("Microphone saved.")));
-    wrap.append(sel, h("small", { class: "muted" }, "To record: Mixer › select a track › Arm, then press Record and Play. Use headphones."));
-  }
-  wrap.append(h("h3", {}, "MIDI keyboards"), h("p", { class: "muted" }, MIDI.status || "Plug in a USB MIDI keyboard; it plays the selected channel."),
-    h("h3", {}, "Computer keyboard"), h("p", { class: "muted" }, "Ctrl+T turns the typing keyboard on or off. Bottom row Z–M and top row Q–P play two octaves. Octave: the − and + buttons in the toolbar."));
-  return wrap;
-}
-async function mcpPaneOld() {
-  const cfg = await api("GET", "/api/mcp/config");
-  const txt = JSON.stringify(cfg, null, 2);
-  return h("div", { class: "col" },
-    h("p", {}, "Musi-Co has a built-in MCP server. Claude Desktop, Claude Code, Cursor and other MCP clients can read your song, add channels, write notes and drum patterns, arrange the playlist, add effects, mix, master and generate music while Musi-Co is open."),
-    h("h3", {}, "Claude Desktop"), h("p", { class: "muted" }, "Settings › Developer › Edit Config, paste this into claude_desktop_config.json and restart Claude Desktop:"),
-    h("pre", { class: "sel" }, txt), h("button", { class: "btn", onclick: () => navigator.clipboard.writeText(txt).then(() => toast("Copied.")) }, "Copy"),
-    h("p", { class: "muted" }, S.agents.length ? `Connected now: ${S.agents.join(", ")}` : "No agent connected in the last 2 minutes."));
 }
 const SHORTCUTS = [
   ["Space", "Play / stop"], ["L", "Switch PAT / SONG mode"], ["Ctrl+T", "Typing keyboard to piano on/off"], ["F4", "New pattern"], ["F2", "Rename pattern"],

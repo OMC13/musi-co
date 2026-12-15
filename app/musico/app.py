@@ -96,6 +96,22 @@ def main():
             shown.append(1)
             set_window_icon(win)
         win.events.shown += on_shown
+
+        from . import server as srv
+        srv.S.window = win
+
+        def on_closing():
+            """Ask about unsaved changes in the window; if the page never answers, let the window close."""
+            st = srv.S
+            if getattr(st, "allow_close", False) or st.store is None or not st.store.dirty:
+                return True
+            asked = getattr(st, "close_prompt_at", None)
+            if asked and time.time() - asked > 4:
+                return True
+            st.close_prompt_at = time.time()
+            threading.Thread(target=lambda: win.evaluate_js("window.musicoAskClose && window.musicoAskClose()"), daemon=True).start()
+            return False
+        win.events.closing += on_closing
         opened = True
         webview.start(private_mode=False, storage_path=str(DATA / "webview"))
         print("window closed", flush=True)

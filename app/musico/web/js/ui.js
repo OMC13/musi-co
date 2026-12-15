@@ -226,6 +226,17 @@ function pickFile(accept, multiple) {
 }
 
 /* ------------------------------------------------------------------ window manager */
+/* a window's title icon: the same picture as its toolbar button, an instrument glyph, or a color dot */
+function winIcon(o) {
+  const box = h("span", { class: "wicon2" });
+  let ic = null;
+  if (typeof o.icon === "string") { const src = document.querySelector(`.winbtns [data-win="${o.icon}"] svg, #${o.icon} svg`); if (src) ic = src.cloneNode(true); else if (typeof glyphSvg === "function" && GLYPHS[o.icon]) ic = glyphSvg(o.icon, "currentColor", 16); }
+  else if (o.icon instanceof Element) ic = o.icon;
+  if (!ic) return h("span", { class: "wicon", style: o.color ? { background: o.color } : null });
+  box.style.color = o.color || "var(--accent)";
+  box.append(ic);
+  return box;
+}
 const WM = {
   wins: {}, z: 20, focused: null, snapOn: (() => { try { return localStorage.getItem("wm:snap") !== "0"; } catch (e) { return true; } })(),
   geom(id, def) { try { return { ...def, ...(JSON.parse(localStorage.getItem("win:" + id)) || {}) }; } catch (e) { return def; } },
@@ -239,11 +250,12 @@ const WM = {
     const tools = h("div", { class: "wtools" });
     const title = h("span", { class: "wtitle" }, o.title);
     const el = h("section", { class: "win", "data-id": id, role: "dialog", "aria-label": o.title },
-      h("header", { class: "whead" }, h("span", { class: "wicon", style: o.color ? { background: o.color } : null }), title, tools,
+      h("header", { class: "whead" }, winIcon(o), title, tools,
         h("div", { class: "wbtns" },
           h("button", { class: "wbtn", "aria-label": "Maximize", "data-hint": "Maximize", onclick: () => this.toggleMax(id) }, "▢"),
           h("button", { class: "wbtn close", "aria-label": "Close", "data-hint": "Close (Esc)", onclick: () => this.close(id) }, "✕"))),
-      body, h("div", { class: "wresize", "aria-hidden": "true" }));
+      body, h("div", { class: "wresize", "aria-hidden": "true" }),
+      ...["n", "s", "e", "w", "ne", "nw", "se", "sw"].map((d) => h("div", { class: "wrz " + d, "data-dir": d, "aria-hidden": "true" })));
     ws.append(el);
     w = this.wins[id] = { id, el, body, tools, title, o, ...g };
     this.place(w);
@@ -252,20 +264,55 @@ const WM = {
     head.addEventListener("dblclick", (e) => { if (!e.target.closest("button,select,input")) this.toggleMax(id); });
     head.addEventListener("contextmenu", (e) => { e.preventDefault(); this.headMenu(id, e.clientX, e.clientY); });
     head.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || w.max || e.target.closest("button,select,input,textarea,a,label,.knob,canvas,[data-nodrag]")) return;
+      if (e.button !== 0 || e.target.closest("button,select,input,textarea,a,label,.knob,canvas,[data-nodrag]")) return;
       e.preventDefault();
-      const x0 = e.clientX - w.x, y0 = e.clientY - w.y;
+      const wr = $("#workspace").getBoundingClientRect();
+      let x0 = e.clientX - w.x, y0 = e.clientY - w.y, unsnapped = false;
       head.setPointerCapture(e.pointerId);
       el.classList.add("dragging");
-      const mv = (ev) => { const p = this.snapMove(w, ev.clientX - x0, ev.clientY - y0, ev.altKey); w.x = p.x; w.y = p.y; this.place(w); };
-      const up = () => { head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); el.classList.remove("dragging"); this.guides(); this.save(id, w); };
+      let zone = null;
+      const mv = (ev) => {
+        // dragging a maximized or snapped window: give it back its own size, under the pointer (like Windows 11)
+        if (!unsnapped && (w.max || w.restore) && Math.abs(ev.clientX - e.clientX) + Math.abs(ev.clientY - e.clientY) > 6) {
+          unsnapped = true;
+          const r = w.restore || { w: w.w, h: w.h };
+          const fx = (e.clientX - wr.left - (w.max ? 0 : w.x)) / (w.max ? wr.width : w.w);
+          const top = w.max ? 0 : w.y;
+          if (w.max) { w.max = false; el.classList.remove("max"); }
+          w.w = r.w; w.h = r.h; w.restore = null;
+          x0 = wr.left + fx * w.w; y0 = e.clientY - top;
+        }
+        if (w.max) return;
+        const px = ev.clientX - wr.left, py = ev.clientY - wr.top;
+        zone = this.snapZone(px, py);
+        this.zonePreview(zone);
+        const p = zone ? { x: ev.clientX - x0, y: ev.clientY - y0 } : this.snapMove(w, ev.clientX - x0, ev.clientY - y0, ev.altKey);
+        if (zone) this.guides();
+        w.x = p.x; w.y = Math.max(0, p.y); this.place(w);
+      };
+      const up = () => {
+        head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); el.classList.remove("dragging"); this.guides(); this.zonePreview(null);
+        if (zone) this.snapTo(id, zone);
+        this.save(id, w);
+      };
       head.addEventListener("pointermove", mv); head.addEventListener("pointerup", up);
     });
-    const rz = $(".wresize", el);
-    rz.addEventListener("pointerdown", (e) => {
+    for (const rz of $$(".wrz, .wresize", el)) rz.addEventListener("pointerdown", (e) => {
+      if (w.max) return;
       e.preventDefault(); e.stopPropagation(); rz.setPointerCapture(e.pointerId);
-      const x0 = e.clientX, y0 = e.clientY, w0 = w.w, h0 = w.h;
-      const mv = (ev) => { const p = this.snapSize(w, Math.max(260, w0 + ev.clientX - x0), Math.max(140, h0 + ev.clientY - y0), ev.altKey); w.w = p.w; w.h = p.h; this.place(w); o.onResize && o.onResize(); };
+      const dir = rz.dataset.dir || "se";
+      const X = e.clientX, Y = e.clientY, g0 = { x: w.x, y: w.y, w: w.w, h: w.h };
+      w.restore = null;
+      const mv = (ev) => {
+        const dx = ev.clientX - X, dy = ev.clientY - Y;
+        let { x, y, w: ww, h: hh } = g0;
+        if (dir.includes("e")) ww = Math.max(260, g0.w + dx);
+        if (dir.includes("s")) hh = Math.max(140, g0.h + dy);
+        if (dir.includes("w")) { ww = Math.max(260, g0.w - dx); x = g0.x + g0.w - ww; }
+        if (dir.includes("n")) { hh = Math.max(140, g0.h - dy); y = Math.max(0, g0.y + g0.h - hh); hh = g0.y + g0.h - y; }
+        if (dir.includes("e") || dir.includes("s")) { w.x = x; w.y = y; const p = this.snapSize(w, ww, hh, ev.altKey); ww = dir.includes("e") ? p.w : ww; hh = dir.includes("s") ? p.h : hh; }
+        Object.assign(w, { x, y, w: ww, h: hh }); this.place(w); o.onResize && o.onResize();
+      };
       const up = () => { rz.removeEventListener("pointermove", mv); rz.removeEventListener("pointerup", up); this.guides(); this.save(id, w); this.render(id); };
       rz.addEventListener("pointermove", mv); rz.addEventListener("pointerup", up);
     });
@@ -274,6 +321,35 @@ const WM = {
     return w;
   },
   SNAP: 12,
+  /* Windows 11-style snap zones: drop a window on a side, a corner or the top */
+  snapZone(px, py) {
+    if (this.snapOn === false) return null;
+    const ws = $("#workspace"), W = ws.clientWidth, H = ws.clientHeight, E = 16, C = 70;
+    if (py <= 4) return "max";
+    if (px <= E) return py < C ? "tl" : py > H - C ? "bl" : "l";
+    if (px >= W - E) return py < C ? "tr" : py > H - C ? "br" : "r";
+    return null;
+  },
+  zoneRect(z) {
+    const ws = $("#workspace"), W = ws.clientWidth, H = ws.clientHeight, hw = Math.round(W / 2), hh = Math.round(H / 2);
+    return { max: { x: 0, y: 0, w: W, h: H }, l: { x: 0, y: 0, w: hw, h: H }, r: { x: hw, y: 0, w: W - hw, h: H },
+      tl: { x: 0, y: 0, w: hw, h: hh }, tr: { x: hw, y: 0, w: W - hw, h: hh }, bl: { x: 0, y: hh, w: hw, h: H - hh }, br: { x: hw, y: hh, w: W - hw, h: H - hh } }[z];
+  },
+  zonePreview(z) {
+    const ws = $("#workspace");
+    let p = $(".snapzone", ws);
+    if (!z) { if (p) p.remove(); return; }
+    if (!p) { p = h("div", { class: "snapzone" }); ws.append(p); }
+    const r = this.zoneRect(z);
+    Object.assign(p.style, { left: r.x + 6 + "px", top: r.y + 6 + "px", width: r.w - 12 + "px", height: r.h - 12 + "px" });
+  },
+  snapTo(id, z) {
+    const w = this.wins[id];
+    if (z === "max") { if (!w.max) this.toggleMax(id); return; }
+    if (!w.restore) w.restore = { w: w.w, h: w.h };
+    Object.assign(w, this.zoneRect(z));
+    this.place(w); this.save(id, w); this.render(id);
+  },
   /* edges a window can snap to: the workspace borders and every other open window */
   edges(self) {
     const ws = $("#workspace"), W = ws.clientWidth, H = ws.clientHeight;

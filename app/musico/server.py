@@ -109,7 +109,7 @@ def state(since: int = -1):
     st = store()
     now = time.time()
     out = {"version": st.version, "agents": [a for a, t in S.agents.items() if now - t < 120],
-           "jobs": jobs.active(), "recording": recording(),
+           "jobs": jobs.active(), "recording": recording(), "dirty": st.dirty, "recovery": st.recovery, "saved_at": st.saved_at,
            "renders": [r for r in S.renders.values() if r["status"] == "pending"]}
     if since != st.version:
         out["project"] = st.snapshot()
@@ -123,6 +123,65 @@ def put_project(body: dict = Body(...)):
     except P.Conflict:
         return JSONResponse({"error": "conflict", "version": store().version}, status_code=409)
     return {"version": v}
+
+
+@app.post("/api/project/save")
+def project_save():
+    store().save()
+    return ok(saved_at=store().saved_at)
+
+
+@app.post("/api/project/recover")
+def project_recover():
+    store().recover()
+    return {"version": store().version}
+
+
+@app.post("/api/project/discard")
+def project_discard():
+    store().discard()
+    return ok()
+
+
+@app.post("/api/app/close")
+def app_close(body: dict = Body(default={})):
+    """Called by the window after asking about unsaved changes: save or discard, then close."""
+    act = body.get("action")
+    if act in ("asking", "cancel"):  # the page answered: wait for the person
+        S.close_prompt_at = None
+        return ok()
+    if act == "save":
+        store().save()
+    elif act == "discard":
+        store().discard()
+    S.allow_close = True
+    win = getattr(S, "window", None)
+    if win is not None:
+        threading.Timer(0.15, win.destroy).start()
+    return ok()
+
+
+def _autosave_loop():
+    while True:
+        time.sleep(15)
+        try:
+            mins = float(load_settings().get("autosave_minutes", 0) or 0)
+            st = S.store
+            if mins > 0 and st is not None and st.dirty and time.time() - st.saved_at >= mins * 60:
+                st.save()
+        except Exception as e:
+            print("autosave:", e, flush=True)
+
+
+@app.get("/api/autosave")
+def autosave_get():
+    return {"minutes": float(load_settings().get("autosave_minutes", 0) or 0)}
+
+
+@app.post("/api/autosave")
+def autosave_set(body: dict = Body(...)):
+    update_settings(autosave_minutes=float(body.get("minutes", 0) or 0))
+    return ok()
 
 
 @app.post("/api/undo")
@@ -650,6 +709,7 @@ def _startup():
         except Exception as e:
             print("packs:", e, flush=True)
     threading.Thread(target=make_packs, daemon=True).start()
+    threading.Thread(target=_autosave_loop, daemon=True).start()
     store()
 
 

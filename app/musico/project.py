@@ -94,18 +94,39 @@ def default_project(name: str, bpm: float) -> dict:
          "created": time.time(), "channels": [], "patterns": [], "mixer": [new_insert(i) for i in range(N_INSERTS + 1)],
          "playlist": {"tracks": [{"id": uid(), "name": f"Track {i + 1}", "mute": False} for i in range(N_TRACKS)], "clips": []},
          "master_pitch": 0}
-    for nm in ("Kick", "Clap", "Hat", "Snare"):
-        new_channel(d, "sampler", nm, sample=f"pack:Musi Trap/{nm}.wav")
-    p = new_pattern(d)
-    d["current_pattern"] = p["id"]
+    chs = {}
+    for nm, smp in (("Kick", "Kick"), ("Clap", "Clap"), ("Hat", "Hat"), ("Snare", "Snare"), ("Open Hat", "Hat Open")):
+        chs[nm] = new_channel(d, "sampler", nm, sample=f"pack:Musi Trap/{smp}.wav")["id"]
+
+    def st(*on):
+        return [i in on for i in range(16)]
+
+    # four basic drum patterns, ready to play
+    beats = [
+        ("Beat 1 · Basic", {"Kick": st(0, 8), "Snare": st(4, 12), "Hat": st(0, 2, 4, 6, 8, 10, 12, 14)}),
+        ("Beat 2 · Trap", {"Kick": st(0, 7, 10), "Clap": st(4, 12), "Hat": st(*range(16)), "Open Hat": st(14)}),
+        ("Beat 3 · Boom Bap", {"Kick": st(0, 7, 9), "Snare": st(4, 12), "Hat": st(0, 2, 4, 6, 8, 10, 12, 14), "Open Hat": st(15)}),
+        ("Beat 4 · House", {"Kick": st(0, 4, 8, 12), "Clap": st(4, 12), "Hat": st(2, 6, 10, 14), "Open Hat": st(2, 6, 10, 14)}),
+    ]
+    for name, rows in beats:
+        p = new_pattern(d, name)
+        for ch, steps in rows.items():
+            p["data"][chs[ch]] = {"steps": steps, "notes": []}
+    d["current_pattern"] = d["patterns"][0]["id"]
     return d
 
 
 # ---------------------------------------------------------------- store
+WORK = "project.work.json"  # the working copy: written on every change, kept until you save or discard
+
+
 class Store:
     def __init__(self, folder: Path, data: dict):
         self.folder = folder
         self.data = data
+        self.saved_version = data.get("version", 0)
+        self.saved_at = time.time()
+        self.recovery = False
         self.lock = threading.RLock()
         self.undo: list[str] = []
         self.redo: list[str] = []
@@ -120,7 +141,7 @@ class Store:
         d = default_project(name, bpm)
         d["id"] = pid
         s = Store(folder, d)
-        s._write()
+        s.save()
         update_settings(last_project=pid)
         return s
 
@@ -131,7 +152,10 @@ class Store:
         if d.get("format") != FORMAT:
             raise ValueError("This song was made with Musi-Co 0.1 and can't be opened in 0.2.")
         update_settings(last_project=pid)
-        return Store(folder, d)
+        s = Store(folder, d)
+        w = folder / WORK
+        s.recovery = w.exists() and w.stat().st_mtime > (folder / "project.json").stat().st_mtime + 1
+        return s
 
     @staticmethod
     def list_all() -> list[dict]:
@@ -158,9 +182,40 @@ class Store:
         return Store.create()
 
     def _write(self):
-        tmp = self.folder / "project.json.tmp"
+        """Every change goes to the working copy only; project.json changes when you save."""
+        tmp = self.folder / (WORK + ".tmp")
         tmp.write_text(json.dumps(self.data, separators=(",", ":")), "utf-8")
-        tmp.replace(self.folder / "project.json")
+        tmp.replace(self.folder / WORK)
+
+    @property
+    def dirty(self) -> bool:
+        return self.data.get("version", 0) != self.saved_version
+
+    def save(self):
+        with self.lock:
+            tmp = self.folder / "project.json.tmp"
+            tmp.write_text(json.dumps(self.data, separators=(",", ":")), "utf-8")
+            tmp.replace(self.folder / "project.json")
+            (self.folder / WORK).unlink(missing_ok=True)
+            self.saved_version = self.data.get("version", 0)
+            self.saved_at = time.time()
+            self.recovery = False
+
+    def discard(self):
+        """Forget unsaved changes (closing without saving)."""
+        with self.lock:
+            (self.folder / WORK).unlink(missing_ok=True)
+            self.recovery = False
+
+    def recover(self):
+        with self.lock:
+            w = self.folder / WORK
+            if w.exists():
+                self._remember()
+                d = json.loads(w.read_text("utf-8"))
+                d["version"] = self.version + 1
+                self.data = d
+            self.recovery = False
 
     def _remember(self):
         self.undo.append(json.dumps(self.data))

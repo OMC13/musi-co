@@ -131,12 +131,12 @@ const Browser = {
     };
     const d = S.d;
     const sampleLeaf = (f) => { const nm = f.split(/[\/\\]/).pop().replace(/\.(wav|mp3|flac|ogg|aiff?)$/i, "");
-      return leaf(nm, { glyph: "wave", gc: "#2FD3B5", drag: { kind: "sample", src: f }, on: () => previewSample(f), dbl: () => addChannel({ type: "sampler", sample: f, name: nm }), hint: "Click to hear · double-click or drag to the channel rack · right-click for options",
+      return leaf(nm, { glyph: "wave", gc: "#2FD3B5", drag: { kind: "sample", src: f }, on: () => previewSample(f), hint: "Click to hear · drag to the channel rack, a pad or the playlist · right-click to add",
         menu: () => [{ label: "Preview", on: () => previewSample(f) }, { label: "Add as a new channel", on: () => addChannel({ type: "sampler", sample: f, name: nm }) },
           { label: "Load into the selected sampler", disabled: Song.channel(S.d, S.selCh)?.type !== "sampler", on: () => edit((dd) => { const c = Song.channel(dd, S.selCh); c.sample = f; c.name = nm; }) },
           { label: "Place in the playlist", on: () => { addAudioClip(f, nm, Math.floor(E.position()), firstFreeTrack()); openPlaylist(); } }] }); };
     const instFolders = Object.entries(INSTRUMENTS).map(([k, v]) => folder("g_" + k, v.label, Object.keys(v.cls.PRESETS).map((pr) =>
-      leaf(pr, { icon: "preset", on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: k === "sampler" ? "Sampler" : pr }), drag: { kind: "inst", synth: k, preset: pr }, hint: `${v.label} · ${v.about}. Click to add a channel.`,
+      leaf(pr, { icon: "preset", on: () => openPreview({ kind: "inst", synth: k, preset: pr, name: v.label, about: v.about, color: v.color, glyph: v.glyph }), drag: { kind: "inst", synth: k, preset: pr }, hint: `${v.label} · ${pr}. Click to try it · drag to the channel rack or right-click to add it.`,
         menu: () => [{ label: "Add as a new channel", on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: pr }) },
           { label: "Load into the selected channel", disabled: !(Song.channel(S.d, S.selCh)?.synth === k), on: () => edit((dd) => { const c = Song.channel(dd, S.selCh); c.preset = pr; c.params = {}; c.name = pr; }) }] }))));
     host.append(
@@ -191,7 +191,7 @@ async function addSampleFolder() {
 
 /* ================================================================== CHANNEL RACK */
 function openRack() {
-  WM.open("rack", { title: () => `Channel rack · ${Song.pattern(S.d).name}`, keep: true, x: 30, y: 40, w: 800, h: 380, color: "#9BD36A", render: renderRack });
+  WM.open("rack", { icon: "rack", title: () => `Channel rack · ${Song.pattern(S.d).name}`, keep: true, x: 30, y: 40, w: 800, h: 380, color: "#9BD36A", render: renderRack });
 }
 function patternSteps(p) { return Math.max(16, Math.round(Song.patternBeats(S.d, p) * 4)); }
 const TRASH = "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
@@ -486,7 +486,7 @@ function patternMenu(anchor) {
   ]);
 }
 async function renamePattern() { const p = Song.pattern(S.d); const n = await ask("Rename pattern", p.name); if (n) edit((d) => (Song.pattern(d).name = n)); }
-function openPatterns() { WM.open("patterns", { title: "Patterns", keep: true, x: 60, y: 60, w: 560, h: 340, color: "#FF8A3D", render: renderPatterns }); }
+function openPatterns() { WM.open("patterns", { icon: "patterns", title: "Patterns", keep: true, x: 60, y: 60, w: 560, h: 340, color: "#FF8A3D", render: renderPatterns }); }
 function renderPatterns(body) {
   const d = S.d;
   body.innerHTML = ""; body.classList.add("patwin");
@@ -517,7 +517,7 @@ function drawPatternPreview(cv, pat) {
 
 /* ================================================================== PLAYLIST */
 const PL = { ppb: 22, th: 46, hw: 132, rh: 24, sel: null, tool: "draw" };
-function openPlaylist() { WM.open("playlist", { title: "Playlist · Arrangement", keep: true, x: 260, y: 10, w: 980, h: 560, color: "#5BC0F8", render: renderPlaylist, onResize: () => drawPlaylist() }); }
+function openPlaylist() { WM.open("playlist", { icon: "playlist", title: "Playlist · Arrangement", keep: true, x: 260, y: 10, w: 980, h: 560, color: "#5BC0F8", render: renderPlaylist, onResize: () => drawPlaylist() }); }
 function renderPlaylist(body) {
   const w = WM.wins.playlist;
   w.tools.innerHTML = "";
@@ -829,7 +829,7 @@ async function addAudioClip(src, name, start, track) {
 const PR = { ppb: 64, kh: 14, kw: 54, rh: 22, vh: 70, lo: 12, hi: 119, sel: new Set(), len: 0.5, tool: "draw", clip: null, scrolled: false };
 function openPiano() {
   if (!S.selCh) { const c = S.d.channels.find((x) => x.type !== "audio"); if (c) S.selCh = c.id; }
-  WM.open("piano", { title: () => `Piano roll · ${Song.channel(S.d, S.selCh)?.name || ""}`, keep: true, x: 200, y: 60, w: 980, h: 520, color: "#FF5A3C", render: renderPiano, onResize: () => drawPiano() });
+  WM.open("piano", { icon: "piano", title: () => `Piano roll · ${Song.channel(S.d, S.selCh)?.name || ""}`, keep: true, x: 200, y: 60, w: 980, h: 520, color: "#FF5A3C", render: renderPiano, onResize: () => drawPiano() });
 }
 function renderPiano(body) {
   const w = WM.wins.piano;
@@ -1051,7 +1051,7 @@ function prKey(e) {
 }
 
 /* ================================================================== MIXER */
-function openMixer() { WM.open("mixer", { title: "Mixer", keep: true, x: 120, y: 120, w: 1060, h: 440, color: "#E8B04B", render: renderMixer }); }
+function openMixer() { WM.open("mixer", { icon: "mixer", title: "Mixer", keep: true, x: 120, y: 120, w: 1060, h: 440, color: "#E8B04B", render: renderMixer }); }
 function stripMenu(i) {
   const d = S.d, m = d.mixer[i], used = d.channels.some((c) => c.insert === i);
   return [{ header: i === 0 ? "Master" : `${i} · ${m.name}` },
@@ -1188,7 +1188,7 @@ function openChannel(id) {
   if (!ch) return;
   selectChannel(id);
   if (ch.type === "audio") { toast(`${ch.name} is an audio clip. Edit it in the playlist; its level is on mixer track ${ch.insert}.`); return; }
-  WM.open("ch:" + id, { title: () => { const c = Song.channel(S.d, id); return c ? `${c.name} · ${c.type === "vst" ? "VST3" : INSTRUMENTS[c.type === "sampler" ? "sampler" : c.synth]?.label}` : ""; },
+  WM.open("ch:" + id, { icon: (() => { const c = Song.channel(S.d, id); return c?.type === "vst" ? "plug" : INSTRUMENTS[c?.type === "sampler" ? "sampler" : c?.synth]?.glyph || "note"; })(), title: () => { const c = Song.channel(S.d, id); return c ? `${c.name} · ${c.type === "vst" ? "VST3" : INSTRUMENTS[c.type === "sampler" ? "sampler" : c.synth]?.label}` : ""; },
     x: 280, y: 60, w: 760, h: INSTRUMENTS[ch.synth]?.skin ? 600 : 540, color: ch.color, render: (b) => renderChannel(b, id), onClose: () => { if (S.scopes) { delete S.scopes["ch:" + id]; delete S.scopes["viz:" + id]; } } });
 }
 function renderChannel(body, id) {
@@ -1275,7 +1275,8 @@ function sampleView(ch, id) {
   });
   return box;
 }
-function pianoKeys(chId, lo = 48, hi = 84) {
+function pianoKeys(chId, lo = 48, hi = 84, fns) {
+  const on = fns ? fns.on : (p, vv) => E.keyOn(chId, p, vv), off = fns ? fns.off : (p) => E.keyOff(chId, p);
   const el = h("div", { class: "pkeys", "data-hint": "Click to play · the computer keyboard plays the selected channel (Ctrl+T)" });
   const whites = [];
   for (let p = lo; p <= hi; p++) if (!isBlack(p)) whites.push(p);
@@ -1285,9 +1286,9 @@ function pianoKeys(chId, lo = 48, hi = 84) {
   el.addEventListener("pointerdown", (e) => {
     const k = e.target.closest("[data-p]"); if (!k) return;
     e.preventDefault();
-    let cur = +k.dataset.p; E.keyOn(chId, cur, 100); k.classList.add("down");
-    const mv = (ev) => { const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".pkeys [data-p]"); if (t && +t.dataset.p !== cur) { E.keyOff(chId, cur); $$(".down", el).forEach((x) => x.classList.remove("down")); cur = +t.dataset.p; E.keyOn(chId, cur, 100); t.classList.add("down"); } };
-    const up = () => { E.keyOff(chId, cur); $$(".down", el).forEach((x) => x.classList.remove("down")); window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
+    let cur = +k.dataset.p; on(cur, 100); k.classList.add("down");
+    const mv = (ev) => { const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".pkeys [data-p]"); if (t && +t.dataset.p !== cur) { off(cur); $$(".down", el).forEach((x) => x.classList.remove("down")); cur = +t.dataset.p; on(cur, 100); t.classList.add("down"); } };
+    const up = () => { off(cur); $$(".down", el).forEach((x) => x.classList.remove("down")); window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   });
   return el;
@@ -1331,7 +1332,7 @@ function openFx(insert, fxId) {
   const f = S.d.mixer[insert]?.fx.find((x) => x.id === fxId);
   if (!f) return;
   const wid = `fx:${insert}:${fxId}`;
-  WM.open(wid, { title: () => { const x = S.d.mixer[insert]?.fx.find((y) => y.id === fxId); return x ? `${x.type === "vst" ? x.name : EFFECTS[x.type].label} · ${insert === 0 ? "Master" : "Insert " + insert}` : ""; },
+  WM.open(wid, { icon: f.type === "vst" ? "plug" : (FX_INFO[f.type] || [0, "knob"])[1], title: () => { const x = S.d.mixer[insert]?.fx.find((y) => y.id === fxId); return x ? `${x.type === "vst" ? x.name : EFFECTS[x.type].label} · ${insert === 0 ? "Master" : "Insert " + insert}` : ""; },
     x: 360, y: 120, w: 560, h: f.type === "vst" ? 460 : 380, color: "#C98BFF", render: (b) => renderFx(b, insert, fxId), onClose: () => { if (S.scopes) delete S.scopes[wid]; } });
 }
 function renderFx(body, insert, fxId) {

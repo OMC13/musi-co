@@ -6,56 +6,6 @@ const FX_INFO = {
   eq: ["EQ & filter", "waves", "#5B8CFF"], filter: ["EQ & filter", "leaf", "#4FC3F7"], comp: ["Dynamics", "knob", "#E8B04B"], limiter: ["Dynamics", "bolt", "#FF8A3D"], ducker: ["Dynamics", "headphones", "#F2D94E"],
   reverb: ["Space", "cloud", "#8C9BFF"], delay: ["Space", "clock", "#C98BFF"], chorus: ["Modulation", "waves", "#2FD3B5"], widener: ["Modulation", "globe", "#4CC38A"], dist: ["Color", "flame", "#FF5A3C"],
 };
-const LIB = { cat: "all", q: "" };
-function openLibrary(cat) {
-  if (cat) LIB.cat = cat;
-  WM.open("library", { title: "Plugin library", keep: true, x: 120, y: 40, w: 900, h: 560, color: "#FFB627", render: renderLibrary });
-}
-function libItems() {
-  const items = [];
-  for (const [k, v] of Object.entries(INSTRUMENTS)) {
-    const presets = Object.keys(v.cls.PRESETS);
-    items.push({ kind: "inst", cat: "i:" + (v.family || "Synths"), name: v.label, about: v.about, color: v.color, glyph: v.glyph || "note", tag: `${presets.length} presets`,
-      add: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: presets[0], name: k === "sampler" ? "Sampler" : presets[0] }),
-      menu: () => presets.map((pr) => ({ label: pr, on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: k === "sampler" ? "Sampler" : pr }) })),
-      drag: { kind: "inst", synth: k, preset: presets[0] } });
-  }
-  for (const p of S.plugins.filter((x) => x.is_instrument)) items.push({ kind: "inst", cat: "i:VST3", name: p.name, about: p.vendor || "VST3 instrument", color: "#7E57C2", glyph: "plug", tag: "VST3", add: () => addChannel({ type: "vst", path: p.path, plugin_name: p.plugin_name, name: p.name }), drag: { kind: "vst", p } });
-  for (const [k, v] of Object.entries(EFFECTS)) { const [cat, g, c] = FX_INFO[k] || ["Effects", "knob", "#8C9BFF"]; items.push({ kind: "fx", cat: "e:" + cat, name: v.label, about: v.about, color: c, glyph: g, tag: "Effect", add: () => addFx(S.selInsert || 1, { type: k }), drag: { kind: "fx", type: k } }); }
-  for (const p of S.plugins.filter((x) => !x.is_instrument)) items.push({ kind: "fx", cat: "e:VST3", name: p.name, about: p.vendor || "VST3 effect", color: "#5E35B1", glyph: "plug", tag: "VST3", add: () => addFx(S.selInsert || 1, { type: "vst", p }), drag: { kind: "vstfx", p } });
-  return items;
-}
-function renderLibrary(body) {
-  body.innerHTML = ""; body.classList.add("lib");
-  const items = libItems();
-  const cats = [...new Set(items.map((i) => i.cat))];
-  const navBtn = (k, label, color) => h("button", { class: LIB.cat === k ? "on" : "", style: { "--c": color || "var(--dim)" }, onclick: () => { LIB.cat = k; WM.render("library"); } }, h("i"), label, h("span", { class: "spacer" }), h("small", { class: "muted" }, String(items.filter((x) => k === "all" || (k === "instruments" ? x.kind === "inst" : k === "effects" ? x.kind === "fx" : x.cat === k)).length)));
-  const nav = h("nav", {}, navBtn("all", "Everything"), h("h4", {}, "Instruments"), navBtn("instruments", "All instruments", "#FF5A3C"),
-    ...cats.filter((c) => c.startsWith("i:")).map((c) => navBtn(c, c.slice(2), items.find((x) => x.cat === c).color)),
-    h("h4", {}, "Effects"), navBtn("effects", "All effects", "#8C9BFF"), ...cats.filter((c) => c.startsWith("e:")).map((c) => navBtn(c, c.slice(2), items.find((x) => x.cat === c).color)),
-    h("h4", {}, "More"), h("button", { onclick: () => openSettings("plugins") }, glyphSvg("download", "currentColor", 14), "Get free plugins"));
-  const q = h("input", { type: "search", placeholder: "Search instruments and effects…", value: LIB.q, class: "grow", "aria-label": "Search the library" });
-  const grid = h("div", { class: "grid" });
-  const fill = () => {
-    grid.innerHTML = "";
-    const qq = LIB.q.toLowerCase();
-    const list = items.filter((x) => (LIB.cat === "all" || (LIB.cat === "instruments" ? x.kind === "inst" : LIB.cat === "effects" ? x.kind === "fx" : x.cat === LIB.cat)) && (!qq || (x.name + " " + x.about + " " + x.cat).toLowerCase().includes(qq)));
-    if (!list.length) grid.append(h("p", { class: "muted" }, "Nothing matches."));
-    for (const it of list) {
-      const t = h("button", { class: "tile", style: { "--c": it.color }, draggable: "true", "data-hint": `${it.name} · ${it.about}. Click to add${it.kind === "fx" ? " to the selected mixer track" : ""}, right-click for presets, or drag it.` },
-        h("div", { class: "art" }, h("span", { class: "kind" }, it.kind === "fx" ? "FX" : it.cat.slice(2).toUpperCase()), glyphSvg(it.glyph, "#fff", 46)), h("b", {}, it.name), h("small", {}, it.about));
-      t.addEventListener("click", () => { it.add(); if (it.kind === "fx" && !WM.isOpen("mixer")) openMixer(); });
-      t.addEventListener("contextmenu", (e) => { e.preventDefault(); Menu.open([{ header: it.name }, { label: it.kind === "fx" ? "Add to the selected mixer track" : "Add as a new channel", on: it.add }, ...(it.menu ? ["-", { header: "Presets" }, ...it.menu()] : [])], e.clientX, e.clientY); });
-      t.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/musico", JSON.stringify(it.drag)); e.dataTransfer.effectAllowed = "copy"; });
-      grid.append(t);
-    }
-  };
-  q.addEventListener("input", () => { LIB.q = q.value; fill(); });
-  q.addEventListener("keydown", (e) => e.stopPropagation());
-  body.append(nav, h("div", { class: "libwrap" }, h("div", { class: "ltop" }, q, h("span", { class: "muted" }, S.selInsert ? `Effects go to mixer track ${S.selInsert}` : "")), grid));
-  fill();
-}
-
 /* ================================================================== INSTRUMENT VISUALS (one per skin) */
 const VIZ = {
   bg(g, w, hh, a, b) { const gr = g.createLinearGradient(0, 0, 0, hh); gr.addColorStop(0, a); gr.addColorStop(1, b); g.fillStyle = gr; g.fillRect(0, 0, w, hh); },
@@ -194,7 +144,7 @@ function citraPanel(ch, id) {
 /* ================================================================== ICON LIBRARY */
 function openIconLibrary(key) {
   S.iconKey = key || S.iconKey || "packs";
-  WM.open("icons", { title: "Icon library", x: 220, y: 70, w: 560, h: 520, color: "#2FD3B5", render: renderIconLibrary });
+  WM.open("icons", { icon: "folder", title: "Icon library", x: 220, y: 70, w: 560, h: 520, color: "#2FD3B5", render: renderIconLibrary });
 }
 function renderIconLibrary(body) {
   body.innerHTML = ""; body.classList.add("iconlib");
@@ -214,7 +164,7 @@ function renderIconLibrary(body) {
 
 /* ================================================================== MCP (its own window) */
 async function openMcp() {
-  WM.open("mcp", { title: "MCP · AI agents", x: Math.max(40, innerWidth - 700), y: 50, w: 600, h: 560, color: "#2FD3B5", render: async (b) => {
+  WM.open("mcp", { icon: "plug", title: "MCP · AI agents", x: Math.max(40, innerWidth - 700), y: 50, w: 600, h: 560, color: "#2FD3B5", render: async (b) => {
     b.innerHTML = ""; b.classList.add("col", "pad");
     let cfg; try { cfg = await api("GET", "/api/mcp/config"); } catch (e) { b.append(h("p", { class: "muted" }, e.message)); return; }
     const txt = JSON.stringify(cfg, null, 2);
@@ -236,7 +186,7 @@ const SUPPORT_LINKS = [
   { name: "TikTok · @omar_chereef", about: "Short videos about Musi-Co and the AI tools Omar builds.", url: "https://www.tiktok.com/@omar_chereef", color: "#111111", glyph: "note" },
 ];
 function openSupport() {
-  WM.open("support", { title: "Support Musi-Co", x: Math.max(40, innerWidth / 2 - 280), y: 60, w: 560, h: 520, color: "#FF4D6D", render: (b) => {
+  WM.open("support", { icon: "heart", title: "Support Musi-Co", x: Math.max(40, innerWidth / 2 - 280), y: 60, w: 560, h: 520, color: "#FF4D6D", render: (b) => {
     b.innerHTML = ""; b.classList.add("col", "pad");
     b.append(h("div", { class: "hero" }, h("img", { src: "logo.svg", width: 56, height: 56, alt: "" }), h("div", { class: "col", style: { gap: "4px" } }, h("h3", {}, "Musi-Co is free and open source"), h("p", { class: "muted" }, "Made by Omar Cherif in Tunisia. If Musi-Co helps your music, you can support its development:"))),
       ...SUPPORT_LINKS.map((l) => h("div", { class: "support-card", style: { "--c": l.color }, role: "button", tabindex: 0, onclick: () => api("POST", "/api/open-url", { url: l.url }) },

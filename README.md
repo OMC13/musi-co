@@ -1,7 +1,7 @@
 <p align="center"><img src="docs/icon.png" width="120" alt="Musi-Co logo"></p>
 <h1 align="center">Musi-Co</h1>
 <p align="center"><b>A free, open-source music studio for Windows, with an FL Studio-style workflow.</b><br>
-Channel rack · playlist · piano roll · mixer · 14 built-in instruments · 12 sample packs · VST3 · ASIO · AI mixing &amp; mastering · built-in MCP for AI agents.</p>
+Channel rack · playlist · piano roll · mixer · drum pad · 14 built-in instruments · 12 sample packs · 31 beat templates · mic recording · VST3 · ASIO · AI mixing &amp; mastering · built-in MCP for AI agents.</p>
 
 <p align="center">
   <a href="https://github.com/OMC13/musi-co/releases/latest"><img src="https://img.shields.io/github/v/release/OMC13/musi-co?label=download&color=FF5A3C" alt="Latest release"></a>
@@ -41,12 +41,34 @@ The first start downloads Python once; Musi-Co then offers to add its audio comp
 ## ✨ What's inside
 
 ### 🎛️ The workflow you know
-**Channel rack (F6)**, **playlist (F5)**, **piano roll (F7)** and **mixer (F9)**, with PAT / SONG mode, patterns, the typing keyboard and the same shortcuts as FL Studio. Windows move from anywhere on their title bar and **snap to each other and to the edges**; right-click a title to snap it to half the screen.
+**Channel rack (F6)**, **playlist (F5)**, **piano roll (F7)** and **mixer (F9)**, with PAT / SONG mode, patterns, the typing keyboard and the same shortcuts as FL Studio. Windows move from anywhere on their title bar, resize from **every edge and corner**, stick to each other, and **snap like Windows 11**: drop one on a side to fill half the screen, on a corner for a quarter, or on the top to maximize.
 
 <p align="center">
   <img src="docs/rack.png" width="49%" alt="Channel rack with multi-selection and the channel menu">
   <img src="docs/piano.png" width="49%" alt="Piano roll">
 </p>
+
+### 🥁 Drum pad (F3)
+A 4×4 pad grid next to the piano roll. Each pad plays any channel or a sample you drop on it, with its own note, color, velocity and **keyboard key** (1–4, Q–R, A–F, Z–V by default). Load a whole kit from a pack in one click, and record the pads straight into the pattern.
+
+<p align="center">
+  <img src="docs/drumpad.png" width="49%" alt="Drum pad with pad settings">
+  <img src="docs/templates.png" width="49%" alt="Pattern templates">
+</p>
+
+### 🧩 Four beats ready, 31 templates
+Every new song starts with four drum patterns (Basic, Trap, Boom Bap, House). **Patterns › From a template** adds ready-made beats in many styles: Trap, Drill, Boom Bap, Lo-fi, House, Techno, Disco, UK Garage, Rock, Funk, Pop, Metal, Jazz, Reggaeton, Afrobeat, Dancehall, Drum & Bass, Dubstep, **Tunisian (Fazzani, Stambeli, Mezoued)** and **Arabic (Maqsum, Baladi, Saidi, Malfuf)**. Musi-Co picks the right sounds from the packs.
+
+### 🎙️ Record your voice
+The **Record audio** window walks you through it: choose the microphone, check the level, hear yourself (monitoring), pick the mixer track and press Record. The take lands in the playlist at the playhead. A 3-second **mic check** records and plays you back.
+
+<p align="center">
+  <img src="docs/recorder.png" width="49%" alt="Record audio window">
+  <img src="docs/audio.png" width="49%" alt="Audio settings with output and input meters">
+</p>
+
+### 💾 Save the way you expect
+Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.
 
 ### 🖱️ Right-click everywhere
 Channels, steps (fill every 2 / 4 / 8, shift, reverse, randomize), clips (make unique, split, duplicate), notes (chords, legato, transpose, velocity), tracks, mixer strips, effect slots, browser items, knobs and window titles. Right-drag erases clips and notes. Drag on empty space in the channel rack to **select several channels** and delete them at once.
@@ -71,11 +93,11 @@ Every instrument has presets, a live visual and a playable keyboard.
 </p>
 <p align="center">
   <img src="docs/citra.png" width="49%" alt="Musi Citra layering four instruments">
-  <img src="docs/library.png" width="49%" alt="The plugin library (F8)">
+  <img src="docs/library.png" width="49%" alt="The plugin picker (F8)">
 </p>
 
-### 🧰 Plugin library (F8)
-Every instrument and effect as a visual tile, grouped by family. Click to add, right-click for presets, or drag it onto the channel rack or a mixer slot.
+### 🧰 Plugin picker (F8)
+Like FL Studio: every generator and effect appears as a small picture of its own interface, with categories along the bottom. **Click to preview** the sound in a window with a keyboard and its presets; add it by dragging onto the channel rack or a mixer slot, or with right-click. Presets in the browser preview the same way.
 
 ### 🥁 12 sample packs
 | Pack | What's in it |
@@ -99,7 +121,7 @@ Insert tracks with pan, volume, mute, solo, routing and recording, and **10 FL-s
 ### 🔌 VST3 and audio
 - **One-click open-source plugins**: Surge XT, Vaporizer2, Dexed, OB-Xf, Odin 2, Cardinal, sfizz, Ninjas 2, Dragonfly Reverb, ChowMatrix, BYOD, Wolf Shaper, LSP, Airwindows, CHOW Tape.
 - **Free plugins** from their official sites: Vital, Spitfire LABS, Decent Sampler, TAL-NoiseMaker, Tyrell N6, OTT, Supermassive, TDR Nova, Kilohearts Essentials, Youlean, Melda Free Bundle, Ample Guitar. Any other VST3 is found after **Rescan**.
-- **Audio settings**: output device, sample rate and latency; **ASIO** output (ASIO4ALL, FL Studio ASIO or your interface's driver) with a buffer size; recording input by driver type with a level test.
+- **Audio settings**: output device, volume, level meter and a left/right speaker test; microphone with gain, live level meter, monitoring and mic check; sample rate and latency; **ASIO** output (ASIO4ALL, FL Studio ASIO or your interface's driver) with a buffer size; and a list of every audio device by driver (MME, DirectSound, WASAPI, ASIO).
 
 ### 🤖 AI and MCP
 - **Co-pilot (F11)**: generate music locally with ACE-Step 1.5, a mix assistant that renders every track and suggests fixes, and mastering to −14 LUFS or to match a reference song.
@@ -130,8 +152,8 @@ Musi-Co checks this repository's releases once a day. Settings › Updates downl
 | --- | --- |
 | Play / stop | Space |
 | Pattern / song mode | L |
-| Playlist · channel rack · piano roll · mixer | F5 · F6 · F7 · F9 |
-| Plugin library · browser · patterns | F8 · Alt + F8 · Shift + F4 |
+| Playlist · channel rack · piano roll · drum pad · mixer | F5 · F6 · F7 · F3 · F9 |
+| Plugin picker · browser · patterns | F8 · Alt + F8 · Shift + F4 |
 | Settings · AI co-pilot · shortcuts | F10 · F11 · F1 |
 | New pattern · rename pattern | F4 · F2 |
 | Typing keyboard on / off | Ctrl + T |
