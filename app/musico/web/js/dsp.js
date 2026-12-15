@@ -9,6 +9,7 @@ function srcUrl(src) {
   if (!src) return null;
   if (src.startsWith("pack:")) return "/packs/" + src.slice(5).split("/").map(encodeURIComponent).join("/");
   if (src.startsWith("media:")) return "/files/media/" + encodeURIComponent(src.slice(6));
+  if (src.startsWith("sound:")) return "/sounds/" + src.slice(6).split("/").map(encodeURIComponent).join("/");
   if (src.startsWith("user:")) return "/api/userfile?path=" + encodeURIComponent(src.slice(5));
   return src;
 }

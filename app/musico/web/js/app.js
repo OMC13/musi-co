@@ -91,6 +91,7 @@ async function startPlay() {
 }
 async function stopPlay() {
   E.stop(true);
+  if (LR.running) { loopRecFinish(); return; }
   if (Take.state) { try { await Take.stop(); } catch (e) { toast(e.message, true); } }
   else if (S.micRec) {
     S.micRec = false;
@@ -99,7 +100,14 @@ async function stopPlay() {
   UI.renderTop();
   drawPlaylist(); drawPiano();
 }
-function toggleMode() { edit((d) => (d.mode = d.mode === "song" ? "pat" : "song")); E.pos = 0; }
+function toggleMode() {
+  const toSong = S.d.mode !== "song", was = E.playing;
+  if (!toSong) S.songPos = E.position();
+  edit((d) => (d.mode = toSong ? "song" : "pat"));
+  E.pos = toSong ? S.songPos || 0 : 0;
+  if (was) E.play(E.pos);
+  drawPlaylist();
+}
 
 /* ------------------------------------------------------------------ toolbar */
 const UI = {
@@ -112,7 +120,7 @@ const UI = {
     const d = S.d; if (!d) return;
     $("#btnPat").classList.toggle("on", d.mode !== "song"); $("#btnSong").classList.toggle("on", d.mode === "song");
     $("#btnPlay").classList.toggle("on", E.playing);
-    $("#btnRec").classList.toggle("on", S.recArmed); $("#btnRec").classList.toggle("live", !!S.micRec);
+    $("#btnRec").classList.toggle("on", S.recArmed || !!LR.armed); $("#btnRec").classList.toggle("live", !!S.micRec);
     $("#btnMetro").classList.toggle("on", E.metronome);
     $("#btnTyping").classList.toggle("on", S.typing);
     $("#octave").textContent = "C" + (S.octave + 1);
@@ -146,7 +154,7 @@ function buildToolbar() {
     OPTIONS: () => [{ label: "Settings…", key: "F10", on: () => openSettings("general") }, { label: "Audio settings", on: () => openSettings("audio") }, { label: "MIDI & keyboard", on: () => openSettings("midi") }, { label: "Appearance & themes", on: () => openSettings("appearance") },
       { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "Components…", on: openComponents }, { label: "MCP for AI agents", on: openMcp }, "-",
       { label: "Metronome", checked: E.metronome, on: () => { E.metronome = !E.metronome; UI.renderTop(); } }, { label: "Typing keyboard to piano", key: "Ctrl+T", checked: S.typing, on: toggleTyping }],
-    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Record audio…", on: openRecorder }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
+    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Sound library (real instruments, Freesound)", on: () => openSoundLib() }, { label: "Record audio…", on: openRecorder }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
       { label: "Get free plugins", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }, { label: "Icon library", on: () => openIconLibrary() }, { label: "MCP for AI agents", on: openMcp }],
     HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "Check for updates", on: () => checkUpdates(false) }, { label: "Musi-Co on GitHub", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co" }) },
       { label: "Report a problem", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co/issues" }) }, "-", { label: "Support Musi-Co ♥", on: openSupport }, { label: "About Musi-Co", on: () => openSettings("about") }],
@@ -157,7 +165,10 @@ function buildToolbar() {
   $("#btnSong").addEventListener("click", () => S.d.mode !== "song" && toggleMode());
   $("#btnPlay").addEventListener("click", togglePlay);
   $("#btnStop").addEventListener("click", () => { if (!E.playing) { E.pos = 0; } stopPlay(); });
-  $("#btnRec").addEventListener("click", () => { S.recArmed = !S.recArmed; UI.renderTop(); if (S.recArmed) toast(S.d.mixer.some((m) => m.armed) ? "Recording armed: press Play to record your mic." : "Recording armed: play notes on the keyboard while playing (PAT mode). To record a mic, arm a mixer track."); });
+  $("#btnRec").addEventListener("click", () => {
+    if (S.recArmed || LR.armed) { S.recArmed = false; if (LR.running) loopRecFinish(); else if (LR.armed) loopRecArm(LR.armed, false); UI.renderTop(); return; }
+    recordChoice();
+  });
   $("#btnMetro").addEventListener("click", () => { E.metronome = !E.metronome; UI.renderTop(); });
   $("#btnTyping").addEventListener("click", toggleTyping);
   $("#octDown").addEventListener("click", () => { S.octave = Math.max(0, S.octave - 1); UI.renderTop(); });
@@ -191,7 +202,7 @@ function buildToolbar() {
   $("#btnSettings").addEventListener("click", () => WM.toggle("settings", () => openSettings(S.setPane || "general")));
   $("#btnSupport").addEventListener("click", () => WM.toggle("support", openSupport));
   $("#btnRecorder").addEventListener("click", () => WM.toggle("recorder", openRecorder));
-  $("#btnRec").addEventListener("contextmenu", (e) => { e.preventDefault(); openRecorder(); });
+  $("#btnRec").addEventListener("contextmenu", (e) => { e.preventDefault(); recordChoice(true); });
   $("#patName").addEventListener("contextmenu", (e) => { e.preventDefault(); patternMenu(e.currentTarget); });
   $("#browserSearch").addEventListener("input", () => Browser.render());
   document.addEventListener("mouseover", (e) => { const t = e.target.closest("[data-hint]"); if (t && t.dataset.hint) UI.hint(t.dataset.hint); });
@@ -212,16 +223,19 @@ function noteDown(p, v = 100) {
   if (WM.focused === "preview" && PV.inst) { pvOn(p, v); S.pressed.add(p); markKeys(); return; }
   const ch = S.selCh;
   if (!ch) return toast("Select a channel in the channel rack first.");
+  const lb = loopRecPress("piano");
   E.keyOn(ch, p, v);
   S.pressed.add(p); markKeys();
   if (WM.isOpen("piano")) drawPiano();
-  if (S.recArmed && E.playing && S.d.mode !== "song") held.set(p, { ch, start: E.position(), v });
+  if (lb !== null) loopRecNote(ch, p, v, lb);
+  else if (S.recArmed && E.playing && S.d.mode !== "song") held.set(p, { ch, start: E.position(), v });
 }
 function noteUp(p) {
   if (PV.inst && WM.focused === "preview") { pvOff(p); S.pressed.delete(p); markKeys(); return; }
   E.keyOff(S.selCh, p);
   S.pressed.delete(p); markKeys();
   if (WM.isOpen("piano")) drawPiano();
+  if (LR.running && loopRecNoteUp(S.selCh, p)) return;
   const r = held.get(p);
   if (r) {
     held.delete(p);
@@ -300,7 +314,7 @@ function frame() {
     const bar = Math.floor(b / sg) + 1, step = Math.floor((b % sg) * 4) + 1, tick = Math.floor(((b * 4) % 1) * 24);
     $("#clock").textContent = `${bar}:${String(step).padStart(2, "0")}:${String(tick).padStart(2, "0")}`;
     if (E.playing) {
-      if (WM.isOpen("playlist") && S.d.mode === "song") drawPlaylist();
+      if (WM.isOpen("playlist") && S.d.mode === "song") { S.songPos = b; plFollow(b); drawPlaylist(); }
       if (WM.isOpen("piano") && S.d.mode !== "song") drawPiano();
       if (WM.isOpen("rack") && S.d.mode !== "song") {
         const st = Math.floor(b * 4);

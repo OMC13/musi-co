@@ -233,6 +233,17 @@ function padConfig(d = S.d) {
   return { pads: PAD_KEYS.map((k, i) => ({ ch: drums[i]?.id || null, note: drums[i]?.root || 60, key: k, name: drums[i]?.name || "", color: drums[i]?.color || COLORS[i % COLORS.length], vel: 110 })) };
 }
 function setPads(fn) { edit((d) => { const c = JSON.parse(JSON.stringify(padConfig(d))); fn(c, d); d.drumpad = c; }); }
+/* keeps a grid of square cells: cell size follows the space, the shape never changes */
+function fitSquares(stage, grid, cols, rows, gap) {
+  const fit = () => {
+    if (!stage.isConnected) { ro.disconnect(); return; }
+    const r = stage.getBoundingClientRect(); if (!r.width) return;
+    const size = Math.max(36, Math.floor(Math.min((r.width - gap * (cols - 1) - 4) / cols, (r.height - gap * (rows - 1) - 4) / rows)));
+    grid.style.setProperty("--pad", size + "px"); grid.style.setProperty("--gap", gap + "px");
+  };
+  const ro = new ResizeObserver(fit); ro.observe(stage);
+  requestAnimationFrame(fit);
+}
 function openDrumPad() { WM.open("drumpad", { icon: "drumpad", title: "Drum pad", keep: true, x: 240, y: 40, w: 760, h: 560, color: "#FF8A3D", render: renderDrumPad }); }
 function hitPad(i, vel) {
   const cfg = padConfig(), p = cfg.pads[i];
@@ -241,13 +252,15 @@ function hitPad(i, vel) {
   if (PAD.edit) { PAD.sel = i; WM.render("drumpad"); }
   if (!p || !p.ch || !Song.channel(S.d, p.ch)) return;
   const v = vel ?? p.vel ?? 110;
+  const lb = PAD.edit ? null : loopRecPress("drum");
   E.keyOn(p.ch, p.note ?? 60, v);
   setTimeout(() => E.keyOff(p.ch, p.note ?? 60), 250);
-  if (S.recArmed && E.playing && S.d.mode !== "song") padRecord(p, v);
+  if (lb !== null) padRecord(p, v, lb);
+  else if (S.recArmed && E.playing && S.d.mode !== "song") padRecord(p, v);
 }
-function padRecord(p, v) {
+function padRecord(p, v, at) {
   const d = S.d, pat = Song.pattern(d), L = Song.patternBeats(d, pat);
-  const pos = ((E.position() % L) + L) % L, step = Math.round(pos * 4) % Math.round(L * 4);
+  const pos = at ?? ((E.position() % L) + L) % L, step = Math.round(pos * 4) % Math.round(L * 4);
   const ch = Song.channel(d, p.ch);
   editQuiet((dd) => {
     const pc = Song.pattern(dd), cd = pc.data[p.ch] || (pc.data[p.ch] = { steps: [], notes: [] });
@@ -278,16 +291,20 @@ function packKitMenu() {
 }
 function renderDrumPad(body) {
   body.innerHTML = ""; body.classList.add("drumpad");
+  if (!body._ro) { body._ro = new ResizeObserver(() => body.classList.toggle("narrow", body.clientWidth < 680)); body._ro.observe(body); }
   const cfg = padConfig(), d = S.d;
   const tools = WM.wins.drumpad.tools; tools.innerHTML = "";
   tools.append(h("button", { class: "tbtn sm" + (PAD.edit ? " on" : ""), "data-tip": "Set up the pads: sound, note, key and color", onclick: () => { PAD.edit = !PAD.edit; WM.render("drumpad"); } }, "⚙ Configure"),
     h("button", { class: "tbtn sm", onclick: (e) => Menu.at(e.currentTarget, [{ header: "Load a kit" }, ...packKitMenu(), "-", { label: "Use the channel rack's drums", on: () => { edit((dd) => { delete dd.drumpad; }); } }, { label: "Clear every pad", on: () => setPads((c) => c.pads.forEach((p) => Object.assign(p, { ch: null, name: "" }))) }]) }, "Kits ▾"),
-    h("span", { class: "muted" }, S.recArmed ? "● Recording into the pattern while playing" : "Arm Record and press Play to record the pads into the pattern"));
-  const grid = h("div", { class: "padgrid" });
+    ...loopRecButtons("drum"),
+    h("span", { class: "muted" }, LR.armed === "drum" ? (LR.running ? "Recording a new pattern…" : "Hit a pad to start recording") : S.recArmed ? "● Recording into the pattern while playing" : ""));
+  const grid = h("div", { class: "padgrid" }), stage = h("div", { class: "padstage" }, grid);
+  fitSquares(stage, grid, 4, 4, 10);
   cfg.pads.forEach((p, i) => {
     const ch = p.ch && Song.channel(d, p.ch);
-    const pad = h("button", { class: "pad" + (PAD.edit && PAD.sel === i ? " sel" : "") + (ch ? "" : " empty"), "data-i": i, style: { "--c": p.color || "#555" } },
-      h("span", { class: "pname" }, ch ? p.name || ch.name : "Empty"), h("span", { class: "pnote" }, ch && ch.type !== "sampler" ? noteName(p.note ?? 60) : ""), h("kbd", {}, keyLabel(p.key)));
+    const pad = h("button", { class: "pad" + (PAD.edit && PAD.sel === i ? " sel" : "") + (ch ? "" : " empty"), "data-i": i, style: { "--c": p.color || "#555" }, "aria-label": ch ? p.name || ch.name : `Pad ${i + 1} (empty)` },
+      h("span", { class: "pled" }), h("kbd", {}, keyLabel(p.key)),
+      h("span", { class: "pname" }, ch ? p.name || ch.name : "Empty"), h("span", { class: "pnote" }, ch && ch.type !== "sampler" ? noteName(p.note ?? 60) : ""));
     pad.addEventListener("pointerdown", (e) => { if (e.button !== 0) return; e.preventDefault(); const r = pad.getBoundingClientRect(); const vel = Math.round(60 + 67 * (1 - (e.clientY - r.top) / r.height)); hitPad(i, PAD.edit ? undefined : vel); });
     pad.addEventListener("contextmenu", (e) => { e.preventDefault(); PAD.sel = i; Menu.open([{ header: `Pad ${i + 1}` }, { label: "Configure this pad", on: () => { PAD.edit = true; PAD.sel = i; WM.render("drumpad"); } },
       { label: "Sound", sub: d.channels.filter((c) => c.type !== "audio").map((c) => ({ label: c.name, color: c.color, checked: c.id === p.ch, on: () => setPads((cc) => Object.assign(cc.pads[i], { ch: c.id, name: c.name, color: c.color, note: c.root || 60 })) })) },
@@ -297,7 +314,7 @@ function renderDrumPad(body) {
     pad.addEventListener("drop", (e) => { e.preventDefault(); pad.classList.remove("drop"); const m = dragData(e); if (m?.kind === "sample") padAssignSample(i, m.src, m.src.split("/").pop().replace(/\.\w+$/, "")); else if (m?.kind === "inst") { const id = addChannel({ type: "synth", synth: m.synth, preset: m.preset, name: m.preset }); setPads((c) => Object.assign(c.pads[i], { ch: id, name: m.preset, note: 60 })); } });
     grid.append(pad);
   });
-  body.append(grid);
+  body.append(stage);
   if (PAD.edit) {
     const p = cfg.pads[PAD.sel];
     const set = (k, v) => setPads((c) => (c.pads[PAD.sel][k] = v));
@@ -450,8 +467,10 @@ function renderPreview(b) {
 const PICK = { cat: "All" };
 function pickerItems() {
   const gens = [], fxs = [];
-  for (const [k, v] of Object.entries(INSTRUMENTS)) gens.push({ kind: "inst", synth: k, preset: Object.keys(v.cls.PRESETS)[0], name: v.label, about: v.about, color: v.color, glyph: v.glyph || "note", cat: v.family || "Synths", n: v.cls.DEFS.length, skin: v.skin,
+  for (const [k, v] of Object.entries(INSTRUMENTS)) if (k !== "real") gens.push({ kind: "inst", synth: k, preset: Object.keys(v.cls.PRESETS)[0], name: v.label, about: v.about, color: v.color, glyph: v.glyph || "note", cat: v.family || "Synths", n: v.cls.DEFS.length, skin: v.skin,
     drag: { kind: "inst", synth: k, preset: Object.keys(v.cls.PRESETS)[0] }, add: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: Object.keys(v.cls.PRESETS)[0], name: k === "sampler" ? "Sampler" : Object.keys(v.cls.PRESETS)[0] }) });
+  for (const r of REAL_DATA) gens.push({ kind: "inst", synth: "real", preset: r.label, name: r.label, about: `${r.family} · recorded`, color: REAL_COLORS[r.family] || INSTRUMENTS.real.color, sub: `${r.family} · recorded`, glyph: r.glyph, cat: "Real instruments", n: 9, real: r.id,
+    drag: { kind: "inst", synth: "real", preset: r.label }, add: () => addChannel({ type: "synth", synth: "real", preset: r.label, name: r.label }) });
   for (const p of S.plugins.filter((x) => x.is_instrument)) gens.push({ kind: "inst", synth: "vst", name: p.name, about: p.vendor || "VST3 instrument", color: "#7E57C2", glyph: "plug", cat: "VST3", n: 8, drag: { kind: "vst", p }, add: () => addChannel({ type: "vst", path: p.path, plugin_name: p.plugin_name, name: p.name }) });
   for (const [k, v] of Object.entries(EFFECTS)) { const [cat, g, c] = FX_INFO[k] || ["Effects", "knob", "#8C9BFF"]; fxs.push({ kind: "fx", type: k, name: v.label, about: v.about, color: c, glyph: g, cat, n: (v.cls.DEFS || []).length || 6, drag: { kind: "fx", type: k }, add: () => addFx(S.selInsert || 1, { type: k }), addTo: (i) => addFx(i, { type: k }) }); }
   for (const p of S.plugins.filter((x) => !x.is_instrument)) fxs.push({ kind: "fx", type: "vst", name: p.name, about: p.vendor || "VST3 effect", color: "#5E35B1", glyph: "plug", cat: "VST3", n: 8, drag: { kind: "vstfx", p }, add: () => addFx(S.selInsert || 1, { type: "vst", p }), addTo: (i) => addFx(i, { type: "vst", p }) });
@@ -461,69 +480,207 @@ function openLibrary(cat) {
   if ($("#picker")) { closePicker(); return; }
   if (cat === "effects") PICK.cat = "All";
   const { gens, fxs } = pickerItems();
+  const TW = 156, TH = 100;
+  const tile = (it) => {
+    const cv = h("canvas", { width: TW * 2, height: TH * 2, style: { width: TW + "px", height: TH + "px" } });
+    const t = h("button", { class: "pk-tile", draggable: "true", "data-name": it.name.toLowerCase(), "data-cat": it.cat, "aria-label": it.name, title: `${it.name} — ${it.about || ""}` }, cv);
+    t.addEventListener("click", () => { closePicker(); openPreview(it); });
+    t.addEventListener("contextmenu", (e) => { e.preventDefault(); Menu.open([{ header: it.name }, { label: "Preview", on: () => { closePicker(); openPreview(it); } }, { label: it.kind === "fx" ? `Add to mixer track ${S.selInsert || 1}` : "Add as a new channel", on: () => { it.add(); closePicker(); } }], e.clientX, e.clientY); });
+    t.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/musico", JSON.stringify(it.drag)); e.dataTransfer.effectAllowed = "copy"; setTimeout(() => $("#picker")?.classList.add("dragging"), 0); });
+    t.addEventListener("dragend", () => closePicker());
+    const g = cv.getContext("2d"); g.scale(2, 2); drawThumb(g, TW, TH, it);
+    return t;
+  };
   const col = (title, list) => {
-    const wrap = h("div", { class: "pk-col" }, h("h2", {}, title));
-    const tiles = h("div", { class: "pk-tiles" });
-    for (const it of list) {
-      const w = Math.round(Math.min(190, 92 + it.n * 5.5)), hh = it.kind === "inst" ? (it.synth === "membrane" || it.synth === "mallets" ? 74 : 82) : 66;
-      const cv = h("canvas", { width: w * 2, height: hh * 2, style: { width: w + "px", height: hh + "px" } });
-      const t = h("button", { class: "pk-tile" + (PICK.cat !== "All" && PICK.cat !== it.cat ? " dim" : ""), draggable: "true", "data-name": it.name, "aria-label": it.name }, cv, h("span", { class: "pk-label" }, it.name));
-      t.addEventListener("click", () => { closePicker(); openPreview(it); });
-      t.addEventListener("contextmenu", (e) => { e.preventDefault(); Menu.open([{ header: it.name }, { label: "Preview", on: () => { closePicker(); openPreview(it); } }, { label: it.kind === "fx" ? `Add to mixer track ${S.selInsert || 1}` : "Add as a new channel", on: () => { it.add(); closePicker(); } }], e.clientX, e.clientY); });
-      t.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/musico", JSON.stringify(it.drag)); e.dataTransfer.effectAllowed = "copy"; setTimeout(() => $("#picker")?.classList.add("dragging"), 0); });
-      t.addEventListener("dragend", () => closePicker());
-      tiles.append(t);
-      const g = cv.getContext("2d"); g.scale(2, 2); drawThumb(g, w, hh, it);
+    const wrap = h("div", { class: "pk-col" }, h("h2", {}, title, h("small", {}, `${list.length}`)));
+    for (const c of [...new Set(list.map((x) => x.cat))]) {
+      const items = list.filter((x) => x.cat === c);
+      wrap.append(h("section", { class: "pk-sec" + (items.length > 4 ? " big" : ""), "data-cat": c }, h("h3", {}, h("span", {}, c), h("i", {}, String(items.length))), h("div", { class: "pk-tiles" }, ...items.map(tile))));
     }
-    wrap.append(tiles);
     return wrap;
   };
   const gc = [...new Set(gens.map((x) => x.cat))], ec = [...new Set(fxs.map((x) => x.cat))];
-  const catBtn = (c) => h("button", { class: PICK.cat === c ? "on" : "", onclick: () => { PICK.cat = c; closePicker(); openLibrary(); } }, c);
-  const el = h("div", { id: "picker", role: "dialog", "aria-label": "Plugin picker" }, h("div", { class: "pk-cols" }, col("Generators", gens), col("Effects", fxs)),
-    h("div", { class: "pk-cats" }, ...gc.map(catBtn), h("button", { class: "all" + (PICK.cat === "All" ? " on" : ""), onclick: () => { PICK.cat = "All"; closePicker(); openLibrary(); } }, "All"), ...ec.map(catBtn)),
+  const search = h("input", { class: "pk-search", placeholder: "Search instruments and effects…", "aria-label": "Search the plugin library" });
+  const apply = () => {
+    const q = search.value.trim().toLowerCase();
+    for (const t of el.querySelectorAll(".pk-tile")) t.hidden = !!q && !t.dataset.name.includes(q) && !t.dataset.cat.toLowerCase().includes(q);
+    for (const sec of el.querySelectorAll(".pk-sec")) sec.hidden = (PICK.cat !== "All" && sec.dataset.cat !== PICK.cat) || ![...sec.querySelectorAll(".pk-tile")].some((t) => !t.hidden);
+    for (const b of el.querySelectorAll(".pk-cats button")) b.classList.toggle("on", b.dataset.cat === PICK.cat);
+  };
+  const catBtn = (c, all) => h("button", { class: all ? "all" : "", "data-cat": c, onclick: () => { PICK.cat = PICK.cat === c ? "All" : c; apply(); } }, c);
+  const el = h("div", { id: "picker", role: "dialog", "aria-label": "Plugin library" },
+    h("div", { class: "pk-head" }, h("div", { class: "pk-title" }, glyphSvg("grid", "currentColor", 22), h("b", {}, "Plugin library"), h("small", {}, "F8")), search, h("button", { class: "btn sm pk-sl", onclick: () => { closePicker(); openSoundLib(); } }, glyphSvg("violin", "currentColor", 14), " Sound library"), h("span", { class: "spacer" }),
+      h("button", { class: "pk-x", "aria-label": "Close the plugin library", "data-tip": "Close|Esc", onclick: closePicker }, "✕")),
+    h("div", { class: "pk-cats" }, ...gc.map((c) => catBtn(c)), catBtn("All", true), ...ec.map((c) => catBtn(c))),
+    h("div", { class: "pk-cols" }, col("Generators", gens), col("Effects", fxs)),
     h("div", { class: "pk-hint" }, "Click to preview · right-click to add · drag onto the channel rack or a mixer slot · Esc or F8 closes"));
-  el.addEventListener("pointerdown", (e) => { if (e.target === el || e.target.classList.contains("pk-cols") || e.target.classList.contains("pk-col")) closePicker(); });
+  search.addEventListener("input", apply);
+  search.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") closePicker(); });
   document.body.append(el);
+  apply();
+  setTimeout(() => search.focus(), 30);
   UI.updateWinButtons();
 }
 function closePicker() { $("#picker")?.remove(); UI.updateWinButtons(); }
 
-/* tiny faceplates that look like each plugin's own window */
+/* faceplate thumbnails: one clean card per plugin, its instrument drawn large */
+const THUMB_SKIN = { winds: ["#7A4E26", "#2E1C0C"], brass: ["#7C6214", "#2B2006"], strings: ["#7A3216", "#2C0F05"], mallets: ["#6A4426", "#26170B"], perc: ["#6E5634", "#271D10"], tunis: ["#14467A", "#071A30"],
+  citra: ["#6E4C0A", "#231802"], keys: ["#3A3F4A", "#121418"], pluck: ["#6A4422", "#231508"], real: ["#5B3B22", "#1C120A"] };
+const GLYPH_PATHS = {};
+function glyphPath2D(name) { const G = GLYPHS[name] || GLYPHS.note; return GLYPH_PATHS[name] || (GLYPH_PATHS[name] = { p: new Path2D(G.d), eo: !!G.eo, s: !!G.s }); }
 function drawThumb(g, w, hh, it) {
-  const c = it.color || "#888", r = 6;
-  const bg = g.createLinearGradient(0, 0, 0, hh);
-  const skins = { winds: ["#6B4422", "#3A2410"], brass: ["#6E5410", "#2E2206"], strings: ["#6A2A12", "#2E1006"], mallets: ["#5A3A22", "#2A1A0E"], perc: ["#5E4A30", "#2A2014"], tunis: ["#123F6B", "#081C33"], citra: ["#5A3E08", "#251902"], keys: ["#30343D", "#14161B"], pluck: ["#5A3A1E", "#24160A"] };
-  const [a, b] = skins[it.skin] || [shade(c, -40), shade(c, -95)];
-  bg.addColorStop(0, a); bg.addColorStop(1, b);
+  const c = it.color || "#888", r = Math.max(6, w * 0.05), k = w / 156;
+  const [a, b] = THUMB_SKIN[it.skin] || [shade(c, -45), shade(c, -100)];
+  // body
+  const bg = g.createLinearGradient(0, 0, w * 0.4, hh); bg.addColorStop(0, a); bg.addColorStop(1, b);
   g.fillStyle = bg; g.beginPath(); g.roundRect(0, 0, w, hh, r); g.fill();
-  g.strokeStyle = "#ffffff22"; g.lineWidth = 1; g.beginPath(); g.roundRect(0.5, 0.5, w - 1, hh - 1, r); g.stroke();
-  g.fillStyle = c; g.fillRect(0, 0, w, 3);
-  g.fillStyle = "#ffffffcc"; g.font = "600 8px Inter, sans-serif"; g.fillText(it.name.replace(/^Musi /, "").toUpperCase().slice(0, 18), 6, 13);
-  const knob = (x, y, rr, val) => { g.fillStyle = "#15171C"; g.beginPath(); g.arc(x, y, rr, 0, 7); g.fill(); g.strokeStyle = c; g.lineWidth = 1.6; g.beginPath(); g.arc(x, y, rr - 0.5, Math.PI * 0.75, Math.PI * (0.75 + 1.5 * val)); g.stroke(); g.strokeStyle = "#fff"; g.lineWidth = 1; g.beginPath(); const an = Math.PI * (0.75 + 1.5 * val); g.moveTo(x, y); g.lineTo(x + Math.cos(an) * (rr - 1.5), y + Math.sin(an) * (rr - 1.5)); g.stroke(); };
-  const seed = [...it.name].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) % 997, 7);
-  const rnd = (i) => ((seed * (i + 3) * 37) % 100) / 100;
+  g.save(); g.beginPath(); g.roundRect(0, 0, w, hh, r); g.clip();
+  // soft light and fine brushed lines
+  const lt = g.createRadialGradient(w * 0.2, hh * 0.1, 0, w * 0.2, hh * 0.1, w * 0.9); lt.addColorStop(0, "#ffffff22"); lt.addColorStop(1, "#ffffff00");
+  g.fillStyle = lt; g.fillRect(0, 0, w, hh);
+  g.globalAlpha = 0.05; g.fillStyle = "#fff"; for (let y = 0; y < hh; y += 3 * k) g.fillRect(0, y, w, 0.6 * k); g.globalAlpha = 1;
+  // icon disc
+  const R = hh * 0.27, cx = R + 12 * k, cy = hh * 0.42;
+  const halo = g.createRadialGradient(cx, cy, R * 0.4, cx, cy, R * 1.8); halo.addColorStop(0, c + "66"); halo.addColorStop(1, c + "00");
+  g.fillStyle = halo; g.beginPath(); g.arc(cx, cy, R * 1.8, 0, 7); g.fill();
+  const disc = g.createLinearGradient(0, cy - R, 0, cy + R); disc.addColorStop(0, "#2A2D34"); disc.addColorStop(1, "#0D0E11");
+  g.fillStyle = disc; g.beginPath(); g.arc(cx, cy, R, 0, 7); g.fill();
+  g.strokeStyle = c; g.lineWidth = 1.6 * k; g.beginPath(); g.arc(cx, cy, R - 0.8 * k, 0, 7); g.stroke();
+  const gp = glyphPath2D(it.glyph || "note"), sc = (R * 1.25) / 24;
+  g.save(); g.translate(cx - 12 * sc, cy - 12 * sc); g.scale(sc, sc);
+  if (gp.s) { g.strokeStyle = "#fff"; g.lineWidth = 2.2; g.lineCap = g.lineJoin = "round"; g.stroke(gp.p); } else { g.fillStyle = "#fff"; g.fill(gp.p, gp.eo ? "evenodd" : "nonzero"); }
+  g.restore();
+  // text
+  const tx = cx + R + 10 * k, tw = w - tx - 8 * k;
+  g.fillStyle = "#ffffffa8"; g.font = `700 ${7 * k}px Inter, sans-serif`; g.fillText((it.sub || it.cat || "").toUpperCase().slice(0, 24), tx, hh * 0.24, tw);
+  g.fillStyle = "#fff"; g.font = `700 ${11.5 * k}px Inter, sans-serif`;
+  const words = it.name.replace(/^Musi /, "").split(" "), lines = [""];
+  for (const wd of words) { const tryL = (lines[lines.length - 1] + " " + wd).trim(); if (g.measureText(tryL).width > tw && lines[lines.length - 1]) lines.push(wd); else lines[lines.length - 1] = tryL; }
+  lines.slice(0, 3).forEach((ln, i) => g.fillText(ln, tx, hh * 0.24 + (14 + i * 13) * k, tw));
+  // foot: keys for instruments, a response curve for effects
+  const fy = hh - 17 * k;
+  g.fillStyle = "#0006"; g.fillRect(0, fy - 3 * k, w, hh);
   if (it.kind === "inst") {
-    const dispW = Math.min(w * 0.45, 70), dy = 18, dh = hh - 42;
-    g.fillStyle = "#0B0D11"; g.beginPath(); g.roundRect(6, dy, dispW, dh, 3); g.fill();
-    if (it.skin === "citra") { ["#FFB627", "#9BD04A", "#FF7A3D", "#F2D94E"].forEach((cc, i) => { g.fillStyle = cc; g.fillRect(10 + i * (dispW - 8) / 4, dy + dh - 6 - (dh - 12) * (0.4 + 0.15 * i), (dispW - 8) / 4 - 3, (dh - 12) * (0.4 + 0.15 * i)); }); }
-    else if (it.skin && VIZ[it.skin]) { g.save(); g.beginPath(); g.roundRect(6, dy, dispW, dh, 3); g.clip(); g.translate(6, dy); try { VIZ[it.skin](g, dispW, dh, null, 0, {}); } catch (e) {} g.restore(); }
-    else { g.strokeStyle = c; g.lineWidth = 1.2; g.beginPath(); for (let x = 0; x < dispW; x++) { const y = dy + dh / 2 + Math.sin(x * 0.25 + seed) * dh * 0.3 * Math.sin(x * 0.04 + 1); x ? g.lineTo(6 + x, y) : g.moveTo(6 + x, y); } g.stroke(); }
-    const kx0 = 12 + dispW, cols = Math.max(2, Math.floor((w - kx0 - 4) / 13)), rows = 2;
-    for (let i = 0; i < cols * rows; i++) knob(kx0 + 6 + (i % cols) * 13, dy + 7 + Math.floor(i / cols) * 15, 5, rnd(i));
-    const ky = hh - 20, nk = Math.floor((w - 8) / 6);
-    for (let i = 0; i < nk; i++) { g.fillStyle = "#EDEBE4"; g.fillRect(4 + i * 6, ky, 5.2, 16); }
-    for (let i = 0; i < nk; i++) if ([0, 1, 3, 4, 5].includes(i % 7) && i < nk - 1) { g.fillStyle = "#15171C"; g.fillRect(4 + i * 6 + 3.8, ky, 3.4, 9.5); }
+    const n = 21, kw = (w - 12 * k) / n;
+    for (let i = 0; i < n; i++) { g.fillStyle = "#ECEAE3"; g.fillRect(6 * k + i * kw, fy, kw - 0.8 * k, 13 * k); }
+    for (let i = 0; i < n - 1; i++) if ([0, 1, 3, 4, 5].includes(i % 7)) { g.fillStyle = "#121317"; g.fillRect(6 * k + i * kw + kw * 0.62, fy, kw * 0.62, 8 * k); }
   } else {
-    const dx = 6, dy = 17, dw = w - 12, dh = hh - 23;
-    g.fillStyle = "#0B0D11"; g.beginPath(); g.roundRect(dx, dy, dw * 0.62, dh, 3); g.fill();
-    g.strokeStyle = c; g.fillStyle = c + "55"; g.lineWidth = 1.3; g.beginPath();
-    const W = dw * 0.62, X = (t) => dx + t * W, Y = (v) => dy + dh - 3 - v * (dh - 6);
-    const curve = { eq: (t) => 0.5 + 0.25 * Math.sin(t * 6) * Math.exp(-t), filter: (t) => (t < 0.6 ? 0.7 : 0.7 - (t - 0.6) * 1.7), comp: (t) => (t < 0.55 ? t : 0.55 + (t - 0.55) * 0.25), limiter: (t) => Math.min(t, 0.72), dist: (t) => 0.5 + 0.45 * Math.tanh((t - 0.5) * 6),
-      reverb: (t) => Math.exp(-t * 3.2) * (0.6 + 0.4 * Math.sin(t * 60)) * 0.9, delay: (t) => { const k = Math.floor(t * 5); return (t * 5 - k < 0.12 ? 0.85 * Math.pow(0.6, k) : 0.02); }, chorus: (t) => 0.5 + 0.3 * Math.sin(t * 14) * Math.sin(t * 3), widener: (t) => 0.5 + 0.4 * Math.sin(t * 9) * t, ducker: (t) => { const f = (t * 4) % 1; return 0.2 + 0.6 * Math.min(1, f * 3); } }[it.type] || ((t) => 0.5 + 0.3 * Math.sin(t * 8 + seed));
-    for (let i = 0; i <= 60; i++) { const t = i / 60; const y = Y(Math.max(0, Math.min(1, curve(t)))); i ? g.lineTo(X(t), y) : g.moveTo(X(t), y); }
-    g.stroke(); g.lineTo(X(1), dy + dh); g.lineTo(X(0), dy + dh); g.closePath(); g.fill();
-    const kx = dx + W + 8, cols = Math.max(1, Math.floor((w - kx - 2) / 14));
-    for (let i = 0; i < cols * 2; i++) knob(kx + 6 + (i % cols) * 14, dy + 7 + Math.floor(i / cols) * 17, 5.5, rnd(i));
+    const curve = { eq: (t) => 0.5 + 0.3 * Math.sin(t * 6) * Math.exp(-t), filter: (t) => (t < 0.6 ? 0.75 : 0.75 - (t - 0.6) * 1.8), comp: (t) => (t < 0.55 ? t : 0.55 + (t - 0.55) * 0.25), limiter: (t) => Math.min(t, 0.72), dist: (t) => 0.5 + 0.45 * Math.tanh((t - 0.5) * 6),
+      reverb: (t) => Math.exp(-t * 3.2) * 0.9, delay: (t) => { const q = Math.floor(t * 5); return t * 5 - q < 0.14 ? 0.85 * Math.pow(0.6, q) : 0.05; }, chorus: (t) => 0.5 + 0.3 * Math.sin(t * 14) * Math.sin(t * 3), widener: (t) => 0.5 + 0.4 * Math.sin(t * 9) * t, ducker: (t) => { const f = (t * 4) % 1; return 0.2 + 0.6 * Math.min(1, f * 3); } }[it.type] || ((t) => 0.5 + 0.3 * Math.sin(t * 8));
+    g.strokeStyle = c; g.lineWidth = 1.5 * k; g.beginPath();
+    for (let i = 0; i <= 50; i++) { const t = i / 50, x = 6 * k + t * (w - 12 * k), y = fy + 12 * k - Math.max(0, Math.min(1, curve(t))) * 11 * k; i ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
   }
+  g.restore();
+  g.strokeStyle = "#ffffff26"; g.lineWidth = 1; g.beginPath(); g.roundRect(0.5, 0.5, w - 1, hh - 1, r); g.stroke();
+  g.fillStyle = c; g.beginPath(); g.roundRect(r, 0, w - r * 2, 2.5 * k, 2); g.fill();
+}
+
+/* ================================================================== LOOP RECORD (piano roll & drum pad) */
+/* Arm, then the first key or pad you hit starts a fresh pattern at beat 1; the take ends by itself when the loop
+   reaches its end, and stays as its own pattern. */
+const LR = { armed: null, bars: +(localStorage.getItem("loopBars") || 2), running: false, t0: 0, last: 0, held: new Map(), pat: null, raf: 0 };
+function loopRecArm(target, on) {
+  if (LR.running) { loopRecFinish(); return; }
+  LR.armed = (on ?? LR.armed !== target) ? target : null;
+  if (LR.armed && E.playing) stopPlay();
+  WM.render("piano"); WM.render("drumpad"); UI.renderTop();
+  if (LR.armed) toast(`Loop record armed (${LR.bars} bar${LR.bars > 1 ? "s" : ""}): ${target === "drum" ? "hit a pad" : "play a note"} to start.`);
+}
+function loopRecButtons(target) {
+  const on = LR.armed === target;
+  const bars = h("select", { class: "tsel", "aria-label": "Loop length", "data-hint": "How long the loop take is" }, ...[1, 2, 4, 8].map((b) => h("option", { value: b, selected: b === LR.bars }, `${b} bar${b > 1 ? "s" : ""}`)));
+  bars.addEventListener("change", () => { LR.bars = +bars.value; localStorage.setItem("loopBars", LR.bars); });
+  return [h("button", { class: "tbtn sm recbtn" + (on ? " on" : "") + (on && LR.running ? " live" : ""), "data-hint": "Loop record: starts on your first note, stops at the end of the loop, and saves a new pattern",
+    onclick: () => loopRecArm(target) }, h("i", { class: "recdot" }), on ? (LR.running ? "Recording…" : "Armed") : "Loop rec"), bars];
+}
+/* called on every key/pad press; returns the beat to stamp the note at, or null when not loop recording */
+function loopRecPress(target) {
+  if (LR.armed !== target) return null;
+  if (!LR.running) loopRecStart();
+  return performance.now() - LR.t0 < 120 ? 0 : E.position();
+}
+function loopRecStart() {
+  const d = S.d, n = d.patterns.filter((p) => /^Take \d+/.test(p.name)).length + 1;
+  const src = LR.armed === "piano" ? Song.channel(d, S.selCh) : null;
+  edit((dd) => {
+    const p = { id: uid(), name: `Take ${n}${src ? " · " + src.name : " · Drums"}`, color: src?.color || "#FF8A3D", bars: LR.bars, data: {} };
+    dd.patterns.push(p); dd.current_pattern = p.id; dd.mode = "pat";
+    LR.pat = p.id;
+  });
+  LR.running = true; LR.t0 = performance.now(); LR.last = 0;
+  E.play(0); UI.renderTop();
+  WM.render("piano"); WM.render("drumpad");
+  const L = LR.bars * sig(d);
+  const watch = () => {
+    if (!LR.running) return;
+    if (!E.playing) { loopRecFinish(); return; }
+    const pos = E.position();
+    if (performance.now() - LR.t0 > 300 && (pos + 0.25 < LR.last || pos >= L - 0.01)) { loopRecFinish(); return; }
+    LR.last = pos; LR.raf = requestAnimationFrame(watch);
+  };
+  LR.raf = requestAnimationFrame(watch);
+}
+function loopRecNote(ch, p, v, beat) { LR.held.set(ch + ":" + p, { ch, p, v, s: beat }); }
+function loopRecNoteUp(ch, p) {
+  const r = LR.held.get(ch + ":" + p); if (!r) return false;
+  LR.held.delete(ch + ":" + p);
+  let end = E.position(); if (end < r.s) end = LR.bars * sig(S.d);
+  loopRecWrite(r, end);
+  return true;
+}
+function loopRecWrite(r, end) {
+  const q = S.snap || 0.25, L = LR.bars * sig(S.d);
+  const s = Math.min(L - q, Math.max(0, Math.round(r.s / q) * q)), dur = Math.max(q, Math.min(L - s, Math.round((end - r.s) / q) * q));
+  editQuiet((d) => { const pt = d.patterns.find((x) => x.id === LR.pat); if (!pt) return; const c = pt.data[r.ch] || (pt.data[r.ch] = { steps: [], notes: [] }); c.notes = [...(c.notes || []), { id: uid(), p: r.p, s, d: dur, v: r.v }]; });
+}
+function loopRecFinish() {
+  if (!LR.running) return;
+  cancelAnimationFrame(LR.raf);
+  const L = LR.bars * sig(S.d);
+  for (const r of LR.held.values()) loopRecWrite(r, L);
+  LR.held.clear(); LR.running = false; LR.armed = null;
+  if (E.playing) stopPlay();
+  E.pos = 0;
+  edit((d) => { const p = d.patterns.find((x) => x.id === LR.pat); if (p) p.bars = LR.bars; });
+  const p = S.d.patterns.find((x) => x.id === LR.pat);
+  const has = p && Object.values(p.data).some((c) => (c.notes || []).length || (c.steps || []).some(Boolean));
+  toast(has ? `Saved as a new pattern: ${p.name}` : "Nothing was recorded.");
+  WM.render("piano"); WM.render("drumpad"); UI.renderTop();
+}
+
+/* ================================================================== RECORD: what do you want to record? */
+const REC_CHOICES = [
+  { k: "audio", g: "mic", t: "Audio into the playlist", s: "Your voice or an instrument through the microphone. The take lands on a playlist track at the playhead." },
+  { k: "notes", g: "piano", t: "Notes: loop record in the piano roll", s: "Arm, play your first note, and a new pattern records until the loop ends." },
+  { k: "drums", g: "drum", t: "Drums: loop record from the drum pad", s: "Hit the pads (or keys 1-4, Q-R, A-F, Z-V); the beat is saved as its own pattern." },
+  { k: "pattern", g: "grid", t: "Notes into the current pattern", s: "Overdub while the pattern plays: every note you play is added to it." },
+];
+function recordChoice(force) {
+  const saved = localStorage.getItem("recChoice");
+  if (saved && !force) return doRecord(saved);
+  let keep = false;
+  const close = () => { bg.remove(); document.removeEventListener("keydown", key, true); };
+  const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(); } };
+  const pick = (k) => { close(); if (keep) localStorage.setItem("recChoice", k); doRecord(k); };
+  const bars = h("select", { "aria-label": "Loop length" }, ...[1, 2, 4, 8].map((b) => h("option", { value: b, selected: b === LR.bars }, `${b} bar${b > 1 ? "s" : ""}`)));
+  bars.addEventListener("change", () => { LR.bars = +bars.value; localStorage.setItem("loopBars", LR.bars); });
+  const chk = h("input", { type: "checkbox" }); chk.addEventListener("change", () => (keep = chk.checked));
+  const bg = h("div", { class: "dlg-bg" }, h("div", { class: "dlg recdlg", role: "dialog", "aria-label": "What do you want to record?" },
+    h("div", { class: "recdlg-h" }, h("i", { class: "recdot big" }), h("h3", {}, "What do you want to record?")),
+    h("div", { class: "recopts" }, ...REC_CHOICES.map((c, i) => h("button", { class: "recopt", onclick: () => pick(c.k) }, h("span", { class: "ro-ic" }, glyphSvg(c.g, "currentColor", 26)),
+      h("span", { class: "col", style: { gap: "3px" } }, h("b", {}, c.t), h("small", {}, c.s)), h("kbd", {}, String(i + 1))))),
+    h("div", { class: "row nowrap recdlg-f" }, h("span", { class: "muted" }, "Loop length"), bars, h("span", { class: "spacer" }), h("label", { class: "row nowrap" }, chk, h("span", {}, "Don't ask again (right-click Record to change)")),
+      h("button", { class: "btn", onclick: close }, "Cancel"))));
+  const numKey = (e) => { const i = +e.key - 1; if (REC_CHOICES[i]) { e.preventDefault(); document.removeEventListener("keydown", numKey, true); pick(REC_CHOICES[i].k); } };
+  document.addEventListener("keydown", numKey, true);
+  bg.addEventListener("remove", () => document.removeEventListener("keydown", numKey, true));
+  document.body.append(bg); document.addEventListener("keydown", key, true);
+  const obs = new MutationObserver(() => { if (!bg.isConnected) { document.removeEventListener("keydown", numKey, true); obs.disconnect(); } }); obs.observe(document.body, { childList: true });
+}
+function doRecord(k) {
+  if (k === "audio") { if (!WM.isOpen("recorder")) openRecorder(); toast("Choose the microphone and press Record in the recorder."); }
+  else if (k === "notes") { openPiano(); loopRecArm("piano", true); }
+  else if (k === "drums") { openDrumPad(); loopRecArm("drum", true); }
+  else { S.recArmed = true; UI.renderTop(); toast("Recording armed: press Play and play notes; they are added to the current pattern."); }
 }

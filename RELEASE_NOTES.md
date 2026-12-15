@@ -1,20 +1,17 @@
-## Musi-Co 0.4.0
+## Musi-Co 0.5.0
 
 ### New
-- **Plugin picker (F8)** like FL Studio: every generator and effect as a picture of its interface, with categories along the bottom.
-- **Preview before adding**: clicking an instrument (in the picker or a preset in the browser) opens a preview window with a keyboard and presets. It goes into the channel rack only when you drag it there or choose *Add as a new channel*.
-- **Drum pad (F3)**: 16 pads, each with its own sound, note, color, velocity and keyboard key. Drop samples on pads, load a kit from a pack, and record the pads into the pattern.
-- **Every new song starts with 4 drum patterns** (Basic, Trap, Boom Bap, House).
-- **31 pattern templates**: Trap, Drill, Boom Bap, Lo-fi, House, Techno, Disco, UK Garage, Rock, Funk, Pop, Metal, Jazz, Reggaeton, Afrobeat, Dancehall, Drum & Bass, Dubstep, Tunisian and Arabic rhythms.
-- **Record audio** window: choose the mic, check the level, hear yourself, pick the track, record. Takes land in the playlist.
-- **Audio settings**: output volume, level meter and left/right speaker test; microphone gain, live level meter, monitoring and a 3-second mic check; a list of every audio device by driver.
-- **Saving**: changes stay unsaved until Ctrl+S. Closing with unsaved changes asks Save / Don't save / Cancel. After a crash, Musi-Co offers to recover your work.
-- **Auto-save** every 1, 2, 5 or 10 minutes (Settings › General, or File › Auto-save).
+- **Real instruments**: 32 instruments recorded from real players (violin, string sections, harps, flute, clarinet, oboe, bassoon, tenor and soprano sax, harmonica, trumpet, horn, trombone, tuba, clean/jazz/distorted electric guitar, grand and upright piano, vibraphone, marimba, dan tranh, darbuka, bendir, congas, orchestral percussion). Free CC0 samples from VSCO 2 CE, VCSL and FreePats; each downloads once, then works offline.
+- **Sound library** (Tools menu, or the button in F8): manage the real instruments, and search **Freesound** for free recordings (mezwed, zokra, gasba, oud…) that go straight into a sampler.
+- **Loop record** in the piano roll and the drum pad: arm, play your first note, and a new pattern records until the loop (1–8 bars) ends.
+- **What do you want to record?** Pressing Record now asks: audio, notes (loop), drums (loop), or notes into the current pattern. You can make it remember your choice; right-click Record to change it.
 
 ### Better
-- Windows **snap like Windows 11**: drop on a side for half the screen, on a corner for a quarter, on the top to maximize. Drag a snapped window away to get its size back.
-- Windows resize from **every edge and corner**.
-- Window title bars show icons for what each window does.
+- The **plugin library (F8)** covers the whole window, with search, categories and new cleaner cards.
+- **Drum pads are always square** and scale with the window; the text no longer breaks.
+- **Channel rack steps keep their shape** and grow or shrink with the window.
+- The **Tunisian flag** on the mezwed now has the right five-pointed star and crescent.
+- Colors (pads, channel names, pattern swatches) now show everywhere they should.
 
 ### Fixed
-- Settings › Audio showed an old page with only the microphone.
+- The **playlist playhead** now moves freely: click or drag in the ruler, even when stopped; an empty song keeps playing instead of looping one bar; the view follows the playhead.

@@ -284,6 +284,85 @@ def pack_file(rel: str):
     return FileResponse(path, headers={"Cache-Control": "max-age=86400"})
 
 
+@app.get("/api/realinst")
+def realinst_list():
+    from . import realinst
+    return realinst.manifest()
+
+
+@app.get("/real/{iid}/{k}")
+def realinst_sample(iid: str, k: int):
+    from . import realinst
+    if iid not in realinst.INST or not 0 <= k < len(realinst.INST[iid]["zones"]):
+        raise HTTPException(404)
+    try:
+        p = realinst.sample(iid, k)
+    except Exception as e:
+        raise HTTPException(502, f"Could not download the sample: {e}")
+    return FileResponse(p, headers={"Cache-Control": "max-age=604800"})
+
+
+@app.post("/api/realinst/{iid}/download")
+def realinst_download(iid: str):
+    from . import realinst
+    if iid not in realinst.INST:
+        raise HTTPException(404)
+    return realinst.download_all(iid)
+
+
+@app.post("/api/realinst/{iid}/delete")
+def realinst_delete(iid: str):
+    from . import realinst
+    realinst.delete(iid)
+    return {"ok": True}
+
+
+@app.get("/sounds/{rel:path}")
+def sounds_file(rel: str):
+    from . import realinst
+    base = realinst.SOUNDS.resolve()
+    path = (base / rel).resolve()
+    if base not in path.parents or not path.exists():
+        raise HTTPException(404)
+    return FileResponse(path, headers={"Cache-Control": "max-age=604800"})
+
+
+@app.get("/api/freesound/search")
+def freesound_search(q: str, lic: str = "cc0", page: int = 1):
+    from . import realinst
+    key = load_settings().get("freesound_key")
+    if not key:
+        raise HTTPException(400, "Add your free Freesound API key first")
+    try:
+        return realinst.fs_search(q, key, lic, page)
+    except ValueError as e:
+        raise HTTPException(401, str(e))
+    except Exception as e:
+        raise HTTPException(502, f"Freesound: {e}")
+
+
+@app.post("/api/freesound/get")
+def freesound_get(body: dict = Body(...)):
+    from . import realinst
+    try:
+        fn = realinst.fs_get(int(body["id"]), body.get("name", ""), body["url"], body.get("user", ""), body.get("license", ""))
+    except Exception as e:
+        raise HTTPException(502, str(e))
+    return {"src": "sound:freesound/" + fn, "name": fn}
+
+
+@app.get("/api/freesound/list")
+def freesound_list():
+    from . import realinst
+    return realinst.fs_list()
+
+
+@app.post("/api/freesound/key")
+def freesound_key(body: dict = Body(...)):
+    update_settings(freesound_key=(body.get("key") or "").strip() or None)
+    return {"ok": True}
+
+
 @app.get("/api/userfile")
 def user_file(path: str):
     p = Path(path).resolve()

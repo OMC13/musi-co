@@ -71,10 +71,23 @@ const VIZ = {
     const star = (x, y, r, rot, fill, stroke) => { g.save(); g.translate(x, y); g.rotate(rot); g.beginPath(); for (let i = 0; i < 16; i++) { const rr = i % 2 ? r * 0.72 : r, a = (i / 16) * Math.PI * 2; g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); } g.closePath(); if (fill) { g.fillStyle = fill; g.fill(); } if (stroke) { g.strokeStyle = stroke; g.lineWidth = 1.5; g.stroke(); } g.restore(); };
     for (let x = 0; x < w + 40; x += 56) for (let y = -10; y < hh + 40; y += 56) star(x + ((y / 56) % 2) * 28, y, 16, 0.39, null, "rgba(255,255,255,.09)");
     const act = VIZ.active(inst).length;
-    star(w / 2, hh / 2, 34 + pulse * 10, now * (act ? 0.8 : 0.15), "#E70013", "#FFFFFF");
-    g.fillStyle = "#fff"; g.beginPath(); g.arc(w / 2, hh / 2, 15, 0, 7); g.fill();
-    g.fillStyle = "#E70013"; g.beginPath(); g.arc(w / 2 + 2, hh / 2, 11, 0, 7); g.fill(); g.fillStyle = "#fff"; g.beginPath(); g.arc(w / 2 + 6, hh / 2, 9.5, 0, 7); g.fill();
-    star(w / 2 + 6, hh / 2, 5, 0.2, "#E70013");
+    // the Tunisian flag: red field, white disc, red crescent and a red five-pointed star
+    const fh = Math.min(hh * 0.62, w * 0.42) * (1 + pulse * 0.06), fw = fh * 1.5, fx = w / 2 - fw / 2, fy = hh / 2 - fh / 2;
+    const wave = act ? now * 4 : now * 1.2;
+    g.save(); g.fillStyle = "#E70013"; g.beginPath(); g.moveTo(fx, fy);
+    for (let i = 0; i <= 20; i++) { const x = fx + (i / 20) * fw; g.lineTo(x, fy + Math.sin(wave + i * 0.35) * fh * 0.03 * (i / 20)); }
+    for (let i = 20; i >= 0; i--) { const x = fx + (i / 20) * fw; g.lineTo(x, fy + fh + Math.sin(wave + i * 0.35) * fh * 0.03 * (i / 20)); }
+    g.closePath(); g.shadowColor = "#000a"; g.shadowBlur = 12; g.fill(); g.restore();
+    VIZ.tnEmblem(g, w / 2, hh / 2, fh / 4);
+  },
+  tnEmblem(g, cx, cy, R) {
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(cx, cy, R, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#E70013"; g.beginPath(); g.arc(cx, cy, R * 0.75, 0, Math.PI * 2); g.fill();
+    g.fillStyle = "#fff"; g.beginPath(); g.arc(cx + R * 0.25, cy, R * 0.6, 0, Math.PI * 2); g.fill();
+    const sr = R * 0.45, sx = cx + R * 0.2;
+    g.fillStyle = "#E70013"; g.beginPath();
+    for (let i = 0; i < 10; i++) { const a = Math.PI + (i * Math.PI) / 5, rr = i % 2 ? sr * 0.382 : sr; g.lineTo(sx + Math.cos(a) * rr, cy + Math.sin(a) * rr); }
+    g.closePath(); g.fill();
   },
   keys(g, w, hh, inst, now) {
     VIZ.bg(g, w, hh, "#17191F", "#0B0C10");

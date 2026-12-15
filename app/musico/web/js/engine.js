@@ -291,7 +291,15 @@ const E = {
   /* ---------- timing */
   beatAt(t) { return this.startBeat + ((t - this.startCtx) * this.bpm()) / 60; },
   timeAt(b) { return this.startCtx + ((b - this.startBeat) * 60) / this.bpm(); },
-  loopLen() { return Song.loopBeats(this.d); },
+  loopLen() {
+    const d = this.d, L = Song.loopBeats(d);
+    if (d.mode !== "song") return L;
+    // song mode: an empty playlist plays on (like FL); playing past the end runs to the next bar line before looping
+    const sg = sig(d);
+    if (!d.playlist.clips.length) return 512 * sg;
+    const from = this.playing ? this.startBeat || 0 : this.pos || 0;
+    return Math.max(L, Math.ceil((from + 1e-6) / sg) * sg + sg);
+  },
   position() { if (!this.playing) return this.pos; const L = this.loopLen(); const b = this.beatAt(this.ctx.currentTime); return ((b % L) + L) % L; },
 
   play(from = null) {

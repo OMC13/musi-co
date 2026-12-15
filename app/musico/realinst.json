@@ -1,0 +1,2373 @@
+{
+"version": 1,
+"sources": {
+"vsco": "VSCO 2 Community Edition \u00b7 Versilian Studios \u00b7 CC0",
+"vcsl": "Versilian Community Sample Library \u00b7 CC0",
+"fpclean": "FreePats FSBS Electric Guitar \u00b7 CC0",
+"fpjazz": "FreePats FSBS Electric Guitar \u00b7 CC0",
+"fpdist": "FreePats FSBS Electric Guitar \u00b7 CC0"
+},
+"instruments": [
+{
+"id": "violin",
+"label": "Solo Violin",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.35,
+"zones": [
+{
+"n": 55,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G3_f.wav"
+},
+{
+"n": 57,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A3_f.wav"
+},
+{
+"n": 60,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C4_f.wav"
+},
+{
+"n": 64,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E4_f.wav"
+},
+{
+"n": 67,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G4_f.wav"
+},
+{
+"n": 69,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A4_f.wav"
+},
+{
+"n": 72,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C5_f.wav"
+},
+{
+"n": 76,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E5_f.wav"
+},
+{
+"n": 79,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G5_f.wav"
+},
+{
+"n": 81,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A5_f.wav"
+},
+{
+"n": 84,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C6_f.wav"
+},
+{
+"n": 88,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_E6_f.wav"
+},
+{
+"n": 91,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_G6_f.wav"
+},
+{
+"n": 93,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_A6_f.wav"
+},
+{
+"n": 96,
+"f": "Strings/Solo Violin/Arco Vib/LLVln_ArcoVib_C7_f.wav"
+}
+]
+},
+{
+"id": "violin_pizz",
+"label": "Violin Pizzicato",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.2,
+"zones": [
+{
+"n": 55,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_G3_f_RR1.wav"
+},
+{
+"n": 57,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_A3_f_RR1.wav"
+},
+{
+"n": 60,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_C4_f_RR1.wav"
+},
+{
+"n": 64,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_E4_f_RR1.wav"
+},
+{
+"n": 67,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_G4_f_RR1.wav"
+},
+{
+"n": 69,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_A4_f_RR1.wav"
+},
+{
+"n": 72,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_C5_f_RR1.wav"
+},
+{
+"n": 76,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_E5_f_RR1.wav"
+},
+{
+"n": 79,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_G5_f_RR1.wav"
+},
+{
+"n": 81,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_A5_f_RR1.wav"
+},
+{
+"n": 88,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_E6_f_RR1.wav"
+},
+{
+"n": 93,
+"f": "Strings/Solo Violin/Pizz/LLVln_Pizz_A6_f_RR1.wav"
+}
+]
+},
+{
+"id": "violins",
+"label": "Violin Section",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.5,
+"zones": [
+{
+"n": 55,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_G2_v2.wav"
+},
+{
+"n": 57,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_A2_v2.wav"
+},
+{
+"n": 59,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_B2_v2.wav"
+},
+{
+"n": 62,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_D3_v2.wav"
+},
+{
+"n": 66,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_F#3_v2.wav"
+},
+{
+"n": 69,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_A3_v2.wav"
+},
+{
+"n": 72,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_C4_v2.wav"
+},
+{
+"n": 76,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_E4_v2.wav"
+},
+{
+"n": 79,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_G4_v2.wav"
+},
+{
+"n": 83,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_B4_v2.wav"
+},
+{
+"n": 86,
+"f": "Strings/Violin Section/susVib/VlnEns_susVib_D5_v2.wav"
+}
+]
+},
+{
+"id": "violas",
+"label": "Viola Section",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.5,
+"zones": [
+{
+"n": 48,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_C2_v2_1.wav"
+},
+{
+"n": 50,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_D2_v2_1.wav"
+},
+{
+"n": 52,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_E2_v2_1.wav"
+},
+{
+"n": 55,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_G2_v2_1.wav"
+},
+{
+"n": 59,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_B2_v2_1.wav"
+},
+{
+"n": 62,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_D3_v2_1.wav"
+},
+{
+"n": 65,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_F3_v2_1.wav"
+},
+{
+"n": 69,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_A3_v2_1.wav"
+},
+{
+"n": 72,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_C4_v2_1.wav"
+},
+{
+"n": 76,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_E4_v2_1.wav"
+},
+{
+"n": 79,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_G4_v2_1.wav"
+},
+{
+"n": 83,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_B4_v2_1.wav"
+},
+{
+"n": 86,
+"f": "Strings/Viola Section/susvib/ViolaEns_susvib_D5_v2_1.wav"
+}
+]
+},
+{
+"id": "cellos",
+"label": "Cello Section",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.5,
+"zones": [
+{
+"n": 36,
+"f": "Strings/Cello Section/susvib/susvib_C1_v3_1.wav"
+},
+{
+"n": 40,
+"f": "Strings/Cello Section/susvib/susvib_E1_v3_1.wav"
+},
+{
+"n": 43,
+"f": "Strings/Cello Section/susvib/susvib_G1_v3_1.wav"
+},
+{
+"n": 47,
+"f": "Strings/Cello Section/susvib/susvib_B1_v3_1.wav"
+},
+{
+"n": 50,
+"f": "Strings/Cello Section/susvib/susvib_D2_v3_1.wav"
+},
+{
+"n": 53,
+"f": "Strings/Cello Section/susvib/susvib_F2_v3_1.wav"
+},
+{
+"n": 57,
+"f": "Strings/Cello Section/susvib/susvib_A2_v3_1.wav"
+},
+{
+"n": 60,
+"f": "Strings/Cello Section/susvib/susvib_C3_v3_1.wav"
+},
+{
+"n": 64,
+"f": "Strings/Cello Section/susvib/susvib_E3_v3_1.wav"
+},
+{
+"n": 67,
+"f": "Strings/Cello Section/susvib/susvib_G3_v3_1.wav"
+},
+{
+"n": 71,
+"f": "Strings/Cello Section/susvib/susvib_B3_v3_1.wav"
+},
+{
+"n": 74,
+"f": "Strings/Cello Section/susvib/susvib_D4_v3_1.wav"
+},
+{
+"n": 77,
+"f": "Strings/Cello Section/susvib/susvib_F4_v3_1.wav"
+}
+]
+},
+{
+"id": "contrabass",
+"label": "Contrabass",
+"family": "Strings",
+"glyph": "violin",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.4,
+"zones": [
+{
+"n": 30,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#0_v1_rr1.wav"
+},
+{
+"n": 31,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G0_v1_rr1.wav"
+},
+{
+"n": 34,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A#0_v1_rr1.wav"
+},
+{
+"n": 36,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C1_v1_rr1.wav"
+},
+{
+"n": 38,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_D1_v1_rr1.wav"
+},
+{
+"n": 40,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E1_v1_rr1.wav"
+},
+{
+"n": 42,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_F#1_v1_rr1.wav"
+},
+{
+"n": 44,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#1_v1_rr1.wav"
+},
+{
+"n": 45,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_A1_v1_rr1.wav"
+},
+{
+"n": 49,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_C#2_v1_rr1.wav"
+},
+{
+"n": 52,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_E2_v1_rr1.wav"
+},
+{
+"n": 56,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_G#2_v1_rr1.wav"
+},
+{
+"n": 59,
+"f": "Strings/Solo Contrabass/SusVib/BKCtbss_SusVib_B2_v1_rr1.wav"
+}
+]
+},
+{
+"id": "harp",
+"label": "Concert Harp",
+"family": "Strings",
+"glyph": "harp",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.8,
+"zones": [
+{
+"n": 35,
+"f": "Strings/Harp/KSHarp_B1_mf.wav"
+},
+{
+"n": 38,
+"f": "Strings/Harp/KSHarp_D2_mf.wav"
+},
+{
+"n": 41,
+"f": "Strings/Harp/KSHarp_F2_mf.wav"
+},
+{
+"n": 45,
+"f": "Strings/Harp/KSHarp_A2_mf.wav"
+},
+{
+"n": 48,
+"f": "Strings/Harp/KSHarp_C3_mf.wav"
+},
+{
+"n": 52,
+"f": "Strings/Harp/KSHarp_E3_mf.wav"
+},
+{
+"n": 55,
+"f": "Strings/Harp/KSHarp_G3_mf.wav"
+},
+{
+"n": 59,
+"f": "Strings/Harp/KSHarp_B3_mf.wav"
+},
+{
+"n": 62,
+"f": "Strings/Harp/KSHarp_D4_mf.wav"
+},
+{
+"n": 65,
+"f": "Strings/Harp/KSHarp_F4_mf.wav"
+},
+{
+"n": 69,
+"f": "Strings/Harp/KSHarp_A4_mf.wav"
+},
+{
+"n": 72,
+"f": "Strings/Harp/KSHarp_C5_mf.wav"
+},
+{
+"n": 76,
+"f": "Strings/Harp/KSHarp_E5_mf.wav"
+},
+{
+"n": 79,
+"f": "Strings/Harp/KSHarp_G5_mf.wav"
+},
+{
+"n": 83,
+"f": "Strings/Harp/KSHarp_B5_mf.wav"
+},
+{
+"n": 86,
+"f": "Strings/Harp/KSHarp_D6_mf.wav"
+},
+{
+"n": 89,
+"f": "Strings/Harp/KSHarp_F6_mf.wav"
+},
+{
+"n": 93,
+"f": "Strings/Harp/KSHarp_A6_mf.wav"
+},
+{
+"n": 95,
+"f": "Strings/Harp/KSHarp_B6_mf.wav"
+}
+]
+},
+{
+"id": "folkharp",
+"label": "Folk Harp",
+"family": "Strings",
+"glyph": "harp",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.8,
+"zones": [
+{
+"n": 36,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C1_v3_RR1.wav"
+},
+{
+"n": 38,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D1_v3_RR1.wav"
+},
+{
+"n": 40,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E1_v3_RR1.wav"
+},
+{
+"n": 42,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#1_v3_RR1.wav"
+},
+{
+"n": 44,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#1_v3_RR1.wav"
+},
+{
+"n": 46,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#1_v3_RR1.wav"
+},
+{
+"n": 48,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C2_v3_RR1.wav"
+},
+{
+"n": 50,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D2_v3_RR1.wav"
+},
+{
+"n": 52,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E2_v3_RR1.wav"
+},
+{
+"n": 54,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#2_v3_RR1.wav"
+},
+{
+"n": 56,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#2_v3_RR1.wav"
+},
+{
+"n": 58,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#2_v3_RR1.wav"
+},
+{
+"n": 60,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C3_v3_RR1.wav"
+},
+{
+"n": 62,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D3_v3_RR1.wav"
+},
+{
+"n": 64,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E3_v3_RR1.wav"
+},
+{
+"n": 66,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#3_v3_RR1.wav"
+},
+{
+"n": 68,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#3_v3_RR1.wav"
+},
+{
+"n": 70,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#3_v3_RR1.wav"
+},
+{
+"n": 72,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C4_v3_RR1.wav"
+},
+{
+"n": 74,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D4_v3_RR1.wav"
+},
+{
+"n": 76,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E4_v3_RR1.wav"
+},
+{
+"n": 78,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#4_v3_RR1.wav"
+},
+{
+"n": 80,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#4_v3_RR1.wav"
+},
+{
+"n": 82,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_A#4_v3_RR1.wav"
+},
+{
+"n": 84,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_C5_v3_RR1.wav"
+},
+{
+"n": 86,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_D5_v3_RR1.wav"
+},
+{
+"n": 88,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_E5_v3_RR1.wav"
+},
+{
+"n": 90,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_F#5_v3_RR1.wav"
+},
+{
+"n": 92,
+"f": "Chordophones/Composite Chordophones/Folk Harp/EWHarp_Normal_G#5_v3_RR1.wav"
+}
+]
+},
+{
+"id": "flute",
+"label": "Flute",
+"family": "Winds",
+"glyph": "flute",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 60,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_C3_v1_1.wav"
+},
+{
+"n": 64,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_E3_v1_1.wav"
+},
+{
+"n": 69,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_A3_v1_1.wav"
+},
+{
+"n": 72,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_C4_v1_1.wav"
+},
+{
+"n": 76,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_E4_v1_1.wav"
+},
+{
+"n": 81,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_A4_v1_1.wav"
+},
+{
+"n": 84,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_C5_v1_1.wav"
+},
+{
+"n": 88,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_E5_v1_1.wav"
+},
+{
+"n": 93,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_A5_v1_1.wav"
+},
+{
+"n": 96,
+"f": "Woodwinds/Flute/susvib/LDFlute_susvib_C6_v1_1.wav"
+}
+]
+},
+{
+"id": "clarinet",
+"label": "Clarinet",
+"family": "Winds",
+"glyph": "flute",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 50,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_D2_v2_rr1_sum.wav"
+},
+{
+"n": 53,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_F2_v2_rr1_sum.wav"
+},
+{
+"n": 58,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_A#2_v2_rr1_sum.wav"
+},
+{
+"n": 62,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_D3_v2_rr1_sum.wav"
+},
+{
+"n": 65,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_F3_v2_rr1_sum.wav"
+},
+{
+"n": 70,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_A#3_v2_rr1_sum.wav"
+},
+{
+"n": 74,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_D4_v2_rr1_sum.wav"
+},
+{
+"n": 77,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_F4_v2_rr1_sum.wav"
+},
+{
+"n": 82,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_A#4_v2_rr1_sum.wav"
+},
+{
+"n": 86,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_D5_v2_rr1_sum.wav"
+},
+{
+"n": 90,
+"f": "Woodwinds/Clarinet/susLong/DCClar_susLong_F#5_v2_rr1_sum.wav"
+}
+]
+},
+{
+"id": "oboe",
+"label": "Oboe",
+"family": "Winds",
+"glyph": "flute",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 58,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_A#2_v3_Main.wav"
+},
+{
+"n": 62,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_D3_v3_Main.wav"
+},
+{
+"n": 65,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_F3_v3_Main.wav"
+},
+{
+"n": 70,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_A#3_v3_Main.wav"
+},
+{
+"n": 74,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_D4_v3_Main.wav"
+},
+{
+"n": 77,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_F4_v3_Main.wav"
+},
+{
+"n": 82,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_A#4_v3_Main.wav"
+},
+{
+"n": 86,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_D5_v3_Main.wav"
+},
+{
+"n": 89,
+"f": "Woodwinds/Oboe/Vib/Oboe_Vib_F5_v3_Main.wav"
+}
+]
+},
+{
+"id": "bassoon",
+"label": "Bassoon",
+"family": "Winds",
+"glyph": "flute",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 34,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_A#0_v2_1.wav"
+},
+{
+"n": 37,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_C#1_v2_1.wav"
+},
+{
+"n": 41,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_F1_v2_1.wav"
+},
+{
+"n": 45,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_A1_v2_1.wav"
+},
+{
+"n": 46,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_A#1_v2_1.wav"
+},
+{
+"n": 48,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_C2_v2_1.wav"
+},
+{
+"n": 55,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_G2_v2_1.wav"
+},
+{
+"n": 60,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_C3_v2_1.wav"
+},
+{
+"n": 63,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_D#3_v2_1.wav"
+},
+{
+"n": 68,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_G#3_v2_1.wav"
+},
+{
+"n": 69,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_A3_v2_1.wav"
+},
+{
+"n": 72,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_C4_v2_1.wav"
+},
+{
+"n": 75,
+"f": "Woodwinds/Bassoon/sus/PSBassoon_D#4_v2_1.wav"
+}
+]
+},
+{
+"id": "tenorsax",
+"label": "Tenor Saxophone",
+"family": "Winds",
+"glyph": "sax",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 46,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_A#1_var2.wav"
+},
+{
+"n": 48,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_C2_var4.wav"
+},
+{
+"n": 50,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_D2_var2.wav"
+},
+{
+"n": 52,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_E2_var2.wav"
+},
+{
+"n": 54,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_F#2_var3.wav"
+},
+{
+"n": 58,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_A#2_var4.wav"
+},
+{
+"n": 60,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_C3_var1.wav"
+},
+{
+"n": 62,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_D3_var1.wav"
+},
+{
+"n": 64,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_E3_var3.wav"
+},
+{
+"n": 66,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_F#3_var2.wav"
+},
+{
+"n": 70,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_A#3_var3.wav"
+},
+{
+"n": 72,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_C4_var2.wav"
+},
+{
+"n": 74,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_D4_var1.wav"
+},
+{
+"n": 76,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_E4_var4.wav"
+},
+{
+"n": 79,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_G4_var3.wav"
+},
+{
+"n": 80,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_G#4_var3.wav"
+},
+{
+"n": 82,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_A#4_var2.wav"
+},
+{
+"n": 84,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_C5_var2.wav"
+},
+{
+"n": 86,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Vibrato/BrettTenor_Vib_Main_D5_var3.wav"
+}
+]
+},
+{
+"id": "tenorsax_nv",
+"label": "Tenor Sax (straight)",
+"family": "Winds",
+"glyph": "sax",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.2,
+"zones": [
+{
+"n": 44,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_G#1_vl3_rr1.wav"
+},
+{
+"n": 46,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#1_vl3_rr1.wav"
+},
+{
+"n": 48,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_C2_vl3_rr1.wav"
+},
+{
+"n": 50,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D2_vl3_rr1.wav"
+},
+{
+"n": 52,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_E2_vl3_rr1.wav"
+},
+{
+"n": 54,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#2_vl3_rr1.wav"
+},
+{
+"n": 56,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_G#2_vl3_rr1.wav"
+},
+{
+"n": 58,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#2_vl3_rr1.wav"
+},
+{
+"n": 60,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_C3_vl3_rr1.wav"
+},
+{
+"n": 62,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D3_vl3_rr1.wav"
+},
+{
+"n": 64,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_E3_vl3_rr1.wav"
+},
+{
+"n": 66,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#3_vl3_rr1.wav"
+},
+{
+"n": 68,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_G#3_vl3_rr1.wav"
+},
+{
+"n": 70,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#3_vl3_rr1.wav"
+},
+{
+"n": 72,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_C4_vl3_rr1.wav"
+},
+{
+"n": 74,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D4_vl3_rr1.wav"
+},
+{
+"n": 76,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_E4_vl3_rr1.wav"
+},
+{
+"n": 78,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_F#4_vl3_rr1.wav"
+},
+{
+"n": 80,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_G#4_vl3_rr1.wav"
+},
+{
+"n": 82,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_A#4_vl3_rr1.wav"
+},
+{
+"n": 84,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_C5_vl3_rr1.wav"
+},
+{
+"n": 86,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_D5_vl3_rr1.wav"
+},
+{
+"n": 88,
+"f": "Aerophones/Reed Aerophones/Tenor Saxophone/Non-Vibrato/BrettTenor_NV_Main_E5_vl3_rr1.wav"
+}
+]
+},
+{
+"id": "saxello",
+"label": "Saxello (soprano sax)",
+"family": "Winds",
+"glyph": "sax",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.2,
+"zones": [
+{
+"n": 58,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_A#2_vl3_rr1.wav"
+},
+{
+"n": 62,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_D3_vl3_rr1.wav"
+},
+{
+"n": 66,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_F#3_vl3_rr1.wav"
+},
+{
+"n": 70,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_A#3_vl3_rr1.wav"
+},
+{
+"n": 74,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_D4_vl3_rr1.wav"
+},
+{
+"n": 78,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_F#4_vl3_rr1.wav"
+},
+{
+"n": 82,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_A#4_vl3_rr1.wav"
+},
+{
+"n": 88,
+"f": "Aerophones/Reed Aerophones/Saxello/Non-Vibrato/BrettSaxello_SusNV_MainSpirit_E5_vl3_rr1.wav"
+}
+]
+},
+{
+"id": "harmonica",
+"label": "Harmonica",
+"family": "Winds",
+"glyph": "flute",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.2,
+"zones": [
+{
+"n": 60,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C3.wav"
+},
+{
+"n": 64,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E3.wav"
+},
+{
+"n": 72,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C4.wav"
+},
+{
+"n": 76,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E4.wav"
+},
+{
+"n": 79,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_G4.wav"
+},
+{
+"n": 84,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C5.wav"
+},
+{
+"n": 88,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_E5.wav"
+},
+{
+"n": 91,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_G5.wav"
+},
+{
+"n": 96,
+"f": "Aerophones/Free Aerophones/Harmonica-Hohner-Special20-C/Sustains/Normal/Hohner-Special20_Normal_C6.wav"
+}
+]
+},
+{
+"id": "trumpet",
+"label": "Trumpet",
+"family": "Brass",
+"glyph": "horn",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.2,
+"zones": [
+{
+"n": 53,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F2_v3_rr1.wav"
+},
+{
+"n": 57,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A2_v3_rr1.wav"
+},
+{
+"n": 60,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C3_v3_rr1.wav"
+},
+{
+"n": 63,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D#3_v3_rr1.wav"
+},
+{
+"n": 67,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_G3_v3_rr1.wav"
+},
+{
+"n": 70,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A#3_v3_rr1.wav"
+},
+{
+"n": 74,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_D4_v3_rr1.wav"
+},
+{
+"n": 77,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_F4_v3_rr1.wav"
+},
+{
+"n": 81,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_A4_v3_rr1.wav"
+},
+{
+"n": 84,
+"f": "Brass/Trumpet/sus/Sum_SHTrumpet_sus_C5_v3_rr1.wav"
+}
+]
+},
+{
+"id": "horn",
+"label": "French Horn",
+"family": "Brass",
+"glyph": "horn",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.3,
+"zones": [
+{
+"n": 33,
+"f": "Brass/F Horn/sus/MOHorn_sus_A0_v1_1.wav"
+},
+{
+"n": 36,
+"f": "Brass/F Horn/sus/MOHorn_sus_C1_v2_1.wav"
+},
+{
+"n": 39,
+"f": "Brass/F Horn/sus/MOHorn_sus_D#1_v2_1.wav"
+},
+{
+"n": 43,
+"f": "Brass/F Horn/sus/MOHorn_sus_G1_v2_1.wav"
+},
+{
+"n": 46,
+"f": "Brass/F Horn/sus/MOHorn_sus_A#1_v2_1.wav"
+},
+{
+"n": 50,
+"f": "Brass/F Horn/sus/MOHorn_sus_D2_v2_1.wav"
+},
+{
+"n": 53,
+"f": "Brass/F Horn/sus/MOHorn_sus_F2_v2_1.wav"
+},
+{
+"n": 57,
+"f": "Brass/F Horn/sus/MOHorn_sus_A2_v2_1.wav"
+},
+{
+"n": 60,
+"f": "Brass/F Horn/sus/MOHorn_sus_C3_v2_1.wav"
+},
+{
+"n": 74,
+"f": "Brass/F Horn/sus/MOHorn_sus_D4_v1_1.wav"
+},
+{
+"n": 77,
+"f": "Brass/F Horn/sus/MOHorn_sus_F4_v1_1.wav"
+}
+]
+},
+{
+"id": "trombone",
+"label": "Trombone",
+"family": "Brass",
+"glyph": "horn",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 34,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_A#0_v2_1.wav"
+},
+{
+"n": 37,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_C#1_v2_1.wav"
+},
+{
+"n": 39,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_D#1_v2_1.wav"
+},
+{
+"n": 41,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_F1_v2_1.wav"
+},
+{
+"n": 46,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_A#1_v2_1.wav"
+},
+{
+"n": 50,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_D2_v2_1.wav"
+},
+{
+"n": 53,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_F2_v2_1.wav"
+},
+{
+"n": 60,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_C3_v2_1.wav"
+},
+{
+"n": 61,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_C#3_v2_1.wav"
+},
+{
+"n": 63,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_D#3_v2_1.wav"
+},
+{
+"n": 65,
+"f": "Brass/Tenor Trombone/sus/tenortbn_sus_F3_v2_1.wav"
+}
+]
+},
+{
+"id": "tuba",
+"label": "Tuba",
+"family": "Brass",
+"glyph": "horn",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 29,
+"f": "Brass/Tuba/sus/Tuba3_sus_F0_v1_rr1_Mid.wav"
+},
+{
+"n": 34,
+"f": "Brass/Tuba/sus/Tuba3_sus_A#0_v2_rr1_Mid.wav"
+},
+{
+"n": 39,
+"f": "Brass/Tuba/sus/Tuba3_sus_D#1_v2_rr1_Mid.wav"
+},
+{
+"n": 41,
+"f": "Brass/Tuba/sus/Tuba3_sus_F1_v2_rr1_Mid.wav"
+},
+{
+"n": 46,
+"f": "Brass/Tuba/sus/Tuba3_sus_A#1_v2_rr1_Mid.wav"
+},
+{
+"n": 50,
+"f": "Brass/Tuba/sus/Tuba3_sus_D2_v2_rr1_Mid.wav"
+},
+{
+"n": 53,
+"f": "Brass/Tuba/sus/Tuba3_sus_F2_v2_rr1_Mid.wav"
+},
+{
+"n": 58,
+"f": "Brass/Tuba/sus/Tuba3_sus_A#2_v2_rr1_Mid.wav"
+},
+{
+"n": 62,
+"f": "Brass/Tuba/sus/Tuba3_sus_D3_v1_rr1_Mid.wav"
+}
+]
+},
+{
+"id": "eguitar",
+"label": "Electric Guitar \u00b7 Clean",
+"family": "Guitars",
+"glyph": "guitar",
+"src": "fpclean",
+"base": "https://raw.githubusercontent.com/freepats/electric-guitar-FSBS-clean/main/",
+"kind": "mel",
+"release": 0.3,
+"zones": [
+{
+"n": 36,
+"f": "samples/bridge/C2_s1_01.flac"
+},
+{
+"n": 40,
+"f": "samples/bridge/E2_s1_01.flac"
+},
+{
+"n": 41,
+"f": "samples/bridge/F2_s1_01.flac"
+},
+{
+"n": 45,
+"f": "samples/bridge/A2_s2_01.flac"
+},
+{
+"n": 48,
+"f": "samples/bridge/C3_s2_01.flac"
+},
+{
+"n": 50,
+"f": "samples/bridge/D3_s3_01.flac"
+},
+{
+"n": 52,
+"f": "samples/bridge/E3_s3_01.flac"
+},
+{
+"n": 55,
+"f": "samples/bridge/G3_s4_01.flac"
+},
+{
+"n": 59,
+"f": "samples/bridge/B3_s5_01.flac"
+},
+{
+"n": 61,
+"f": "samples/bridge/C#4_s5_01.flac"
+},
+{
+"n": 64,
+"f": "samples/bridge/E4_s6_01.flac"
+},
+{
+"n": 67,
+"f": "samples/bridge/G4_s6_01.flac"
+},
+{
+"n": 71,
+"f": "samples/bridge/B4_s6_01.flac"
+},
+{
+"n": 72,
+"f": "samples/bridge/C5_s6_01.flac"
+},
+{
+"n": 74,
+"f": "samples/bridge/D5_s6_01.flac"
+},
+{
+"n": 77,
+"f": "samples/bridge/F5_s6_01.flac"
+},
+{
+"n": 80,
+"f": "samples/bridge/G#5_s6_01.flac"
+},
+{
+"n": 82,
+"f": "samples/bridge/A#5_s6_01.flac"
+},
+{
+"n": 85,
+"f": "samples/bridge/C#6_s6_01.flac"
+}
+]
+},
+{
+"id": "eguitar_jazz",
+"label": "Electric Guitar \u00b7 Jazz",
+"family": "Guitars",
+"glyph": "guitar",
+"src": "fpjazz",
+"base": "https://raw.githubusercontent.com/freepats/electric-guitar-FSBS-jazz/main/",
+"kind": "mel",
+"release": 0.3,
+"zones": [
+{
+"n": 36,
+"f": "samples/bridge/C2_s1_01.flac"
+},
+{
+"n": 40,
+"f": "samples/bridge/E2_s1_01.flac"
+},
+{
+"n": 41,
+"f": "samples/bridge/F2_s1_01.flac"
+},
+{
+"n": 45,
+"f": "samples/bridge/A2_s2_01.flac"
+},
+{
+"n": 48,
+"f": "samples/bridge/C3_s2_01.flac"
+},
+{
+"n": 50,
+"f": "samples/bridge/D3_s3_01.flac"
+},
+{
+"n": 52,
+"f": "samples/bridge/E3_s3_01.flac"
+},
+{
+"n": 55,
+"f": "samples/bridge/G3_s4_01.flac"
+},
+{
+"n": 59,
+"f": "samples/bridge/B3_s5_01.flac"
+},
+{
+"n": 61,
+"f": "samples/bridge/C#4_s5_01.flac"
+},
+{
+"n": 64,
+"f": "samples/bridge/E4_s6_01.flac"
+},
+{
+"n": 67,
+"f": "samples/bridge/G4_s6_01.flac"
+},
+{
+"n": 71,
+"f": "samples/bridge/B4_s6_01.flac"
+},
+{
+"n": 72,
+"f": "samples/bridge/C5_s6_01.flac"
+},
+{
+"n": 74,
+"f": "samples/bridge/D5_s6_01.flac"
+},
+{
+"n": 77,
+"f": "samples/bridge/F5_s6_01.flac"
+},
+{
+"n": 80,
+"f": "samples/bridge/G#5_s6_01.flac"
+},
+{
+"n": 82,
+"f": "samples/bridge/A#5_s6_01.flac"
+},
+{
+"n": 85,
+"f": "samples/bridge/C#6_s6_01.flac"
+}
+]
+},
+{
+"id": "eguitar_dist",
+"label": "Electric Guitar \u00b7 Distorted",
+"family": "Guitars",
+"glyph": "guitar",
+"src": "fpdist",
+"base": "https://raw.githubusercontent.com/freepats/electric-guitar-FSBS-dist1/main/",
+"kind": "mel",
+"release": 0.25,
+"zones": [
+{
+"n": 36,
+"f": "samples/bridge/C2_s1_01.flac"
+},
+{
+"n": 40,
+"f": "samples/bridge/E2_s1_01.flac"
+},
+{
+"n": 41,
+"f": "samples/bridge/F2_s1_01.flac"
+},
+{
+"n": 45,
+"f": "samples/bridge/A2_s2_01.flac"
+},
+{
+"n": 48,
+"f": "samples/bridge/C3_s2_01.flac"
+},
+{
+"n": 50,
+"f": "samples/bridge/D3_s3_01.flac"
+},
+{
+"n": 52,
+"f": "samples/bridge/E3_s3_01.flac"
+},
+{
+"n": 55,
+"f": "samples/bridge/G3_s4_01.flac"
+},
+{
+"n": 59,
+"f": "samples/bridge/B3_s5_01.flac"
+},
+{
+"n": 61,
+"f": "samples/bridge/C#4_s5_01.flac"
+},
+{
+"n": 64,
+"f": "samples/bridge/E4_s6_01.flac"
+},
+{
+"n": 67,
+"f": "samples/bridge/G4_s6_01.flac"
+},
+{
+"n": 71,
+"f": "samples/bridge/B4_s6_01.flac"
+},
+{
+"n": 72,
+"f": "samples/bridge/C5_s6_01.flac"
+},
+{
+"n": 74,
+"f": "samples/bridge/D5_s6_01.flac"
+},
+{
+"n": 77,
+"f": "samples/bridge/F5_s6_01.flac"
+},
+{
+"n": 80,
+"f": "samples/bridge/G#5_s6_01.flac"
+},
+{
+"n": 82,
+"f": "samples/bridge/A#5_s6_01.flac"
+},
+{
+"n": 85,
+"f": "samples/bridge/C#6_s6_01.flac"
+}
+]
+},
+{
+"id": "grand",
+"label": "Grand Piano (Steinway)",
+"family": "Keys",
+"glyph": "piano",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.6,
+"zones": [
+{
+"n": 22,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#0_vl3_rr1.wav"
+},
+{
+"n": 24,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C1_vl3_rr1.wav"
+},
+{
+"n": 26,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D1_vl3_rr1.wav"
+},
+{
+"n": 28,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E1_vl3_rr1.wav"
+},
+{
+"n": 30,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#1_vl3_rr1.wav"
+},
+{
+"n": 32,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#1_vl3_rr1.wav"
+},
+{
+"n": 34,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#1_vl3_rr1.wav"
+},
+{
+"n": 36,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C2_vl3_rr1.wav"
+},
+{
+"n": 38,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D2_vl3_rr1.wav"
+},
+{
+"n": 40,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E2_vl3_rr1.wav"
+},
+{
+"n": 42,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#2_vl3_rr1.wav"
+},
+{
+"n": 44,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#2_vl3_rr1.wav"
+},
+{
+"n": 46,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#2_vl3_rr1.wav"
+},
+{
+"n": 48,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C3_vl3_rr1.wav"
+},
+{
+"n": 50,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D3_vl3_rr1.wav"
+},
+{
+"n": 52,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E3_vl3_rr1.wav"
+},
+{
+"n": 54,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#3_vl3_rr1.wav"
+},
+{
+"n": 56,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#3_vl3_rr1.wav"
+},
+{
+"n": 58,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#3_vl3_rr1.wav"
+},
+{
+"n": 60,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C4_vl3_rr1.wav"
+},
+{
+"n": 62,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D4_vl3_rr1.wav"
+},
+{
+"n": 64,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E4_vl3_rr1.wav"
+},
+{
+"n": 66,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#4_vl3_rr1.wav"
+},
+{
+"n": 68,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#4_vl3_rr1.wav"
+},
+{
+"n": 70,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#4_vl3_rr1.wav"
+},
+{
+"n": 72,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C5_vl3_rr1.wav"
+},
+{
+"n": 74,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D5_vl3_rr1.wav"
+},
+{
+"n": 76,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E5_vl3_rr1.wav"
+},
+{
+"n": 78,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#5_vl3_rr1.wav"
+},
+{
+"n": 80,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#5_vl3_rr1.wav"
+},
+{
+"n": 82,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#5_vl3_rr1.wav"
+},
+{
+"n": 84,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C6_vl3_rr1.wav"
+},
+{
+"n": 86,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D6_vl3_rr1.wav"
+},
+{
+"n": 88,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E6_vl3_rr1.wav"
+},
+{
+"n": 90,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#6_vl3_rr1.wav"
+},
+{
+"n": 92,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#6_vl3_rr1.wav"
+},
+{
+"n": 94,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_A#6_vl3_rr1.wav"
+},
+{
+"n": 96,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_C7_vl3_rr1.wav"
+},
+{
+"n": 98,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_D7_vl3_rr1.wav"
+},
+{
+"n": 100,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_E7_vl3_rr1.wav"
+},
+{
+"n": 102,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_F#7_vl3_rr1.wav"
+},
+{
+"n": 104,
+"f": "Chordophones/Zithers/Grand Piano, Steinway B/Sus/JHPiano_Sus_Close_G#7_vl3_rr1.wav"
+}
+]
+},
+{
+"id": "upright",
+"label": "Upright Piano",
+"family": "Keys",
+"glyph": "piano",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "mel",
+"release": 0.5,
+"zones": [
+{
+"n": 24,
+"f": "Keys/Upright Nr1/UR1_C1_f_RR1.wav"
+},
+{
+"n": 31,
+"f": "Keys/Upright Nr1/UR1_G1_mf_RR1.wav"
+},
+{
+"n": 36,
+"f": "Keys/Upright Nr1/UR1_C2_mf_RR1.wav"
+},
+{
+"n": 43,
+"f": "Keys/Upright Nr1/UR1_G2_mf_RR1.wav"
+},
+{
+"n": 48,
+"f": "Keys/Upright Nr1/UR1_C3_mf_RR1.wav"
+},
+{
+"n": 55,
+"f": "Keys/Upright Nr1/UR1_G3_mf_RR1.wav"
+},
+{
+"n": 60,
+"f": "Keys/Upright Nr1/UR1_C4_mf_RR1.wav"
+},
+{
+"n": 67,
+"f": "Keys/Upright Nr1/UR1_G4_mf_RR1.wav"
+},
+{
+"n": 72,
+"f": "Keys/Upright Nr1/UR1_C5_mf_RR1.wav"
+},
+{
+"n": 79,
+"f": "Keys/Upright Nr1/UR1_G5_mf_RR1.wav"
+},
+{
+"n": 84,
+"f": "Keys/Upright Nr1/UR1_C6_mf_RR1.wav"
+},
+{
+"n": 91,
+"f": "Keys/Upright Nr1/UR1_G6_mf_RR1.wav"
+},
+{
+"n": 96,
+"f": "Keys/Upright Nr1/UR1_C7_mf_RR1.wav"
+},
+{
+"n": 103,
+"f": "Keys/Upright Nr1/UR1_G7_mf_RR1.wav"
+}
+]
+},
+{
+"id": "vibes",
+"label": "Vibraphone",
+"family": "Mallets",
+"glyph": "bars",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 1.0,
+"zones": [
+{
+"n": 53,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F2_v1_rr1_Main.wav"
+},
+{
+"n": 57,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A2_v1_rr1_Main.wav"
+},
+{
+"n": 60,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C3_v2_rr1_Main.wav"
+},
+{
+"n": 64,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E3_v2_rr1_Main.wav"
+},
+{
+"n": 67,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_G3_v1_rr1_Main.wav"
+},
+{
+"n": 71,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_B3_v1_rr1_Main.wav"
+},
+{
+"n": 74,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_D4_v1_rr1_Main.wav"
+},
+{
+"n": 77,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_F4_v1_rr1_Main.wav"
+},
+{
+"n": 81,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_A4_v1_rr1_Main.wav"
+},
+{
+"n": 84,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_C5_v1_rr1_Main.wav"
+},
+{
+"n": 88,
+"f": "Idiophones/Struck Idiophones/Vibraphone/Soft Mallets/Vibes_soft_E5_v1_rr1_Main.wav"
+}
+]
+},
+{
+"id": "marimba",
+"label": "Marimba",
+"family": "Mallets",
+"glyph": "bars",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.8,
+"zones": [
+{
+"n": 41,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F1_med_01.wav"
+},
+{
+"n": 48,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C2_med_01.wav"
+},
+{
+"n": 55,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G2_med_01.wav"
+},
+{
+"n": 59,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B2_med_01.wav"
+},
+{
+"n": 65,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F3_med_01.wav"
+},
+{
+"n": 72,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C4_med_01.wav"
+},
+{
+"n": 79,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_G4_med_01.wav"
+},
+{
+"n": 83,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_B4_med_01.wav"
+},
+{
+"n": 89,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_F5_med_01.wav"
+},
+{
+"n": 96,
+"f": "Idiophones/Struck Idiophones/Marimba/Marimba_hit_Outrigger_C6_med_01.wav"
+}
+]
+},
+{
+"id": "dantranh",
+"label": "Dan Tranh (zither)",
+"family": "Plucked",
+"glyph": "oud",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "mel",
+"release": 0.8,
+"zones": [
+{
+"n": 47,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/B1_f_1.wav"
+},
+{
+"n": 49,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/C#2_f_1.wav"
+},
+{
+"n": 51,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/D#2_f_1.wav"
+},
+{
+"n": 54,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/F#2_f_1.wav"
+},
+{
+"n": 56,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/G#2_f_1.wav"
+},
+{
+"n": 59,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/B2_f_1.wav"
+},
+{
+"n": 61,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/C#3_f_1.wav"
+},
+{
+"n": 63,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/D#3_f_1.wav"
+},
+{
+"n": 66,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/F#3_f_1.wav"
+},
+{
+"n": 68,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/G#3_f_1.wav"
+},
+{
+"n": 71,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/B3_f_1.wav"
+},
+{
+"n": 73,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/C#4_f_1.wav"
+},
+{
+"n": 75,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/D#4_f_1.wav"
+},
+{
+"n": 78,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/F#4_f_1.wav"
+},
+{
+"n": 80,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/G#4_f_1.wav"
+},
+{
+"n": 83,
+"f": "Chordophones/Zithers/Dan Tranh/Normal/B4_f_1.wav"
+}
+]
+},
+{
+"id": "darbuka",
+"label": "Darbuka (real)",
+"family": "Percussion",
+"glyph": "drum",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "kit",
+"release": 0.3,
+"zones": [
+{
+"n": 48,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_1_hit_vl1_rr1.wav",
+"fixed": 1
+},
+{
+"n": 49,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_1_hit_vl2_rr1.wav",
+"fixed": 1
+},
+{
+"n": 50,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_2_hit_vl1_rr1.wav",
+"fixed": 1
+},
+{
+"n": 51,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_2_hit_vl2_rr1.wav",
+"fixed": 1
+},
+{
+"n": 52,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_3_hit_vl1_rr1.wav",
+"fixed": 1
+},
+{
+"n": 53,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_3_hit_vl2_rr1.wav",
+"fixed": 1
+},
+{
+"n": 54,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_4_hit_vl1_rr1.wav",
+"fixed": 1
+},
+{
+"n": 55,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_4_hit_vl2_rr1.wav",
+"fixed": 1
+},
+{
+"n": 56,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_5_hit_vl1_rr1.wav",
+"fixed": 1
+},
+{
+"n": 57,
+"f": "Membranophones/Struck Membranophones/Darbuka/Darbuka_5_hit_vl2_rr1.wav",
+"fixed": 1
+}
+]
+},
+{
+"id": "framedrum",
+"label": "Frame Drum \u00b7 Bendir",
+"family": "Percussion",
+"glyph": "drum",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "kit",
+"release": 0.3,
+"zones": [
+{
+"n": 48,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hand_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 49,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 50,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumL_HitMuted_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 51,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 52,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumL_Hit_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 53,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumS_Hand_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 54,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumS_HitMuted_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 55,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumS_HitMuted_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 56,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumS_Hit_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 57,
+"f": "Membranophones/Struck Membranophones/Frame Drum/HDrumS_Hit_v3_rr1_Sum.wav",
+"fixed": 1
+}
+]
+},
+{
+"id": "congas",
+"label": "Congas",
+"family": "Percussion",
+"glyph": "drum",
+"src": "vcsl",
+"base": "https://raw.githubusercontent.com/sgossner/VCSL/master/",
+"kind": "kit",
+"release": 0.3,
+"zones": [
+{
+"n": 48,
+"f": "Membranophones/Struck Membranophones/Conga/Conga_HitFM_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 49,
+"f": "Membranophones/Struck Membranophones/Conga/Conga_HitFM_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 50,
+"f": "Membranophones/Struck Membranophones/Conga/Conga_HitN_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 51,
+"f": "Membranophones/Struck Membranophones/Conga/Conga_HitN_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 52,
+"f": "Membranophones/Struck Membranophones/Conga/Conga_HitN_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 53,
+"f": "Membranophones/Struck Membranophones/Conga/Quinto_HitFM1_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 54,
+"f": "Membranophones/Struck Membranophones/Conga/Quinto_HitFM1_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 55,
+"f": "Membranophones/Struck Membranophones/Conga/Quinto_HitN_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 56,
+"f": "Membranophones/Struck Membranophones/Conga/Quinto_HitN_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 57,
+"f": "Membranophones/Struck Membranophones/Conga/Quinto_HitN_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 58,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitFM_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 59,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitFM_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 60,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitFM_v4_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 61,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitN_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 62,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitN_v2_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 63,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitN_v3_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 64,
+"f": "Membranophones/Struck Membranophones/Conga/Tumba_HitN_v4_rr1_Sum.wav",
+"fixed": 1
+}
+]
+},
+{
+"id": "orchperc",
+"label": "Orchestral Percussion",
+"family": "Percussion",
+"glyph": "drum",
+"src": "vsco",
+"base": "https://raw.githubusercontent.com/sgossner/VSCO-2-CE/master/",
+"kind": "kit",
+"release": 0.4,
+"zones": [
+{
+"n": 48,
+"f": "Percussion/Anvil_Hit1_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 49,
+"f": "Percussion/BDrumNewhit_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 50,
+"f": "Percussion/BellTree_Stroke1_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 51,
+"f": "Percussion/BellTree_Stroke2_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 52,
+"f": "Percussion/BellTree_Stroke3_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 53,
+"f": "Percussion/BellTree_Stroke4_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 54,
+"f": "Percussion/BrakeDrum1_Hammer_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 55,
+"f": "Percussion/Claves1_Hit_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 56,
+"f": "Percussion/Conga-HitN_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 57,
+"f": "Percussion/Conga-Tap1_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 58,
+"f": "Percussion/Cowbell1_Hit_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 59,
+"f": "Percussion/Guiro-Fast_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 60,
+"f": "Percussion/Guiro-Hit_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 61,
+"f": "Percussion/Guiro-M_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 62,
+"f": "Percussion/Guiro-Slow_v1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 63,
+"f": "Percussion/LogDrumHi_MedM_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 64,
+"f": "Percussion/LogDrumLo_MedM_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 65,
+"f": "Percussion/Quinto-HitN_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 66,
+"f": "Percussion/Quinto-Tap1_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 67,
+"f": "Percussion/Ratchet1-Crank_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 68,
+"f": "Percussion/Ratchet1-Fast_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 69,
+"f": "Percussion/Ratchet1-Slow_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 70,
+"f": "Percussion/Snare2-HitNS_v1_rr1_Sum.wav",
+"fixed": 1
+},
+{
+"n": 71,
+"f": "Percussion/Snare2-HitSN_v1_rr1_Sum.wav",
+"fixed": 1
+}
+]
+}
+]
+}

@@ -7,6 +7,8 @@ const floorTo = (b, q) => (q ? Math.floor(b / q) * q : b);
 
 /* ================================================================== ICONS (browser folders, library tiles) */
 const GLYPHS = {
+  sax: { d: "M14 2h5v2h-2v10.5a5.5 5.5 0 0 1-11 0V12h2.2v2.4a3.3 3.3 0 0 0 6.6 0V4H14zM4.5 9.5h4.2v2H4.5zM15.4 7h1.6v1.4h-1.6zM15.4 10h1.6v1.4h-1.6z" },
+  harp: { d: "M5 2.5c5.5 1 10.5 5 13.5 10.5l1 8.5H5zM7 6.2V19.5h10.3l-.5-5.4C14.6 10.3 11.2 7.4 7 6.2zM8.6 9.5h1v8h-1zM11.2 11h1v6.5h-1zM13.8 13.5h1v4h-1z", eo: 1 },
   note: { d: "M9 18.5a2.5 2.5 0 1 1-2-2.45V5l11-2v11.5a2.5 2.5 0 1 1-2-2.45V7.2L9 8.6z" },
   star: { d: "M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5-4.9-4.5 6.6-.8z" },
   grid: { d: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" },
@@ -195,6 +197,13 @@ function openRack() {
 }
 function patternSteps(p) { return Math.max(16, Math.round(Song.patternBeats(S.d, p) * 4)); }
 const TRASH = "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
+/* step buttons keep their shape: one size for all, scaled to the window width */
+function fitRackSteps(body) {
+  const n = body._nSteps || 16, W = body.clientWidth; if (!W) return;
+  const sw = Math.max(12, Math.min(34, Math.floor((W - 310 - Math.ceil(n / 4) * 3) / n - 2)));
+  body.style.setProperty("--sw", sw + "px");
+  body.style.setProperty("--stepsw", (n * (sw + 2) + Math.ceil(n / 4) * 3) + "px");
+}
 function renderRack(body) {
   const d = S.d, p = Song.pattern(d), nSteps = patternSteps(p);
   S.selChs = new Set([...(S.selChs || [])].filter((id) => d.channels.some((c) => c.id === id)));
@@ -212,6 +221,9 @@ function renderRack(body) {
     h("button", { class: "tbtn sm", "data-tip": "Delete the selected channels|Del", onclick: () => deleteChannels([...S.selChs]) }, "Delete"),
     h("button", { class: "tbtn sm", "data-tip": "Clear the selection|Esc", onclick: () => { S.selChs.clear(); WM.render("rack"); } }, "✕")));
   const list = h("div", { class: "rack-rows" });
+  body._nSteps = nSteps;
+  if (!body._rro) { body._rro = new ResizeObserver(() => fitRackSteps(body)); body._rro.observe(body); }
+  fitRackSteps(body);
   for (const ch of d.channels) {
     if (ch.type === "audio") continue;
     const cell = p.data[ch.id] || { steps: [], notes: [] };
@@ -390,9 +402,11 @@ async function importToRack(files) {
 }
 function addChannelMenu() {
   const fams = {};
-  for (const [k, v] of Object.entries(INSTRUMENTS)) if (k !== "sampler") (fams[v.family || "Synths"] = fams[v.family || "Synths"] || []).push([k, v]);
+  for (const [k, v] of Object.entries(INSTRUMENTS)) if (k !== "sampler" && k !== "real") (fams[v.family || "Synths"] = fams[v.family || "Synths"] || []).push([k, v]);
   return [
     { label: "Plugin library…", key: "F8", on: openLibrary },
+    { header: "Real instruments (recorded)" },
+    ...[...new Set(REAL_DATA.map((r) => r.family))].map((f) => ({ label: f, sub: REAL_DATA.filter((r) => r.family === f).map((r) => ({ label: r.label, on: () => addChannel({ type: "synth", synth: "real", preset: r.label, name: r.label }) })) })),
     ...Object.entries(fams).flatMap(([fam, list]) => [{ header: fam }, ...list.map(([k, v]) => ({ label: v.label, sub: Object.keys(v.cls.PRESETS).map((pr) => ({ label: pr, on: () => addChannel({ type: "synth", synth: k, preset: pr, name: pr }) })) }))]),
     { header: "Samples" },
     { label: "Sampler (empty)", on: () => addChannel({ type: "sampler", sample: "", name: "Sampler" }) },
@@ -595,14 +609,15 @@ function drawPlaylist(resize) {
     drawClip(g, c, x, y, w, hh);
   }
   // playhead
-  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; g.fillStyle = TH.text; g.fillRect(Math.round(px), rh, 2, M.vh); }
+  const php = d.mode === "song" ? E.position() : S.songPos || 0;
+  { const px = hw + php * ppb - sx; g.globalAlpha = d.mode === "song" ? 1 : 0.35; g.fillStyle = TH.text; g.fillRect(Math.round(px), rh, 2, M.vh); g.globalAlpha = 1; }
   g.restore();
   // ruler
   g.fillStyle = TH.ruler; g.fillRect(hw, 0, M.vw, rh);
   g.fillStyle = TH.gridLine; g.fillRect(hw, rh - 1, M.vw, 1);
   g.font = "11px JetBrains Mono, monospace";
   for (let b = Math.floor(b0 / sg) * sg; b <= b1; b += sg) { const x = hw + b * ppb - sx; if (x < hw - 2) continue; const bar = b / sg + 1; if (ppb * sg < 40 && bar % 4 !== 1) continue; g.fillStyle = TH.muted; g.fillText(String(bar), x + 3, 15); g.fillRect(Math.round(x), 16, 1, rh - 16); }
-  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; if (px >= hw) { g.fillStyle = TH.accent; g.beginPath(); g.moveTo(px - 5, 4); g.lineTo(px + 6, 4); g.lineTo(px + 0.5, 12); g.fill(); } }
+  { const px = hw + php * ppb - sx; if (px >= hw) { g.globalAlpha = d.mode === "song" ? 1 : 0.4; g.fillStyle = TH.accent; g.beginPath(); g.moveTo(px - 5, 4); g.lineTo(px + 6, 4); g.lineTo(px + 0.5, 12); g.fill(); g.globalAlpha = 1; } }
   // track headers
   g.save(); g.beginPath(); g.rect(0, rh, hw, M.vh - rh); g.clip();
   d.playlist.tracks.forEach((t, i) => {
@@ -670,12 +685,18 @@ function plPos(e) {
   }
   return { vx, vy, beat, track, inHead, inRuler, clip, edge };
 }
+/* keep the playhead in view while the song plays (page-flip, like FL) */
+function plFollow(b) {
+  if (!PL.scroller || PL.drag) return;
+  const x = PL.hw + b * PL.ppb, sx = PL.scroller.scrollLeft, vw = PL.area.clientWidth;
+  if (x > sx + vw - 30 || x < sx + PL.hw) PL.scroller.scrollLeft = Math.max(0, x - PL.hw - 40);
+}
 function plSnap() { return S.snap === 0 ? 0 : Math.max(S.snap, PL.ppb < 10 ? sig(S.d) : PL.ppb < 30 ? 1 : S.snap); }
 function plDown(e) {
   const p = plPos(e), d = S.d;
   if (p.inRuler && !p.inHead) {
     if (d.mode !== "song") edit((dd) => (dd.mode = "song"));
-    const seek = (ev) => { const q = plPos(ev); E.seek(Math.max(0, snapTo(q.beat, 1))); };
+    const seek = (ev) => { const q = plPos(ev); const b = Math.max(0, ev.shiftKey ? q.beat : snapTo(q.beat, plSnap() || 1)); S.songPos = b; E.seek(b); drawPlaylist(); };
     seek(e);
     const up = () => { window.removeEventListener("pointermove", seek); window.removeEventListener("pointerup", up); };
     window.addEventListener("pointermove", seek); window.addEventListener("pointerup", up);
@@ -842,7 +863,7 @@ function renderPiano(body) {
   lenSel.addEventListener("change", () => (PR.len = +lenSel.value));
   w.tools.append(chSel, tool("draw", "Draw", "P"), tool("del", "Delete", "D"), lenSel,
     h("button", { class: "tbtn sm", "data-hint": "Quantize selected notes (or all) to the snap", onclick: quantizeNotes }, "Quantize"),
-    h("button", { class: "tbtn sm", "data-hint": "Remove every note of this channel in this pattern", onclick: () => editNotes(() => []) }, "Clear"));
+    h("button", { class: "tbtn sm", "data-hint": "Remove every note of this channel in this pattern", onclick: () => editNotes(() => []) }, "Clear"), ...loopRecButtons("piano"));
   if (!body.dataset.built) {
     body.dataset.built = "1";
     body.classList.add("pr");
@@ -1221,6 +1242,7 @@ function renderChannel(body, id) {
     h("button", { class: "tbtn sm", "data-hint": "Save these settings as your own preset", onclick: async () => { const n = await ask("Save preset as", ch.name); if (n) { saveUserPreset(type, n, resolveParams(type, ch.preset, ch.params)); WM.render("ch:" + id); toast("Preset saved."); } } }, "Save"));
   if (I.skin) body.append(h("div", { class: "nameplate" }, glyphSvg(I.glyph || "note", "currentColor", 26), h("div", { class: "col", style: { gap: "1px" } }, h("b", {}, I.label), h("small", {}, I.about)), h("span", { class: "spacer" }), h("span", { class: "fam" }, I.family || "")));
   body.append(bar);
+  if (type === "real") body.append(realPanel(ch, id));
   const viz = instViz(type, id);
   const top = h("div", { class: "vizrow" + (viz ? " skinned" : "") }, viz || scope);
   if (viz) top.append(scope);

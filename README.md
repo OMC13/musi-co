@@ -48,8 +48,17 @@ The first start downloads Python once; Musi-Co then offers to add its audio comp
   <img src="docs/piano.png" width="49%" alt="Piano roll">
 </p>
 
-### 🥁 Drum pad (F3)
-A 4×4 pad grid next to the piano roll. Each pad plays any channel or a sample you drop on it, with its own note, color, velocity and **keyboard key** (1–4, Q–R, A–F, Z–V by default). Load a whole kit from a pack in one click, and record the pads straight into the pattern.
+### 🎻 Real instruments (recorded, free)
+**32 sampled instruments** recorded from real players: solo violin, violin/viola/cello sections, contrabass, harps, flute, clarinet, oboe, bassoon, **tenor and soprano saxophone**, harmonica, trumpet, horn, trombone, tuba, **clean, jazz and distorted electric guitar**, Steinway grand and upright piano, vibraphone, marimba, dan tranh, **darbuka, bendir (frame drum)**, congas and orchestral percussion. Each downloads once (a few MB) the first time you play it, then works offline. Open them from the F8 picker or **Tools › Sound library**.
+
+The **Sound library** also searches **Freesound** (free API key) for thousands of CC0 recordings, such as mezwed, zokra, gasba and oud, and drops them into a sampler with one click.
+
+<p align="center"><img src="docs/soundlib.png" width="80%" alt="Sound library with real instruments"></p>
+
+### 🥁 Drum pad (F3) and loop recording
+A 4×4 grid of square pads that keep their shape at any window size. Each pad plays any channel or a sample you drop on it, with its own note, color, velocity and **keyboard key** (1–4, Q–R, A–F, Z–V by default). Load a whole kit from a pack in one click.
+
+**Loop record** (drum pad and piano roll): arm it, and the first pad or note you hit starts a fresh pattern; recording stops by itself when the loop (1, 2, 4 or 8 bars) ends, and the take is saved as its own pattern. Pressing **Record** asks what you want to record, like FL Studio: audio, notes, drums, or notes into the current pattern.
 
 <p align="center">
   <img src="docs/drumpad.png" width="49%" alt="Drum pad with pad settings">
@@ -97,7 +106,7 @@ Every instrument has presets, a live visual and a playable keyboard.
 </p>
 
 ### 🧰 Plugin picker (F8)
-Like FL Studio: every generator and effect appears as a small picture of its own interface, with categories along the bottom. **Click to preview** the sound in a window with a keyboard and its presets; add it by dragging onto the channel rack or a mixer slot, or with right-click. Presets in the browser preview the same way.
+Like FL Studio: a full-screen library of every generator and effect, grouped by category, with search. **Click to preview** the sound in a window with a keyboard and its presets; add it by dragging onto the channel rack or a mixer slot, or with right-click. Presets in the browser preview the same way.
 
 ### 🥁 12 sample packs
 | Pack | What's in it |
@@ -197,6 +206,8 @@ installer/           NSIS installer and the Musi-Co.exe launcher
 ```
 
 ## Credits
+Real instrument samples (CC0, public domain): [VSCO 2 Community Edition](https://github.com/sgossner/VSCO-2-CE) and [VCSL](https://github.com/sgossner/VCSL) by Versilian Studios, and [FreePats](https://freepats.zenvoid.org/) FSBS electric guitars. Freesound sounds keep their own licenses; Musi-Co writes the credits to `sounds/freesound/CREDITS.txt`.
+
 VST3 hosting: [pedalboard](https://github.com/spotify/pedalboard) (GPL-3.0). Mastering: [matchering](https://github.com/sergree/matchering). Loudness: [pyloudnorm](https://github.com/csteinmetz1/pyloudnorm). Audio I/O: [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) / PortAudio. Music generation: [ACE-Step 1.5](https://github.com/ace-step/ACE-Step). Window: [pywebview](https://github.com/r0x0r/pywebview). Environments: [uv](https://github.com/astral-sh/uv).
 
 FL Studio is a trademark of Image-Line. Musi-Co follows a similar workflow and shortcuts but is not affiliated with Image-Line.
