@@ -16,7 +16,7 @@ import importlib
 import importlib.util
 import subprocess
 
-from . import __version__, jobs, project as P
+from . import __version__, jobs, project as P, songfile
 from .paths import DOWNLOADS, INSTALL_DIR, PLUGINS, SR, WEB_DIR, find_uv, load_settings, update_settings
 
 AUDIO_MODULES = ("numpy", "pedalboard", "soundfile", "sounddevice", "pyloudnorm", "matchering", "huggingface_hub", "mcp")
@@ -60,11 +60,19 @@ class S:
     catalog: dict = {}
     renders: dict[str, dict] = {}   # render requests for the window (from MCP)
     plugin_scan = False              # the start-up plugin check is still running
+    start_file: str | None = None    # a .musico file Musi-Co was opened with
 
 
 def store() -> P.Store:
     if S.store is None:
-        S.store = P.Store.open_last_or_new()
+        if S.start_file:
+            try:
+                S.store = P.Store.open(songfile.open_path(Path(S.start_file)))
+            except Exception as e:
+                print("open song file:", e, flush=True)
+            S.start_file = None
+        if S.store is None:
+            S.store = P.Store.open_last_or_new()
     return S.store
 
 
@@ -126,10 +134,103 @@ def put_project(body: dict = Body(...)):
     return {"version": v}
 
 
+def _save_all():
+    """Save the song, and write its .musico file too if it has one. Returns the file, or None."""
+    st = store()
+    st.save()
+    try:
+        return songfile.save_linked(st)
+    except OSError as e:
+        raise HTTPException(500, f"Saved in Musi-Co, but the file could not be written: {e}")
+
+
 @app.post("/api/project/save")
 def project_save():
-    store().save()
-    return ok(saved_at=store().saved_at)
+    f = _save_all()
+    return ok(saved_at=store().saved_at, file=str(f) if f else None)
+
+
+def _file_dialog(save: bool, name: str = ""):
+    import webview
+    FD = getattr(webview, "FileDialog", None)
+    kind = (FD.SAVE if save else FD.OPEN) if FD else (webview.SAVE_DIALOG if save else webview.OPEN_DIALOG)
+    kw = {"file_types": ("Musi-Co song (*.musico)", "All files (*.*)")}
+    if save:
+        kw["save_filename"] = name
+    res = webview.windows[0].create_file_dialog(kind, **kw)
+    if not res:
+        return None
+    return res if isinstance(res, str) else res[0]
+
+
+@app.get("/api/project/file")
+def project_file():
+    f = songfile.linked(store().data["id"])
+    return {"path": str(f) if f else None, "name": f.name if f else None}
+
+
+@app.post("/api/project/save-as")
+def project_save_as(body: dict = Body(default={})):
+    """Save the song as a .musico file (asks where, unless a path is given). From then on, Save writes that file too."""
+    path = body.get("path")
+    if not path:
+        try:
+            path = _file_dialog(True, f"{store().data.get('name') or 'Song'}{songfile.EXT}")
+        except Exception as e:
+            raise HTTPException(400, f"No file window here ({e}). Give a path instead.")
+        if not path:
+            return ok(cancelled=True)
+    st = store()
+    st.save()
+    out = songfile.write(st.folder, st.data, Path(path))
+    songfile.link(st.data["id"], out)
+    return ok(path=str(out), name=out.name, saved_at=st.saved_at)
+
+
+@app.post("/api/project/pick-file")
+def project_pick_file():
+    """Ask which .musico file to open, without opening it yet."""
+    try:
+        path = _file_dialog(False)
+    except Exception as e:
+        raise HTTPException(400, f"No file window here ({e}).")
+    return {"path": path or None}
+
+
+@app.post("/api/project/open-file")
+def project_open_file(body: dict = Body(default={})):
+    """Open a .musico file (asks which, unless a path is given)."""
+    path = body.get("path")
+    if not path:
+        try:
+            path = _file_dialog(False)
+        except Exception as e:
+            raise HTTPException(400, f"No file window here ({e}). Give a path instead.")
+        if not path:
+            return ok(cancelled=True)
+    try:
+        pid = songfile.open_path(Path(path))
+    except songfile.SongFileError as e:
+        raise HTTPException(400, str(e))
+    _stop_live()
+    S.store = P.Store.open(pid)
+    return {"version": S.store.version, "name": S.store.data.get("name"), "path": str(path)}
+
+
+@app.post("/api/app/open-request")
+def app_open_request(body: dict = Body(...)):
+    """A second Musi-Co was started with a song file: show this window and let the page open it (it asks about unsaved changes)."""
+    path = str(body.get("path") or "")
+    win = getattr(S, "window", None)
+    if win is None:
+        return project_open_file({"path": path})
+    try:
+        win.restore()
+        win.show()
+    except Exception:
+        pass
+    threading.Thread(target=lambda: win.evaluate_js(f"window.musicoOpenFile && window.musicoOpenFile({json.dumps(path)})"), daemon=True).start()
+    return ok()
 
 
 @app.post("/api/project/recover")
@@ -152,7 +253,10 @@ def app_close(body: dict = Body(default={})):
         S.close_prompt_at = None
         return ok()
     if act == "save":
-        store().save()
+        try:
+            _save_all()
+        except HTTPException as e:
+            print("save on close:", e.detail, flush=True)
     elif act == "discard":
         store().discard()
     S.allow_close = True
@@ -170,6 +274,7 @@ def _autosave_loop():
             st = S.store
             if mins > 0 and st is not None and st.dirty and time.time() - st.saved_at >= mins * 60:
                 st.save()
+                songfile.save_linked(st)
         except Exception as e:
             print("autosave:", e, flush=True)
 

@@ -179,6 +179,8 @@ async function openSongs() {
     const name = h("input", { value: "New song", "aria-label": "Song name" });
     const tempo = h("input", { type: "number", value: 130, min: 20, max: 999, style: { width: "80px" }, "aria-label": "Tempo" });
     b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "New song")), name, tempo, h("button", { class: "btn primary", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/new", { name: name.value, bpm: +tempo.value }); WM.close("songs"); await pull(true); WM.closeTransient(); } }, "Create")));
+    b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "Song file"), h("small", {}, "A .musico file holds the song and all its sounds.")),
+      h("button", { class: "btn", onclick: () => openSongFile() }, "Open a .musico file…"), h("button", { class: "btn", onclick: saveSongFile }, "Save this song as .musico…")));
     for (const p of list) b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, p.name), h("small", {}, `${p.bpm} BPM · ${p.channels} channels · ${new Date(p.modified * 1000).toLocaleString()}`)),
       p.id === S.d.id ? h("span", { class: "badge" }, "Open") : h("button", { class: "btn", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/open", { id: p.id }); WM.close("songs"); WM.closeTransient(); await pull(true); } }, "Open")));
   } });
@@ -390,7 +392,7 @@ const SHORTCUTS = [
   ["F5", "Playlist"], ["F6", "Channel rack"], ["F7", "Piano roll"], ["F8", "Plugin library"], ["F9", "Mixer"], ["Alt+F8", "Browser"], ["Shift+F4", "Patterns"], ["F10", "Settings"], ["F11", "AI Co-pilot"], ["F1", "Shortcuts"],
   ["Channel rack: Del", "Delete the selected channels"], ["Channel rack: Ctrl+A", "Select every channel"], ["Channel rack: drag on empty space", "Select several channels"], ["Alt+↑ / Alt+↓", "Move the selected channel"],
   ["Playlist: Ctrl+B", "Duplicate the selected clip"], ["Right-click", "Options everywhere · right-drag deletes clips and notes"], ["Window title: right-click", "Snap the window to half the screen"], ["Alt+drag a window", "Move it without edge snapping"],
-  ["Numpad + / −", "Next / previous pattern"], ["Ctrl+S", "Save"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["Ctrl+R", "Export WAV"], ["Ctrl+Shift+R", "Master and export"], ["Ctrl+O", "Songs"],
+  ["Numpad + / −", "Next / previous pattern"], ["Ctrl+S", "Save"], ["Ctrl+Z / Ctrl+Y", "Undo / redo"], ["Ctrl+R", "Export WAV"], ["Ctrl+Shift+R", "Master and export"], ["Ctrl+O", "Songs"], ["Ctrl+Shift+O", "Open a .musico file"], ["Ctrl+Shift+S", "Save as .musico file"],
   ["Esc", "Close the focused window"], ["P / D / B / T", "Draw / delete / paint / mute tool (typing keyboard off)"],
   ["Piano roll: Ctrl+A, Ctrl+C, Ctrl+V", "Select all, copy, paste"], ["Piano roll: Del, ↑ ↓ (Shift = octave), ← →", "Delete, transpose, move"], ["Piano roll: Ctrl+drag", "Box select"], ["Piano roll / playlist: Shift+drag", "Duplicate"],
   ["Double-click a knob", "Reset"], ["Right-click a knob", "Reset or type a value"], ["Shift+drag a knob", "Fine adjust"],

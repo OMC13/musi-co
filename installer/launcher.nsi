@@ -3,6 +3,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 Name "Musi-Co"
 Caption "Musi-Co - first start"
 OutFile "..\build\Musi-Co.exe"
@@ -10,10 +11,10 @@ Icon "..\app\musico\assets\musico.ico"
 RequestExecutionLevel user
 ShowInstDetails show
 BrandingText "Musi-Co 0.2"
-VIProductVersion "0.6.1.0"
+VIProductVersion "0.6.2.0"
 VIAddVersionKey "ProductName" "Musi-Co"
 VIAddVersionKey "FileDescription" "Musi-Co music studio"
-VIAddVersionKey "FileVersion" "0.6.1"
+VIAddVersionKey "FileVersion" "0.6.2"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define MUI_ICON "..\app\musico\assets\musico.ico"
 !define MUI_PAGE_HEADER_TEXT "Preparing Musi-Co"
@@ -25,12 +26,16 @@ VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Var ARGS
+
 Function .onInit
+  ; a .musico file opened from Explorer arrives as an argument: pass it on to Musi-Co
+  ${GetParameters} $ARGS
   ${If} ${FileExists} "$EXEDIR\.venv\pyvenv.cfg"
   ${AndIf} ${FileExists} "$EXEDIR\.venv\Scripts\pythonw.exe"
   ${AndIf} ${FileExists} "$EXEDIR\.venv\Lib\site-packages\uvicorn\__init__.py"
     SetOutPath "$EXEDIR"
-    Exec '"$EXEDIR\.venv\Scripts\pythonw.exe" -m musico.app'
+    Exec '"$EXEDIR\.venv\Scripts\pythonw.exe" -m musico.app $ARGS'
     Abort
   ${EndIf}
 FunctionEnd
@@ -62,6 +67,6 @@ Section
     Abort
   ${EndIf}
   DetailPrint "Starting Musi-Co..."
-  Exec '"$EXEDIR\.venv\Scripts\pythonw.exe" -m musico.app'
+  Exec '"$EXEDIR\.venv\Scripts\pythonw.exe" -m musico.app $ARGS'
   SetAutoClose true
 SectionEnd

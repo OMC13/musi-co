@@ -64,7 +64,35 @@ def set_window_icon(win):
         print("icon:", e)
 
 
+def song_file_arg() -> str | None:
+    """The .musico file Musi-Co was opened with (double-click in Explorer, or `musico.app song.musico`)."""
+    for a in sys.argv[1:]:
+        if a.lower().endswith(".musico") and os.path.isfile(a):
+            return os.path.abspath(a)
+    return None
+
+
+def hand_to_running(path: str) -> bool:
+    """If Musi-Co is already open, ask it to open the file and say so; this second start then just ends."""
+    try:
+        import json
+        import urllib.request
+        port = int(PORT_FILE.read_text().strip())
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/ping", timeout=1.5) as r:
+            if json.loads(r.read()).get("app") != "Musi-Co":
+                return False
+        req = urllib.request.Request(f"http://127.0.0.1:{port}/api/app/open-request", data=json.dumps({"path": path}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5):
+            return True
+    except Exception:
+        return False
+
+
 def main():
+    song = song_file_arg()
+    if song and hand_to_running(song):
+        return
     if sys.stdout is None or "pythonw" in sys.executable.lower():
         log = open(LOGS / "musico.log", "a", buffering=1, encoding="utf-8")
         sys.stdout = sys.stderr = log
@@ -72,6 +100,10 @@ def main():
     print("---", time.ctime(), "Musi-Co", __version__, "Python", sys.version.split()[0], flush=True)
     import uvicorn
     from .server import app
+    if song:
+        from . import server as srv0
+        srv0.S.start_file = song
+        print("opening song file", song, flush=True)
 
     port = free_port(DEFAULT_PORT)
     PORT_FILE.write_text(str(port))

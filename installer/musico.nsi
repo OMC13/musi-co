@@ -4,7 +4,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Musi-Co"
-!define VERSION "0.6.1"
+!define VERSION "0.6.2"
 !define PUBLISHER "Musi-Co contributors"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musi-Co"
 
@@ -64,6 +64,14 @@ Section "Musi-Co" SecMain
   CreateShortcut "$SMPROGRAMS\Musi-Co\Uninstall Musi-Co.lnk" "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\Musi-Co.lnk" "$INSTDIR\Musi-Co.exe" "" "$INSTDIR\Musi-Co.exe" 0
 
+  ; .musico song files open in Musi-Co and show their own icon (for this Windows user only)
+  WriteRegStr HKCU "Software\Classes\.musico" "" "MusiCo.Song"
+  WriteRegStr HKCU "Software\Classes\.musico" "Content Type" "application/x-musico"
+  WriteRegStr HKCU "Software\Classes\MusiCo.Song" "" "Musi-Co song"
+  WriteRegStr HKCU "Software\Classes\MusiCo.Song\DefaultIcon" "" "$INSTDIR\musico\assets\musico-file.ico"
+  WriteRegStr HKCU "Software\Classes\MusiCo.Song\shell\open\command" "" '"$INSTDIR\Musi-Co.exe" "%1"'
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+
   WriteRegStr HKCU "Software\Musi-Co" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKCU "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
@@ -100,4 +108,10 @@ Section "Uninstall"
   Delete "$DESKTOP\Musi-Co.lnk"
   DeleteRegKey HKCU "${UNINSTKEY}"
   DeleteRegKey HKCU "Software\Musi-Co"
+  ReadRegStr $0 HKCU "Software\Classes\.musico" ""
+  ${If} $0 == "MusiCo.Song"
+    DeleteRegKey HKCU "Software\Classes\.musico"
+  ${EndIf}
+  DeleteRegKey HKCU "Software\Classes\MusiCo.Song"
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd

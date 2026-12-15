@@ -6,7 +6,7 @@ function choose(title, text, buttons) {
   return new Promise((res) => {
     const done = (v) => { bg.remove(); document.removeEventListener("keydown", key, true); res(v); };
     const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); done(null); } };
-    const bg = h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, title), text ? h("p", { class: "muted" }, text) : null,
+    const bg = h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, title), text ? (text instanceof Node ? text : h("p", { class: "muted" }, text)) : null,
       h("div", { class: "row end" }, ...buttons.map((b) => h("button", { class: "btn " + (b.cls || ""), onclick: () => done(b.value) }, b.label)))));
     document.body.append(bg);
     document.addEventListener("keydown", key, true);
@@ -15,10 +15,34 @@ function choose(title, text, buttons) {
 }
 async function saveProject(silent) {
   await flush();
-  await api("POST", "/api/project/save");
-  S.unsaved = false; UI.renderTitle();
-  if (!silent) toast("Saved.");
+  const r = await api("POST", "/api/project/save");
+  S.unsaved = false; S.songFile = r.file || S.songFile; UI.renderTitle();
+  if (!silent) toast(r.file ? `Saved to ${r.file.split(/[\\/]/).pop()}.` : "Saved.");
 }
+/* .musico song files: one file with the song and every sound it uses, to keep, move or share */
+async function saveSongFile() {
+  await flush();
+  let r;
+  try { r = await api("POST", "/api/project/save-as"); } catch (e) { return toast(e.message, true); }
+  if (r.cancelled) return;
+  S.unsaved = false; S.songFile = r.path; UI.renderTitle();
+  toast(`Saved as ${r.name}. Ctrl+S now updates this file too.`);
+}
+async function openSongFile(path) {
+  if (!path) {
+    try { path = (await api("POST", "/api/project/pick-file")).path; } catch (e) { return toast(e.message, true); }
+    if (!path) return;
+  }
+  if (!(await confirmUnsaved())) return;
+  E.stop(); await flush();
+  let r;
+  try { r = await api("POST", "/api/project/open-file", { path }); } catch (e) { return toast(e.message, true); }
+  WM.close("songs"); WM.closeTransient(); await pull(true);
+  S.songFile = r.path; UI.renderTitle();
+  toast(`Opened ${String(r.path).split(/[\\/]/).pop()}.`);
+}
+/* the desktop window calls this when a .musico file is opened while Musi-Co is already running */
+window.musicoOpenFile = (path) => openSongFile(path);
 async function songIsDirty() { await flush(); const st = await api("GET", `/api/state?since=${S.ver}`); S.unsaved = !!st.dirty; return S.unsaved; }
 /* before opening another song: ask about unsaved changes. Returns false when the person cancels. */
 async function confirmUnsaved() {
@@ -58,7 +82,9 @@ const Mic = {
     if (this.stream && this.deviceId === deviceId) return;
     this.close();
     const ctx = E.ctx; E.resume();
-    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } });
+    // ask for the shortest input buffer and the engine's own rate, so the sound isn't converted on the way in
+    this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2,
+      latency: { ideal: 0 }, sampleRate: { ideal: ctx.sampleRate } } });
     this.deviceId = deviceId;
     this.src = ctx.createMediaStreamSource(this.stream);
     this.gain = ctx.createGain(); this.gain.gain.value = cfg.inGain;

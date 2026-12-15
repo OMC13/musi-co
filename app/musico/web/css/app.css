@@ -586,3 +586,8 @@ canvas.lmeter.vl-meter{width:150px;height:14px;border-radius:7px}
 .vl-glow{width:100%;height:26px}
 .wbody.narrow .vl-pads,.vl.narrow .vl-pads{grid-template-columns:repeat(2,1fr)}
 @media (max-width:760px){.vl-stage{grid-template-columns:1fr}.vl-pads{grid-template-columns:repeat(2,1fr)}}
+.vl-lat{background:#ffffff0d;border:1px solid #ffffff1a;color:var(--muted,#aab);border-radius:12px;padding:3px 10px;font-size:12px;cursor:pointer;white-space:nowrap}
+.vl-lat.slow{color:#E8B04B;border-color:#E8B04B55}
+.vl-takes{font-size:11px}
+.vl-acc{flex:1 1 220px;font-size:12px}
+.vl-help ul{margin:8px 0 0 18px;padding:0;display:flex;flex-direction:column;gap:6px;font-size:13px}

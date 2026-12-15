@@ -49,6 +49,7 @@ function adopt(project, version) {
 async function pull(force) {
   const st = await api("GET", "/api/state");
   if (force || (!S.dirty && st.version !== S.ver)) adopt(st.project, st.version);
+  if (force) api("GET", "/api/project/file").then((f) => { S.songFile = f.path; UI.renderTitle(); }).catch(() => {});
   return st;
 }
 async function poll() {
@@ -111,7 +112,7 @@ function toggleMode() {
 
 /* ------------------------------------------------------------------ toolbar */
 const UI = {
-  renderTitle() { const el = $("#songName"); if (el && S.d) { el.textContent = S.d.name + (S.unsaved ? " •" : ""); el.title = S.unsaved ? "Not saved yet (Ctrl+S)" : "Saved"; } },
+  renderTitle() { const el = $("#songName"); if (el && S.d) { el.textContent = S.d.name + (S.unsaved ? " •" : ""); el.title = (S.unsaved ? "Not saved yet (Ctrl+S)" : "Saved") + (S.songFile ? `\nFile: ${S.songFile}` : ""); } },
   hint(t) { const el = $("#hint"); if (el) el.textContent = t || ""; },
   status(t) { const el = $("#status"); if (el) { el.textContent = t || ""; el.classList.toggle("busy", !!t); } },
   renderMcp() { const n = S.agents.length; $("#mcpPill").classList.toggle("live", n > 0); $("#mcpText").textContent = n ? `MCP · ${n}` : "MCP"; },
@@ -138,7 +139,7 @@ const UI = {
 function buildToolbar() {
   const tb = $("#mainbar");
   const menus = {
-    FILE: () => [{ label: "New song…", key: "Ctrl+N", on: openSongs }, { label: "Open song…", key: "Ctrl+O", on: openSongs }, { label: "Save", key: "Ctrl+S", on: save }, { label: "Auto-save", sub: [[0, "Off"], [1, "Every minute"], [2, "Every 2 minutes"], [5, "Every 5 minutes"], [10, "Every 10 minutes"]].map(([m, l]) => ({ label: l, checked: (S.autosave || 0) === m, on: () => setAutosave(m) })) },
+    FILE: () => [{ label: "New song…", key: "Ctrl+N", on: openSongs }, { label: "Open song…", key: "Ctrl+O", on: openSongs }, { label: "Open song file (.musico)…", key: "Ctrl+Shift+O", on: () => openSongFile() }, { label: "Save", key: "Ctrl+S", on: save }, { label: "Save as .musico file…", key: "Ctrl+Shift+S", on: saveSongFile }, { label: "Auto-save", sub: [[0, "Off"], [1, "Every minute"], [2, "Every 2 minutes"], [5, "Every 5 minutes"], [10, "Every 10 minutes"]].map(([m, l]) => ({ label: l, checked: (S.autosave || 0) === m, on: () => setAutosave(m) })) },
       { label: "Rename song…", on: async () => { const n = await ask("Song name", S.d.name); if (n) edit((d) => (d.name = n)); } }, "-",
       { label: "Import audio file…", on: async () => { const fs = await pickFile("audio/*", true); for (const f of fs) { const fd = new FormData(); fd.append("file", f); const r = await api("POST", "/api/media/upload", null, fd); await addAudioClip(r.src, r.name, 0, firstFreeTrack()); } openPlaylist(); } },
       { label: "Export WAV…", key: "Ctrl+R", on: openExport }, { label: "Master and export", key: "Ctrl+Shift+R", on: () => exportSong({ master: true }) }, "-",
@@ -253,10 +254,11 @@ function onKeyDown(e) {
   if (t.matches && t.matches("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") t.blur(); return; }
   const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
   if (ctrl) {
-    if (k === "s") { e.preventDefault(); save(); }
+    if (k === "s") { e.preventDefault(); e.shiftKey ? saveSongFile() : save(); }
     else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
     else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
     else if (k === "r") { e.preventDefault(); e.shiftKey ? exportSong({ master: true }) : openExport(); }
+    else if (k === "o" && e.shiftKey) { e.preventDefault(); openSongFile(); }
     else if (k === "o" || k === "n") { e.preventDefault(); openSongs(); }
     else if (k === "t") { e.preventDefault(); toggleTyping(); }
     else if (k === "a" && WM.focused === "rack") { e.preventDefault(); S.selChs = new Set(S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id)); WM.render("rack"); }
@@ -372,6 +374,7 @@ async function boot() {
   await E.init();
   const st = await api("GET", "/api/state");
   adopt(st.project, st.version);
+  api("GET", "/api/project/file").then((f) => { S.songFile = f.path; UI.renderTitle(); }).catch(() => {});
   try { S.components = await api("GET", "/api/components"); } catch (e) { S.components = { full: true }; }
   await loadPlugins();
   await Browser.load();

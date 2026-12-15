@@ -1,3 +1,20 @@
+## Musi-Co 0.6.2
+
+### New
+- **.musico song files**: File > *Save as .musico file…* (**Ctrl+Shift+S**) saves the whole song in one file, with its recordings, your own samples and plugin settings, so it opens the same on another computer. After that, **Ctrl+S** updates the file too. Open one with File > *Open song file (.musico)…* (**Ctrl+Shift+O**), from the Songs window, or by double-clicking it in Windows. Song files have their own icon.
+- **Voice Live, two sounds at once**: make a kick and a hat (or a kick and a snare) together and both pads play. Turn it off with *Two sounds at once*. It needs both sounds trained.
+- **Voice Live delay meter**: the top bar shows the estimated delay from your mic to your ears. Click it for what lowers it.
+
+### Changed
+- **Beatbox is much less sensitive**: it learns the noise of your room, ignores breaths, coughs and sounds that match none of your trained sounds, and once trained it ignores sounds much softer than your takes. The default sensitivity is lower.
+- **Training takes 12 takes** per sound, and you can add 12 more at a time (up to 40). Each pad shows how many takes it has, and Voice Live tells you how well it can tell your sounds apart and which two it mixes up most. Training from 0.6.1 is not kept: train your sounds again.
+- **Better sound recognition**: kick, snare, hat and open hat are told apart by a finer picture of each sound.
+- **Response**: *Accurate* listens 12 ms into each sound, *Fast* listens 6 ms for less delay.
+- **Melody holds one note**: the pitch no longer jumps between notes while you hold one. The new *Note steadiness* slider sets how firmly it holds a note (higher holds better, lower follows fast runs). Octave jumps from the pitch reader are ignored, and quiet room noise no longer plays notes.
+
+### About the delay
+Most of the delay between your voice and what you hear comes from the sound card and its driver, not from Musi-Co. Wired headphones, an audio interface with its own driver, 48 kHz, Windows sound enhancements turned off and the lowest latency in Settings > Audio help most. VST instruments add some delay of their own; Musi-Co's built-in instruments are the fastest.
+
 ## Musi-Co 0.6.1
 
 ### New

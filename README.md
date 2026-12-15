@@ -79,7 +79,7 @@ The **Record audio** window walks you through it: choose the microphone, check t
 ### 🎤 Voice Live (beatbox and hum into instruments, live)
 Press the **microphone button next to the Drum pad** (or **Shift + F3**). As you make a sound, Musi-Co plays it: there is no recording step and no waiting.
 
-- **Beatbox**: each kick, snare, hat and open hat from your mouth fires a drum sound the moment you make it, louder hits play louder. Each pad picks which channel it plays. It works straight away; press **Train** on a pad and make that sound 6 times so it learns *your* sounds (and the open hat).
+- **Beatbox**: each kick, snare, hat and open hat from your mouth fires a drum sound the moment you make it, louder hits play louder. Each pad picks which channel it plays. It works straight away; press **Train** on a pad and make that sound 12 times so it learns *your* sounds (and the open hat); add more takes any time for better accuracy. Two sounds made at once (like a kick and a hat) play both pads.
 - **Melody**: hum, sing or whistle and the selected instrument follows your pitch. It holds a note through vibrato and changes only when you clearly move. Lock it to a **key and scale** (Auto detects the key from what you sing; major, minor, Hijaz, Dorian, pentatonic, blues), turn single notes on or off, or let it keep **only the notes you sang**. Move it up or down an octave.
 - **Chords**: each note you sing plays a chord that fits the key (triad, seventh, power chord or octaves).
 - **Record into pattern** plays the pattern and writes what you perform: beats on the step grid, notes in the piano roll, snapped to 1/16 or 1/8 or kept as you played them.
