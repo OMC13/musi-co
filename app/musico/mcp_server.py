@@ -218,7 +218,8 @@ def set_mixer_track(track: int, name: str | None = None, vol_db: float | None = 
 
 @mcp.tool()
 def add_effect(track: int, type: str | None = None, params: dict | None = None, vst_plugin: str | None = None) -> dict:
-    """Add an effect to a mixer track. Built-in type: eq, comp, reverb, delay, chorus, dist, filter, limiter, ducker, widener
+    """Add an effect to a mixer track. Built-in type: eq, comp, reverb, delay, chorus, dist, filter, limiter, ducker, widener,
+    autotune, pitch, deesser, gate, multiband, phaser, flanger, tremolo, lofi
     (see list_sounds for parameters; ducker uses params.source = the mixer track that triggers it). Or vst_plugin = a VST3 effect name."""
     if vst_plugin:
         p = _find_plugin(vst_plugin)

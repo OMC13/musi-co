@@ -297,6 +297,7 @@ canvas.meter{width:9px;height:150px;flex:none;border-radius:2px;border:1px solid
 .pfield{display:flex;flex-direction:column;gap:3px;align-items:flex-start}
 .pfield.toggle{align-items:center;gap:4px;min-width:56px}
 .vizrow{display:grid;grid-template-columns:1.4fr 1fr;gap:10px;height:110px}
+.vizrow:has(.oscview){grid-template-columns:1.2fr 1.2fr 1fr}
 .scope,.envview,.fxviz{width:100%;height:110px;border-radius:8px;border:1px solid #0A0B0E;box-shadow:inset 0 0 18px #000c;background:#0E1014;display:block}
 .fxviz{height:140px}
 .samplebox{display:flex;flex-direction:column;gap:6px;min-width:0}.samplebox .row{flex-wrap:wrap;gap:6px}.samplebox .envview{height:80px}

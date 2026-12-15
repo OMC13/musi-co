@@ -190,22 +190,41 @@ class Osc3 extends Instrument {
       if (p.lfo_target === "cutoff") lfoG.connect(filt.frequency);
       lfo.start(t); oscs.push(lfo);
     }
+    const mkOsc = (o, ff, detune) => {
+      const osc = ctx.createOscillator();
+      setWave(osc, p[`o${o}_wave`]);
+      if (fromF) { osc.frequency.setValueAtTime(fromF * (ff / f), t); osc.frequency.exponentialRampToValueAtTime(ff, t + p.glide); }
+      else osc.frequency.value = ff;
+      osc.detune.value = detune;
+      if (lfoG && p.lfo_target === "pitch") lfoG.connect(osc.detune);
+      osc.start(t); oscs.push(osc);
+      return osc;
+    };
     for (const o of [1, 2, 3]) {
       const lvl = p[`o${o}_level`];
       if (lvl <= 0) continue;
       const g = ctx.createGain(); g.gain.value = lvl / Math.sqrt(uni);
       g.connect(filt);
+      if (p[`o${o}_wave`] === "noise") { const n = noiseSource(ctx); n.connect(g); n.start(t); oscs.push(n); continue; }
+      const ff = f * Math.pow(2, p[`o${o}_coarse`] / 12);
       for (let u = 0; u < uni; u++) {
-        const osc = ctx.createOscillator();
-        osc.type = p[`o${o}_wave`];
-        const ff = f * Math.pow(2, p[`o${o}_coarse`] / 12);
-        if (fromF) { osc.frequency.setValueAtTime(fromF * Math.pow(2, p[`o${o}_coarse`] / 12), t); osc.frequency.exponentialRampToValueAtTime(ff, t + p.glide); }
-        else osc.frequency.value = ff;
         const spread = uni > 1 ? p.spread * ((u / (uni - 1)) * 2 - 1) : 0;
-        osc.detune.value = p[`o${o}_fine`] + spread;
-        if (lfoG && p.lfo_target === "pitch") lfoG.connect(osc.detune);
-        osc.connect(g); osc.start(t); oscs.push(osc);
+        const osc = mkOsc(o, ff, p[`o${o}_fine`] + spread);
+        // FM: oscillator 2 bends the pitch of oscillator 1 (works even when osc 2's level is 0)
+        if (o === 1 && p.fm > 0 && p.o2_wave !== "noise") {
+          const ff2 = f * Math.pow(2, p.o2_coarse / 12), mod = mkOsc(2, ff2, p.o2_fine + spread), mg = ctx.createGain();
+          mg.gain.setValueAtTime(p.fm * ff * 4, t);
+          if (p.fm_decay > 0) mg.gain.setTargetAtTime(p.fm * ff * 4 * 0.15, t, p.fm_decay / 3);
+          mod.connect(mg).connect(osc.frequency);
+        }
+        osc.connect(g);
       }
+    }
+    if (p.sub > 0) {
+      const g = ctx.createGain(); g.gain.value = p.sub; g.connect(filt);
+      const so = ctx.createOscillator(); so.type = "sine"; so.frequency.value = f / 2;
+      if (fromF) { so.frequency.setValueAtTime(fromF / 2, t); so.frequency.exponentialRampToValueAtTime(f / 2, t + p.glide); }
+      so.connect(g); so.start(t); oscs.push(so);
     }
     let stopped = false;
     const voice = {
@@ -223,14 +242,33 @@ class Osc3 extends Instrument {
     this.track(pitch, voice);
   }
 }
-const WAVES = ["sine", "triangle", "sawtooth", "square"];
+const WAVES = ["sine", "triangle", "sawtooth", "square", "pulse", "thin pulse", "organ", "bell", "noise"];
+const WAVE_LABELS = ["Sine", "Triangle", "Saw", "Square", "Pulse 25%", "Pulse 10%", "Organ", "Bell", "Noise"];
+/* extra wave shapes, built from harmonics once per audio context */
+function periodicWave(ctx, name) {
+  const cache = (ctx.__waves = ctx.__waves || {});
+  if (cache[name]) return cache[name];
+  const N = 64, re = new Float32Array(N), im = new Float32Array(N);
+  if (name === "pulse" || name === "thin pulse") { const w = name === "pulse" ? 0.25 : 0.1; for (let n = 1; n < N; n++) re[n] = (2 * Math.sin(n * Math.PI * w)) / (n * Math.PI); }
+  else if (name === "organ") { for (const [n, a] of [[1, 1], [2, 0.8], [3, 0.6], [4, 0.45], [6, 0.3], [8, 0.25]]) im[n] = a; }
+  else if (name === "bell") { for (const [n, a] of [[1, 1], [2, 0.5], [3, 0.15], [5, 0.35], [7, 0.12], [9, 0.2]]) im[n] = a; }
+  return (cache[name] = ctx.createPeriodicWave(re, im));
+}
+function setWave(osc, name) { if (["sine", "triangle", "sawtooth", "square"].includes(name)) osc.type = name; else osc.setPeriodicWave(periodicWave(osc.context, name)); }
+function noiseSource(ctx) {
+  if (!ctx.__noise) { const b = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), d = b.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; ctx.__noise = b; }
+  const n = ctx.createBufferSource(); n.buffer = ctx.__noise; n.loop = true; n.loopEnd = ctx.__noise.duration; n.playbackRate.value = 1; return n;
+}
 Osc3.DEFS = [
   ...[1, 2, 3].flatMap((o) => [
-    { k: `o${o}_wave`, label: "Shape", kind: "select", opts: WAVES, def: ["sawtooth", "square", "sine"][o - 1], group: `Osc ${o}` },
+    { k: `o${o}_wave`, label: "Shape", kind: "select", opts: WAVES, labels: WAVE_LABELS, def: ["sawtooth", "square", "sine"][o - 1], group: `Osc ${o}` },
     { k: `o${o}_coarse`, label: "Coarse", min: -36, max: 36, step: 1, def: [0, -12, -24][o - 1], unit: "st", group: `Osc ${o}`, bipolar: true },
     { k: `o${o}_fine`, label: "Fine", min: -100, max: 100, step: 1, def: [0, 6, 0][o - 1], unit: "ct", group: `Osc ${o}`, bipolar: true },
     { k: `o${o}_level`, label: "Level", min: 0, max: 1, def: [1, 0.5, 0.3][o - 1], group: `Osc ${o}` },
   ]),
+  { k: "sub", label: "Sub osc", min: 0, max: 1, def: 0, group: "Mix" },
+  { k: "fm", label: "FM 2→1", min: 0, max: 2, def: 0, group: "Mix" },
+  { k: "fm_decay", label: "FM decay", min: 0, max: 3, def: 0, unit: "s", group: "Mix" },
   { k: "unison", label: "Unison", min: 1, max: 7, step: 1, def: 1, group: "Voice" },
   { k: "spread", label: "Spread", min: 0, max: 60, def: 12, unit: "ct", group: "Voice" },
   { k: "octave", label: "Octave", min: -3, max: 3, step: 1, def: 0, group: "Voice", bipolar: true },
@@ -261,6 +299,12 @@ Osc3.PRESETS = {
   "Pluck Lead": { o2_level: 0.3, o3_level: 0, cutoff: 700, f_env: 4, f_decay: 0.18, f_sustain: 0, a_decay: 0.3, a_sustain: 0, a_release: 0.2 },
   "Chip Lead": { o1_wave: "square", o2_level: 0, o3_level: 0, cutoff: 18000, lfo_depth: 0.25, lfo_rate: 6, a_release: 0.05 },
   "Arp Stab": { unison: 3, spread: 18, cutoff: 1500, f_env: 3, f_decay: 0.12, f_sustain: 0.1, a_decay: 0.18, a_sustain: 0.1, a_release: 0.12 },
+  "Pulse Lead": { o1_wave: "pulse", o2_wave: "thin pulse", o2_coarse: 0, o2_fine: 9, o2_level: 0.5, o3_level: 0, cutoff: 5000, lfo_depth: 0.1, lfo_rate: 5.5 },
+  "FM Bell": { o1_wave: "sine", o2_wave: "sine", o2_coarse: 19, o2_level: 0, o3_level: 0, fm: 0.9, fm_decay: 1.2, cutoff: 16000, a_decay: 1.6, a_sustain: 0, a_release: 1.4 },
+  "FM Bass": { o1_wave: "sine", o2_wave: "sine", o2_coarse: 0, o2_level: 0, o3_level: 0, fm: 0.7, fm_decay: 0.25, sub: 0.5, octave: -1, mono: 1, cutoff: 3000 },
+  "Organ": { o1_wave: "organ", o2_wave: "organ", o2_coarse: 12, o2_level: 0.35, o3_level: 0, cutoff: 9000, a_attack: 0.01, a_sustain: 1, a_release: 0.08 },
+  "Reese Bass": { o1_wave: "sawtooth", o2_wave: "sawtooth", o2_coarse: 0, o2_fine: 18, o2_level: 0.8, o3_level: 0, sub: 0.5, unison: 2, spread: 10, cutoff: 700, reso: 3, octave: -1, mono: 1, volume: 0.3 },
+  "Noise Riser": { o1_level: 0, o2_level: 0, o3_wave: "noise", o3_level: 1, volume: 0.7, f_type: "bandpass", cutoff: 400, f_env: 5, f_attack: 3, f_decay: 1, f_sustain: 1, a_attack: 2.5, a_release: 1 },
 };
 
 /* ------------------------------------------------------------------ Musi 808 */
@@ -517,7 +561,7 @@ Organ.PRESETS = {
 
 const INSTRUMENTS = {
   sampler: { label: "Sampler", cls: Sampler, color: "#9BD36A", about: "Plays any audio sample" },
-  osc3: { label: "Musi 3xOsc", cls: Osc3, color: "#FF5A3C", about: "3-oscillator subtractive synth" },
+  osc3: { label: "Musi 3xOsc", cls: Osc3, color: "#FF5A3C", about: "Three oscillators with pulse, organ, bell and noise shapes, a sub oscillator and FM" },
   bass808: { label: "Musi 808", cls: Bass808, color: "#E8B04B", about: "808 bass with glide and drive" },
   keys: { label: "Musi Keys", cls: Keys, color: "#5BC0F8", about: "FM electric piano, bells, mallets" },
   supersaw: { label: "Musi Supersaw", cls: Supersaw, color: "#C98BFF", about: "Detuned saw leads, pads, strings" },
@@ -747,6 +791,193 @@ class Widener extends Effect {
 }
 Widener.DEFS = [{ k: "width", label: "Width", min: 0, max: 2, def: 1.4 }];
 
+/* ---- vocal tools */
+const NOTE_LABELS = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+class Autotune extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    this.node = new AudioWorkletNode(ctx, "autotune", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], processorOptions: { scale: p.scale } });
+    this.node.port.onmessage = (e) => { this.heard = e.data; this.heardAt = performance.now(); };
+    this.input.connect(this.node).connect(this.output);
+    this.set(p);
+  }
+  set(p) {
+    const old = this.p; this.p = p; const P = (k) => this.node.parameters.get(k);
+    P("key").value = +p.key || 0; P("speed").value = Math.max(0.0005, p.speed / 1000); P("mix").value = p.mix; P("humanize").value = p.humanize;
+    P("correct").value = 1; P("shift").value = p.shift || 0;
+    if (!old || old.scale !== p.scale || !this._sent) { this.node.port.postMessage({ scale: p.scale }); this._sent = true; }
+  }
+  dispose() { super.dispose(); try { this.node.disconnect(); } catch (e) {} }
+}
+Autotune.DEFS = [
+  { k: "key", label: "Key", kind: "select", opts: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], labels: NOTE_LABELS, def: 0 },
+  { k: "scale", label: "Scale", kind: "select", opts: ["major", "minor", "harmonic", "hijaz", "majpenta", "minpenta", "blues", "dorian", "chromatic"], labels: ["Major", "Minor", "Harmonic minor", "Hijaz", "Major pentatonic", "Minor pentatonic", "Blues", "Dorian", "Chromatic (all notes)"], def: "minor" },
+  { k: "speed", label: "Retune speed", min: 0, max: 200, def: 20, unit: "ms" },
+  { k: "humanize", label: "Humanize", min: 0, max: 1, def: 0.2 },
+  { k: "shift", label: "Transpose", min: -12, max: 12, def: 0, step: 1, unit: "st", bipolar: true },
+  { k: "mix", label: "Mix", min: 0, max: 1, def: 1 },
+];
+Autotune.PRESETS = { "Natural": { speed: 60, humanize: 0.5 }, "Hard tune (robot)": { speed: 0, humanize: 0 }, "Pop polish": { speed: 20, humanize: 0.25 } };
+
+class PitchShift extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    this.node = new AudioWorkletNode(ctx, "autotune", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    this.input.connect(this.node).connect(this.output);
+    this.set(p);
+  }
+  set(p) { this.p = p; const P = (k) => this.node.parameters.get(k); P("correct").value = 0; P("shift").value = p.semis + p.fine / 100; P("mix").value = p.mix; P("speed").value = 0.01; }
+  dispose() { super.dispose(); try { this.node.disconnect(); } catch (e) {} }
+}
+PitchShift.DEFS = [
+  { k: "semis", label: "Semitones", min: -12, max: 12, def: 0, step: 1, unit: "st", bipolar: true },
+  { k: "fine", label: "Fine", min: -100, max: 100, def: 0, step: 1, unit: "ct", bipolar: true },
+  { k: "mix", label: "Mix", min: 0, max: 1, def: 1 },
+];
+
+class Gate extends Effect {
+  constructor(ctx, p, env) { super(ctx, p, env); this.node = new AudioWorkletNode(ctx, "gate", { outputChannelCount: [2] }); this.input.connect(this.node).connect(this.output); this.set(p); }
+  set(p) { this.p = p; for (const k of ["threshold", "range", "attack", "hold", "release"]) this.node.parameters.get(k).value = p[k]; }
+  dispose() { super.dispose(); try { this.node.disconnect(); } catch (e) {} }
+}
+Gate.DEFS = [
+  { k: "threshold", label: "Threshold", min: -80, max: 0, def: -45, unit: "dB" },
+  { k: "range", label: "Range", min: 0, max: 80, def: 40, unit: "dB" },
+  { k: "attack", label: "Attack", min: 0.0002, max: 0.05, def: 0.002, unit: "s" },
+  { k: "hold", label: "Hold", min: 0, max: 0.5, def: 0.05, unit: "s" },
+  { k: "release", label: "Release", min: 0.01, max: 1, def: 0.12, unit: "s" },
+];
+
+class DeEsser extends Effect {
+  constructor(ctx, p, env) { super(ctx, p, env); this.node = new AudioWorkletNode(ctx, "deesser", { outputChannelCount: [2] }); this.input.connect(this.node).connect(this.output); this.set(p); }
+  set(p) { this.p = p; for (const k of ["freq", "threshold", "amount"]) this.node.parameters.get(k).value = p[k]; }
+  dispose() { super.dispose(); try { this.node.disconnect(); } catch (e) {} }
+}
+DeEsser.DEFS = [
+  { k: "freq", label: "Frequency", min: 3000, max: 12000, def: 6500, unit: "Hz", log: true },
+  { k: "threshold", label: "Threshold", min: -60, max: 0, def: -30, unit: "dB" },
+  { k: "amount", label: "Max cut", min: 0, max: 24, def: 8, unit: "dB" },
+];
+
+class Lofi extends Effect {
+  constructor(ctx, p, env) { super(ctx, p, env); this.node = new AudioWorkletNode(ctx, "lofi", { outputChannelCount: [2] }); this.input.connect(this.node).connect(this.output); this.set(p); }
+  set(p) { this.p = p; for (const k of ["bits", "rate", "mix"]) this.node.parameters.get(k).value = p[k]; }
+  dispose() { super.dispose(); try { this.node.disconnect(); } catch (e) {} }
+}
+Lofi.DEFS = [
+  { k: "bits", label: "Bits", min: 2, max: 16, def: 8, step: 1 },
+  { k: "rate", label: "Rate", min: 1000, max: 44100, def: 11025, unit: "Hz", log: true },
+  { k: "mix", label: "Mix", min: 0, max: 1, def: 1 },
+];
+
+/* ---- movement */
+class Phaser extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    this.dry = ctx.createGain(); this.wet = ctx.createGain(); this.lfo = ctx.createOscillator(); this.depth = ctx.createGain();
+    this.stages = Array.from({ length: 6 }, () => { const f = ctx.createBiquadFilter(); f.type = "allpass"; f.Q.value = 0.5; return f; });
+    this.fb = ctx.createGain(); this.fbd = ctx.createDelay(0.01); this.fbd.delayTime.value = 0.0005;
+    let n = this.input; for (const f of this.stages) { n.connect(f); n = f; this.depth.connect(f.frequency); }
+    n.connect(this.wet).connect(this.output); n.connect(this.fb).connect(this.fbd).connect(this.stages[0]);
+    this.input.connect(this.dry).connect(this.output);
+    this.lfo.connect(this.depth); this.lfo.start();
+    this.set(p);
+  }
+  set(p) {
+    this.p = p; this.lfo.frequency.value = p.rate; this.depth.gain.value = p.center * p.depth * 0.9;
+    for (const f of this.stages) f.frequency.value = p.center;
+    this.fb.gain.value = p.feedback; this.dry.gain.value = 1 - p.mix * 0.5; this.wet.gain.value = p.mix * 0.5 + 0.0;
+  }
+  dispose() { super.dispose(); try { this.lfo.stop(); } catch (e) {} }
+}
+Phaser.DEFS = [
+  { k: "rate", label: "Rate", min: 0.05, max: 8, def: 0.4, unit: "Hz", log: true },
+  { k: "depth", label: "Depth", min: 0, max: 1, def: 0.7 },
+  { k: "center", label: "Center", min: 200, max: 4000, def: 900, unit: "Hz", log: true },
+  { k: "feedback", label: "Feedback", min: 0, max: 0.85, def: 0.4 },
+  { k: "mix", label: "Mix", min: 0, max: 1, def: 1 },
+];
+
+class Flanger extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    this.dry = ctx.createGain(); this.wet = ctx.createGain(); this.d = ctx.createDelay(0.05); this.fb = ctx.createGain();
+    this.lfo = ctx.createOscillator(); this.depth = ctx.createGain();
+    this.input.connect(this.dry).connect(this.output);
+    this.input.connect(this.d); this.d.connect(this.wet).connect(this.output); this.d.connect(this.fb).connect(this.d);
+    this.lfo.connect(this.depth).connect(this.d.delayTime); this.lfo.start();
+    this.set(p);
+  }
+  set(p) { this.p = p; this.lfo.frequency.value = p.rate; this.d.delayTime.value = p.delay / 1000; this.depth.gain.value = (p.delay / 1000) * p.depth * 0.9; this.fb.gain.value = p.feedback; this.dry.gain.value = 1 - p.mix * 0.4; this.wet.gain.value = p.mix * 0.7; }
+  dispose() { super.dispose(); try { this.lfo.stop(); } catch (e) {} }
+}
+Flanger.DEFS = [
+  { k: "rate", label: "Rate", min: 0.05, max: 5, def: 0.25, unit: "Hz", log: true },
+  { k: "delay", label: "Delay", min: 0.5, max: 15, def: 3, unit: "ms" },
+  { k: "depth", label: "Depth", min: 0, max: 1, def: 0.8 },
+  { k: "feedback", label: "Feedback", min: -0.9, max: 0.9, def: 0.5, bipolar: true },
+  { k: "mix", label: "Mix", min: 0, max: 1, def: 0.6 },
+];
+
+class Tremolo extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    this.amp = ctx.createGain(); this.pan = ctx.createStereoPanner(); this.lfo = ctx.createOscillator(); this.dg = ctx.createGain(); this.pg = ctx.createGain();
+    this.input.connect(this.amp).connect(this.pan).connect(this.output);
+    this.lfo.connect(this.dg).connect(this.amp.gain); this.lfo.connect(this.pg).connect(this.pan.pan); this.lfo.start();
+    this.set(p);
+  }
+  set(p) {
+    this.p = p; const bpm = this.env && this.env.bpm ? this.env.bpm() : 120;
+    this.lfo.type = p.shape; this.lfo.frequency.value = p.sync ? (bpm / 60) / p.sync : 4;
+    this.amp.gain.value = 1 - p.depth / 2; this.dg.gain.value = p.depth / 2; this.pg.gain.value = p.pan;
+  }
+  dispose() { super.dispose(); try { this.lfo.stop(); } catch (e) {} }
+}
+Tremolo.DEFS = [
+  { k: "sync", label: "Speed", kind: "select", opts: [2, 1, 0.5, 0.25, 0.125], labels: ["1/2", "1/4", "1/8", "1/16", "1/32"], def: 0.5 },
+  { k: "shape", label: "Shape", kind: "select", opts: ["sine", "triangle", "square"], def: "sine" },
+  { k: "depth", label: "Volume move", min: 0, max: 1, def: 0.6 },
+  { k: "pan", label: "Pan move", min: 0, max: 1, def: 0 },
+];
+
+/* ---- mastering: three bands, each with its own compressor and level */
+class Multiband extends Effect {
+  constructor(ctx, p, env) {
+    super(ctx, p, env);
+    const lr = (type, f) => { const a = ctx.createBiquadFilter(), b = ctx.createBiquadFilter(); a.type = b.type = type; a.Q.value = b.Q.value = -3.0103; a.connect(b); return [a, b]; }; // Q is in dB for these: -3 dB = Butterworth
+    this.lo = lr("lowpass"); this.hiA = lr("highpass"); this.mid = lr("lowpass"); this.hi = lr("highpass");
+    // keeps the low band's phase lined up with the two upper bands
+    this.ap = ctx.createBiquadFilter(); this.ap.type = "allpass";
+    this.bands = [0, 1, 2].map(() => ({ c: ctx.createDynamicsCompressor(), g: ctx.createGain() }));
+    this.input.connect(this.lo[0]); this.lo[1].connect(this.ap).connect(this.bands[0].c);
+    this.input.connect(this.hiA[0]); this.hiA[1].connect(this.mid[0]); this.hiA[1].connect(this.hi[0]);
+    this.mid[1].connect(this.bands[1].c); this.hi[1].connect(this.bands[2].c);
+    for (const b of this.bands) { b.c.knee.value = 6; b.c.connect(b.g).connect(this.output); }
+    this.set(p);
+  }
+  set(p) {
+    this.p = p;
+    for (const f of this.lo) f.frequency.value = p.low_x; for (const f of this.hiA) f.frequency.value = p.low_x;
+    for (const f of this.mid) f.frequency.value = p.high_x; for (const f of this.hi) f.frequency.value = p.high_x;
+    this.ap.frequency.value = p.high_x; this.ap.Q.value = Math.SQRT1_2;
+    const th = [p.low_th, p.mid_th, p.high_th], gn = [p.low_gain, p.mid_gain, p.high_gain];
+    this.bands.forEach((b, i) => { b.c.threshold.value = th[i]; b.c.ratio.value = p.ratio; b.c.attack.value = i ? 0.005 : 0.02; b.c.release.value = i ? 0.12 : 0.2; b.g.gain.value = Math.pow(10, (gn[i] + 0.6 * th[i] * (1 - 1 / p.ratio)) / 20); }); // takes back the browser's automatic makeup gain
+  }
+  reduction() { return Math.min(...this.bands.map((b) => b.c.reduction)); }
+}
+Multiband.DEFS = [
+  { k: "low_x", label: "Low / mid", min: 60, max: 600, def: 180, unit: "Hz", log: true, group: "Split" },
+  { k: "high_x", label: "Mid / high", min: 1000, max: 10000, def: 3500, unit: "Hz", log: true, group: "Split" },
+  { k: "ratio", label: "Ratio", min: 1, max: 10, def: 2.5, unit: ":1", group: "Split" },
+  { k: "low_th", label: "Low thresh", min: -48, max: 0, def: -18, unit: "dB", group: "Low" },
+  { k: "low_gain", label: "Low level", min: -12, max: 12, def: 0, unit: "dB", bipolar: true, group: "Low" },
+  { k: "mid_th", label: "Mid thresh", min: -48, max: 0, def: -18, unit: "dB", group: "Mid" },
+  { k: "mid_gain", label: "Mid level", min: -12, max: 12, def: 0, unit: "dB", bipolar: true, group: "Mid" },
+  { k: "high_th", label: "High thresh", min: -48, max: 0, def: -20, unit: "dB", group: "High" },
+  { k: "high_gain", label: "High level", min: -12, max: 12, def: 0, unit: "dB", bipolar: true, group: "High" },
+];
+
 const EFFECTS = {
   eq: { label: "Musi EQ", cls: EQ, about: "5-band EQ with low and high cut" },
   comp: { label: "Musi Comp", cls: Comp, about: "Compressor" },
@@ -758,5 +989,25 @@ const EFFECTS = {
   limiter: { label: "Musi Limiter", cls: Limiter, about: "Peak limiter" },
   ducker: { label: "Musi Ducker", cls: Ducker, about: "Sidechain ducking from another insert" },
   widener: { label: "Musi Stereo", cls: Widener, about: "Stereo width" },
+  autotune: { label: "Musi Autotune", cls: Autotune, about: "Pitch correction to a key and scale", group: "Vocal" },
+  pitch: { label: "Musi Pitch", cls: PitchShift, about: "Shift the pitch up or down", group: "Vocal" },
+  deesser: { label: "Musi De-esser", cls: DeEsser, about: "Tames harsh s and t sounds", group: "Vocal" },
+  gate: { label: "Musi Gate", cls: Gate, about: "Silences noise between phrases", group: "Dynamics" },
+  multiband: { label: "Musi Multiband", cls: Multiband, about: "Three-band compressor for mastering", group: "Dynamics" },
+  phaser: { label: "Musi Phaser", cls: Phaser, about: "Sweeping phaser", group: "Movement" },
+  flanger: { label: "Musi Flanger", cls: Flanger, about: "Jet-like flanger", group: "Movement" },
+  tremolo: { label: "Musi Tremolo", cls: Tremolo, about: "Tempo-synced volume and pan movement", group: "Movement" },
+  lofi: { label: "Musi Lo-fi", cls: Lofi, about: "Bit crusher and sample-rate reducer", group: "Color" },
+};
+for (const [k, g] of Object.entries({ eq: "Tone", filter: "Tone", comp: "Dynamics", limiter: "Dynamics", ducker: "Dynamics", reverb: "Space", delay: "Space", chorus: "Movement", widener: "Space", dist: "Color" })) EFFECTS[k].group = g;
+
+/* ready-made chains for mixing and mastering */
+const FX_CHAINS = {
+  "Vocal: clean": [["gate", { threshold: -50 }], ["eq", { hp: 90 }], ["deesser", {}], ["comp", { threshold: -20, ratio: 3, makeup: 4 }], ["reverb", { mix: 0.12 }]],
+  "Vocal: autotune (rap / pop)": [["gate", { threshold: -50 }], ["autotune", { speed: 10, humanize: 0.15 }], ["eq", { hp: 100 }], ["deesser", {}], ["comp", { threshold: -22, ratio: 4, makeup: 5 }], ["delay", { mix: 0.12 }], ["reverb", { mix: 0.15 }]],
+  "Drums: punch": [["eq", {}], ["comp", { threshold: -16, ratio: 4, attack: 0.02, makeup: 3 }], ["limiter", { threshold: -1 }]],
+  "Bass: tight": [["eq", { hp: 30 }], ["comp", { threshold: -18, ratio: 5, makeup: 3 }], ["dist", { drive: 6, mix: 0.25 }]],
+  "Master: loud and clear": [["eq", {}], ["multiband", {}], ["widener", { width: 1.15 }], ["limiter", { gain: 4, threshold: -1 }]],
+  "Master: gentle": [["multiband", { ratio: 1.8 }], ["limiter", { gain: 2, threshold: -1 }]],
 };
 function fxDefaults(type) { const o = {}; for (const d of EFFECTS[type].cls.DEFS) o[d.k] = d.def; return o; }

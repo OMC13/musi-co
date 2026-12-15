@@ -5,6 +5,8 @@
 const FX_INFO = {
   eq: ["EQ & filter", "waves", "#5B8CFF"], filter: ["EQ & filter", "leaf", "#4FC3F7"], comp: ["Dynamics", "knob", "#E8B04B"], limiter: ["Dynamics", "bolt", "#FF8A3D"], ducker: ["Dynamics", "headphones", "#F2D94E"],
   reverb: ["Space", "cloud", "#8C9BFF"], delay: ["Space", "clock", "#C98BFF"], chorus: ["Modulation", "waves", "#2FD3B5"], widener: ["Modulation", "globe", "#4CC38A"], dist: ["Color", "flame", "#FF5A3C"],
+  autotune: ["Vocal", "mic", "#FF8A3D"], pitch: ["Vocal", "note", "#F27BB0"], deesser: ["Vocal", "waves", "#56CCF2"], gate: ["Dynamics", "knob", "#9BD36A"], multiband: ["Dynamics", "bolt", "#E8862B"],
+  phaser: ["Modulation", "waves", "#C98BFF"], flanger: ["Modulation", "waves", "#5BC0F8"], tremolo: ["Modulation", "clock", "#2FD3B5"], lofi: ["Color", "flame", "#F2994A"],
 };
 /* ================================================================== INSTRUMENT VISUALS (one per skin) */
 const VIZ = {

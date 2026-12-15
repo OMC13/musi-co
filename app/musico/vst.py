@@ -96,7 +96,15 @@ def builtin_to_pedalboard(fx: dict, bpm: float) -> list:
         return [pb.HighpassFilter(cutoff_frequency_hz=f)] if p.get("type") == "highpass" else [pb.LowpassFilter(cutoff_frequency_hz=f)]
     if t == "limiter":
         return [pb.Gain(gain_db=g("gain", 0)), pb.Limiter(threshold_db=g("threshold", -1), release_ms=g("release", 0.05) * 1000)]
-    return []  # ducker / widener are live-only
+    if t == "pitch":
+        return [pb.PitchShift(semitones=g("semis", 0) + g("fine", 0) / 100)]
+    if t == "gate":
+        return [pb.NoiseGate(threshold_db=g("threshold", -45), ratio=10, attack_ms=g("attack", 0.002) * 1000, release_ms=g("release", 0.12) * 1000)]
+    if t == "phaser":
+        return [pb.Phaser(rate_hz=g("rate", 0.4), depth=g("depth", 0.7), centre_frequency_hz=g("center", 900), feedback=g("feedback", 0.4), mix=g("mix", 1) * 0.5)]
+    if t == "lofi":
+        return [pb.Bitcrush(bit_depth=g("bits", 8)), pb.Resample(target_sample_rate=g("rate", 11025))]
+    return []  # ducker, widener, autotune and the rest are live-only
 
 
 def process_chain(folder: Path, key: str, wav_path: str, chain: list, bpm: float) -> dict:

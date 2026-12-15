@@ -456,6 +456,10 @@ const E = {
       const sigS = JSON.stringify([this.modeKey(), m.fx, feeding, Song.events(d, 0, this.loopLen()).filter((e) => feeding.some((c) => c.id === e.ch)), Song.audioRegions(d), d.bpm]);
       if (this.freezes[i]?.sig === sigS) continue;
       this.setStatus(`Processing ${m.name} plugins…`);
+      // a track with a VST effect is processed as a whole by the plugin host, which has no version of these
+      const OFFLINE = new Set(["eq", "comp", "reverb", "delay", "chorus", "dist", "filter", "limiter", "pitch", "gate", "phaser", "lofi"]);
+      const lost = m.fx.filter((f) => f.type !== "vst" && f.enabled !== false && !OFFLINE.has(f.type)).map((f) => EFFECTS[f.type]?.label || f.type);
+      if (lost.length) toast(`${m.name}: ${lost.join(", ")} can't run next to a VST effect on the same mixer track. Move ${lost.length > 1 ? "them" : "it"} to another track (route this track into it).`, true);
       try {
         const dry = await this.renderOffline({ onlyInsertInput: i });
         const fd = new FormData();

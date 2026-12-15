@@ -1143,7 +1143,11 @@ function renderMixer(body) {
   body.append(strips, panel);
 }
 function fxMenu(insert, index) {
-  return [{ label: "Plugin library…", key: "F8", on: () => openLibrary("effects") }, { header: "Built-in" }, ...Object.entries(EFFECTS).map(([k, v]) => ({ label: v.label, on: () => addFx(insert, { type: k }, index) })),
+  const groups = {};
+  for (const [k, v] of Object.entries(EFFECTS)) (groups[v.group || "Other"] = groups[v.group || "Other"] || []).push({ label: v.label, on: () => addFx(insert, { type: k }, index) });
+  const order = ["Vocal", "Dynamics", "Tone", "Space", "Movement", "Color", "Other"].filter((g) => groups[g]);
+  return [{ label: "Plugin library…", key: "F8", on: () => openLibrary("effects") }, { header: "Built-in" }, ...order.map((g) => ({ label: g, sub: groups[g] })),
+    { label: "Mix and master chains", sub: Object.keys(FX_CHAINS).map((n) => ({ label: n, on: () => addFxChain(insert, n, index) })) },
     "-", { header: "VST3" }, ...S.plugins.filter((p) => !p.is_instrument).map((p) => ({ label: p.name, on: () => addFx(insert, { type: "vst", p }, index) })),
     { label: "Get free plugins…", on: () => openSettings("plugins") }];
 }
@@ -1151,7 +1155,7 @@ function slotMenu(insert, f, x, y) {
   const idx = S.d.mixer[insert].fx.findIndex((z) => z.id === f.id);
   Menu.open([{ header: f.type === "vst" ? f.name : EFFECTS[f.type]?.label }, { label: "Open", on: () => openFx(insert, f.id) },
     { label: f.enabled === false ? "Enable" : "Bypass", on: () => edit((dd) => { const z = dd.mixer[insert].fx.find((y) => y.id === f.id); z.enabled = z.enabled === false; }) },
-    { label: "Replace", sub: fxMenu(insert, idx).map((it) => it && it.on ? { ...it, on: () => { removeFx(insert, f.id); it.on(); } } : it) },
+    { label: "Replace", sub: (function wrap(list) { return list.map((it) => it && it.sub ? { ...it, sub: wrap(it.sub) } : it && it.on ? { ...it, on: () => { removeFx(insert, f.id); it.on(); } } : it); })(fxMenu(insert, idx)) },
     { label: "Move up", on: () => moveFx(insert, f.id, -1) }, { label: "Move down", on: () => moveFx(insert, f.id, 1) },
     { label: "Copy to the master", on: () => edit((dd) => dd.mixer[0].fx.push({ ...JSON.parse(JSON.stringify(f)), id: uid() })) }, "-", { label: "Remove", cls: "danger", on: () => removeFx(insert, f.id) }], x, y);
 }
@@ -1169,6 +1173,18 @@ function addFx(insert, o, index) {
   S.selInsert = insert;
   if (!WM.isOpen("mixer")) openMixer();
   openFx(insert, id);
+}
+/* adds a ready-made chain of built-in effects in one step */
+function addFxChain(insert, name, index) {
+  const chain = FX_CHAINS[name]; if (!chain) return;
+  edit((d) => {
+    while (insert >= d.mixer.length) d.mixer.push(newInsert(d.mixer.length));
+    const fx = d.mixer[insert].fx, at = index == null || index > fx.length ? fx.length : index;
+    fx.splice(at, 0, ...chain.map(([type, p]) => ({ id: uid(), type, params: { ...fxDefaults(type), ...p }, enabled: true })));
+  });
+  S.selInsert = insert;
+  if (!WM.isOpen("mixer")) openMixer();
+  toast(`${name} added (${chain.length} effects). Open any of them to adjust.`);
 }
 function removeFx(insert, id) { WM.close(`fx:${insert}:${id}`); edit((d) => (d.mixer[insert].fx = d.mixer[insert].fx.filter((f) => f.id !== id))); }
 function moveFx(insert, id, dir) { edit((d) => { const fx = d.mixer[insert].fx; const i = fx.findIndex((f) => f.id === id), j = i + dir; if (j < 0 || j >= fx.length) return; [fx[i], fx[j]] = [fx[j], fx[i]]; }); }
@@ -1248,13 +1264,18 @@ function renderChannel(body, id) {
   const top = h("div", { class: "vizrow" + (viz ? " skinned" : "") }, viz || scope);
   if (viz) top.append(scope);
   else if (type === "sampler") top.append(sampleView(ch, id));
+  else if (type === "osc3") top.append(oscView(resolveParams(type, ch.preset, ch.params)), envView(resolveParams(type, ch.preset, ch.params)));
   else top.append(envView(resolveParams(type, ch.preset, ch.params)));
   body.append(top);
   if (type === "citra") { body.append(citraPanel(ch, id), pianoKeys(id)); return; }
   const values = resolveParams(type, ch.preset, ch.params);
   body.append(paramPanel(cls.DEFS, values, (k, v, done) => {
     const f = (dd) => { const c = Song.channel(dd, id); c.params = { ...(c.params || {}), [k]: v }; };
-    if (done) { edit(f, { skip: "ch:" + id }); const ev = $(".envview", body); if (ev) ev.replaceWith(envView(resolveParams(type, Song.channel(S.d, id).preset, Song.channel(S.d, id).params))); }
+    if (done) {
+      edit(f, { skip: "ch:" + id }); const now = resolveParams(type, Song.channel(S.d, id).preset, Song.channel(S.d, id).params);
+      const ov = $(".oscview", body); if (ov) ov.replaceWith(oscView(now));
+      const ev = $(".envview:not(.oscview)", body); if (ev && type !== "sampler") ev.replaceWith(envView(now));
+    }
     else editQuiet(f);
   }));
   body.append(pianoKeys(id));
@@ -1275,6 +1296,46 @@ function envView(p) {
     const grd = g.createLinearGradient(0, top, 0, base); grd.addColorStop(0, "#FF5A3C66"); grd.addColorStop(1, "#FF5A3C08");
     g.fillStyle = grd; g.fill(); g.strokeStyle = "#FF5A3C"; g.lineWidth = 2; g.stroke();
     g.fillStyle = "#A6A9B4"; g.font = "10px Inter"; g.fillText("A  D  S  R", 10, 12);
+  });
+  return cv;
+}
+/* one cycle of each oscillator and of the mix, so the shapes are easy to see */
+function oscView(p) {
+  const cv = h("canvas", { class: "envview oscview", "data-hint": "The three oscillators (thin lines) and what they make together (thick line)" });
+  const shape = (w, x) => {
+    x = x - Math.floor(x);
+    switch (w) {
+      case "sine": return Math.sin(2 * Math.PI * x);
+      case "triangle": return 1 - 4 * Math.abs(x - 0.5);
+      case "sawtooth": return 2 * x - 1;
+      case "square": return x < 0.5 ? 1 : -1;
+      case "pulse": return x < 0.25 ? 1 : -0.6;
+      case "thin pulse": return x < 0.1 ? 1 : -0.3;
+      case "organ": return [[1, 1], [2, 0.8], [3, 0.6], [4, 0.45], [6, 0.3], [8, 0.25]].reduce((a, [n, k]) => a + k * Math.sin(2 * Math.PI * n * x), 0) / 2.4;
+      case "bell": return [[1, 1], [2, 0.5], [3, 0.15], [5, 0.35], [7, 0.12], [9, 0.2]].reduce((a, [n, k]) => a + k * Math.sin(2 * Math.PI * n * x), 0) / 1.8;
+      case "noise": return Math.sin(x * 9871.3) * Math.cos(x * 3121.7);
+      default: return 0;
+    }
+  };
+  requestAnimationFrame(() => {
+    if (!cv.isConnected) return;
+    const w = cv.clientWidth, hh = cv.clientHeight, g = fitCanvas(cv, w, hh), mid = hh / 2, amp = hh * 0.38;
+    g.fillStyle = "#12141A"; g.fillRect(0, 0, w, hh);
+    g.strokeStyle = "#ffffff14"; g.beginPath(); g.moveTo(0, mid); g.lineTo(w, mid); g.stroke();
+    const cols = ["#FF5A3C", "#2FD3B5", "#E8B04B"], cyc = 2;
+    const mix = new Float32Array(w); let tot = 0;
+    [1, 2, 3].forEach((o, i) => {
+      const lvl = p[`o${o}_level`]; if (lvl <= 0) return; tot += lvl;
+      const ratio = Math.pow(2, p[`o${o}_coarse`] / 12);
+      g.strokeStyle = cols[i] + "88"; g.lineWidth = 1; g.beginPath();
+      for (let x = 0; x < w; x++) { const v = shape(p[`o${o}_wave`], (x / w) * cyc * ratio) * lvl; mix[x] += v; x ? g.lineTo(x, mid - v * amp) : g.moveTo(x, mid - v * amp); }
+      g.stroke();
+    });
+    if (p.sub > 0) { tot += p.sub; for (let x = 0; x < w; x++) mix[x] += Math.sin(Math.PI * (x / w) * cyc) * p.sub; }
+    g.strokeStyle = "#F3F1EC"; g.lineWidth = 2; g.beginPath();
+    for (let x = 0; x < w; x++) { const v = mix[x] / Math.max(1, tot); x ? g.lineTo(x, mid - v * amp) : g.moveTo(x, mid - v * amp); }
+    g.stroke();
+    g.fillStyle = "#A6A9B4"; g.font = "10px Inter"; g.fillText("OSCILLATORS", 8, 12);
   });
   return cv;
 }

@@ -219,3 +219,196 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor("voicelive", VoiceLiveProcessor);
+
+// ---------------------------------------------------------------------------
+// Pitch correction (autotune) and plain pitch shifting.
+// The pitch is found with YIN on a half-rate copy of the input; the shift uses two
+// crossfading read heads on a delay line, so it adds no lookahead and works live.
+const AT_SCALES = {
+  chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10],
+  harmonic: [0, 2, 3, 5, 7, 8, 11], hijaz: [0, 1, 4, 5, 7, 8, 10], majpenta: [0, 2, 4, 7, 9], minpenta: [0, 3, 5, 7, 10], blues: [0, 3, 5, 6, 7, 10],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+};
+class AutotuneProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return [{ name: "key", defaultValue: 0 }, { name: "speed", defaultValue: 0.03 }, { name: "mix", defaultValue: 1 }, { name: "shift", defaultValue: 0 }, { name: "correct", defaultValue: 1 }, { name: "humanize", defaultValue: 0 }];
+  }
+  constructor(o) {
+    super();
+    this.scale = (o.processorOptions && o.processorOptions.scale) || "chromatic";
+    this.port.onmessage = (e) => { if (e.data && e.data.scale) this.scale = e.data.scale; };
+    this.N = 16384; this.buf = [new Float32Array(this.N), new Float32Array(this.N)]; this.w = 0;
+    this.Jn = Math.round(sampleRate * 0.03); this.P = 0; this.Pat = 0; this.t = 0; this.h = [{ d: 2, J: this.Jn }, { d: 2 + this.Jn / 2, J: this.Jn }];
+    // analysis at half rate
+    this.A = 1024; this.ab = new Float32Array(this.A); this.aw = 0; this.half = 0; this.hop = 0;
+    this.W = 384; this.maxLag = Math.floor(sampleRate / 2 / 75); this.minLag = Math.floor(sampleRate / 2 / 1100);
+    this.d = new Float32Array(this.maxLag + 2); this.cm = new Float32Array(this.maxLag + 2);
+    this.cur = 0; this.target = 0; this.unvoiced = 0; this.lastNote = null; this.filled = 0;
+  }
+  detect() {
+    const W = this.W, A = this.A, ab = this.ab, start = (this.aw - W - this.maxLag + A) % A, d = this.d, cm = this.cm;
+    let e = 0;
+    for (let i = 0; i < W; i++) { const x = ab[(start + i) % A]; e += x * x; }
+    if (e / W < 1e-5) return null;
+    for (let lag = 1; lag <= this.maxLag; lag++) {
+      let s = 0;
+      for (let i = 0; i < W; i++) { const x = ab[(start + i) % A] - ab[(start + i + lag) % A]; s += x * x; }
+      d[lag] = s;
+    }
+    let run = 0; cm[0] = 1;
+    for (let lag = 1; lag <= this.maxLag; lag++) { run += d[lag]; cm[lag] = run ? (d[lag] * lag) / run : 1; }
+    for (let lag = this.minLag; lag < this.maxLag; lag++) {
+      if (cm[lag] < 0.2) {
+        while (lag + 1 < this.maxLag && cm[lag + 1] < cm[lag]) lag++;
+        const a = cm[lag - 1], b = cm[lag], c = cm[lag + 1], den = a + c - 2 * b, sh = den ? (a - c) / (2 * den) : 0;
+        return (sampleRate / 2) / (lag + sh);
+      }
+    }
+    return null;
+  }
+  nearest(m, key) {
+    const sc = AT_SCALES[this.scale] || AT_SCALES.chromatic;
+    let best = Math.round(m), bd = 99;
+    for (let o = -1; o <= 1; o++) for (const iv of sc) {
+      const base = Math.floor((m - key) / 12) * 12 + key + iv + o * 12, dd = Math.abs(base - m);
+      if (dd < bd) { bd = dd; best = base; }
+    }
+    // a little stickiness so a note held between two scale notes doesn't flip back and forth
+    if (this.lastNote !== null && Math.abs(m - this.lastNote) < 0.58 && sc.includes((((this.lastNote - key) % 12) + 12) % 12)) return this.lastNote;
+    return (this.lastNote = best);
+  }
+  process(inputs, outputs, params) {
+    const inp = inputs[0], out = outputs[0], n = out[0].length;
+    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
+    const key = Math.round(params.key[0]) % 12, speed = Math.max(0.0005, params.speed[0]), mix = params.mix[0], fixed = params.shift[0], correct = params.correct[0] >= 0.5;
+    const hum = params.humanize[0];
+    const N = this.N;
+    // smoothing per sample toward the target shift
+    const k = 1 - Math.exp(-1 / (sampleRate * speed));
+    for (let i = 0; i < n; i++) {
+      const xl = inp[0][i], xr = (inp[1] || inp[0])[i];
+      this.buf[0][this.w] = xl; this.buf[1][this.w] = xr;
+      {
+        this.half += (xl + xr) * 0.25;
+        if ((this.w & 1) === 1) { this.ab[this.aw] = this.half; this.aw = (this.aw + 1) % this.A; this.half = 0; this.filled++; if (++this.hop >= 192 && this.filled > this.W + this.maxLag + 4) { this.hop = 0; this.analyse(key, hum, correct); } }
+      }
+      this.cur += ((correct ? this.target : 0) - this.cur) * k;
+      const ratio = Math.pow(2, (this.cur + fixed) / 12), step = 1 - ratio;
+      // each read head drifts through the delay line and jumps back by a whole number of
+      // periods of the sung note, so the jump lands in phase and the pitch stays exact
+      let gs = 0; const gv = [0, 0];
+      for (let j = 0; j < 2; j++) {
+        const hd = this.h[j];
+        hd.d += step;
+        if (hd.d < 2 || hd.d > 2 + hd.J) {
+          // restart half a window away from the other head, a whole number of periods apart, so both stay in phase
+          const J = this.jump(), o = this.h[1 - j];
+          hd.d = Math.max(2, Math.min(2 + J, o.d + (hd.d < 2 ? J / 2 : -J / 2))); hd.J = J;
+        }
+        gv[j] = Math.sin((Math.PI * (hd.d - 2)) / hd.J) ** 2; gs += gv[j];
+      }
+      const norm = 1 / Math.max(0.35, gs);
+      for (let c = 0; c < out.length; c++) {
+        const b = this.buf[c < 2 ? c : 0];
+        const wet = (this.read(b, this.h[0].d) * gv[0] + this.read(b, this.h[1].d) * gv[1]) * norm;
+        const dry = c === 0 ? xl : xr;
+        out[c][i] = dry * (1 - mix) + wet * mix;
+      }
+      this.t++;
+      this.w = (this.w + 1) % N;
+    }
+    return true;
+  }
+  jump() { return this.P && this.t - this.Pat < sampleRate * 0.15 ? 2 * Math.max(1, Math.round(this.Jn / (2 * this.P))) * this.P : this.Jn; }
+  read(b, dly) {
+    let pos = this.w - dly; while (pos < 0) pos += this.N;
+    const i0 = Math.floor(pos), f = pos - i0, i1 = (i0 + 1) % this.N;
+    return b[i0] * (1 - f) + b[i1] * f;
+  }
+  analyse(key, hum, correct) {
+    const f = this.detect();
+    if (!f) { if (++this.unvoiced > 8) { this.target *= 0.8; this.lastNote = null; } return; }
+    this.unvoiced = 0; this.P = sampleRate / f; this.Pat = this.t;
+    if (!correct) return;
+    const m = 69 + 12 * Math.log2(f / 440), t = this.nearest(m, key);
+    let shift = t - m;
+    // humanize lets small wobbles through, so held notes sound less robotic
+    if (hum > 0 && Math.abs(shift) < 0.25 * hum) shift *= 1 - hum;
+    this.target = Math.max(-12, Math.min(12, shift));
+    this.port.postMessage({ hz: f, note: t });
+  }
+}
+registerProcessor("autotune", AutotuneProcessor);
+
+// Noise gate: closes below the threshold, with hold, and a range that sets how far it closes.
+class GateProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "threshold", defaultValue: -45 }, { name: "range", defaultValue: 40 }, { name: "attack", defaultValue: 0.002 }, { name: "hold", defaultValue: 0.05 }, { name: "release", defaultValue: 0.12 }]; }
+  constructor() { super(); this.env = 0; this.g = 0; this.held = 0; }
+  process(inputs, outputs, P) {
+    const inp = inputs[0], out = outputs[0], n = out[0].length;
+    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
+    const th = Math.pow(10, P.threshold[0] / 20), floor = Math.pow(10, -P.range[0] / 20);
+    const a = 1 - Math.exp(-1 / (sampleRate * Math.max(0.0002, P.attack[0]))), r = 1 - Math.exp(-1 / (sampleRate * Math.max(0.005, P.release[0])));
+    const det = 1 - Math.exp(-1 / (sampleRate * 0.002)), holdN = P.hold[0] * sampleRate;
+    for (let i = 0; i < n; i++) {
+      let s = 0; for (let c = 0; c < inp.length; c++) s = Math.max(s, Math.abs(inp[c][i]));
+      this.env += (s - this.env) * (s > this.env ? det : det * 0.1);
+      let open = this.env > th;
+      if (open) this.held = holdN; else if (this.held > 0) { this.held--; open = true; }
+      const tgt = open ? 1 : floor;
+      this.g += (tgt - this.g) * (tgt > this.g ? a : r);
+      for (let c = 0; c < out.length; c++) out[c][i] = (inp[c] || inp[0])[i] * this.g;
+    }
+    return true;
+  }
+}
+registerProcessor("gate", GateProcessor);
+
+// De-esser: turns down only the highs when they get loud (harsh s and t sounds).
+class DeesserProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "freq", defaultValue: 6000 }, { name: "threshold", defaultValue: -28 }, { name: "amount", defaultValue: 10 }]; }
+  constructor() { super(); this.z = [[0, 0, 0, 0], [0, 0, 0, 0]]; this.env = 0; this.fq = 0; this.c = null; }
+  coeffs(f) {
+    const w = (2 * Math.PI * Math.min(f, sampleRate * 0.45)) / sampleRate, cs = Math.cos(w), al = Math.sin(w) / (2 * 0.7071), a0 = 1 + al;
+    return [(1 + cs) / 2 / a0, -(1 + cs) / a0, (1 + cs) / 2 / a0, (-2 * cs) / a0, (1 - al) / a0];
+  }
+  process(inputs, outputs, P) {
+    const inp = inputs[0], out = outputs[0], n = out[0].length;
+    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
+    if (P.freq[0] !== this.fq) { this.fq = P.freq[0]; this.c = this.coeffs(this.fq); }
+    const [b0, b1, b2, a1, a2] = this.c, th = Math.pow(10, P.threshold[0] / 20), maxCut = P.amount[0];
+    const at = 1 - Math.exp(-1 / (sampleRate * 0.001)), rl = 1 - Math.exp(-1 / (sampleRate * 0.06));
+    for (let i = 0; i < n; i++) {
+      const hi = [0, 0];
+      for (let c = 0; c < Math.min(2, out.length); c++) {
+        const x = (inp[c] || inp[0])[i], z = this.z[c];
+        const y = b0 * x + b1 * z[0] + b2 * z[1] - a1 * z[2] - a2 * z[3];
+        z[1] = z[0]; z[0] = x; z[3] = z[2]; z[2] = y; hi[c] = y;
+      }
+      const s = Math.max(Math.abs(hi[0]), Math.abs(hi[1]));
+      this.env += (s - this.env) * (s > this.env ? at : rl);
+      const over = this.env > th ? 20 * Math.log10(this.env / th) : 0, cut = Math.min(maxCut, over * 0.8), g = Math.pow(10, -cut / 20);
+      for (let c = 0; c < out.length; c++) { const x = (inp[c] || inp[0])[i], h = hi[c < 2 ? c : 0]; out[c][i] = x - h + h * g; }
+    }
+    return true;
+  }
+}
+registerProcessor("deesser", DeesserProcessor);
+
+// Lo-fi: fewer bits and a lower sample rate.
+class LofiProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return [{ name: "bits", defaultValue: 8 }, { name: "rate", defaultValue: 11025 }, { name: "mix", defaultValue: 1 }]; }
+  constructor() { super(); this.ph = 0; this.hold = [0, 0]; }
+  process(inputs, outputs, P) {
+    const inp = inputs[0], out = outputs[0], n = out[0].length;
+    if (!inp || !inp.length) { for (const o of out) o.fill(0); return true; }
+    const q = Math.pow(2, Math.max(1, P.bits[0]) - 1), step = Math.min(1, P.rate[0] / sampleRate), mix = P.mix[0];
+    for (let i = 0; i < n; i++) {
+      this.ph += step;
+      if (this.ph >= 1) { this.ph -= 1; for (let c = 0; c < 2; c++) this.hold[c] = Math.round((inp[c] || inp[0])[i] * q) / q; }
+      for (let c = 0; c < out.length; c++) { const x = (inp[c] || inp[0])[i]; out[c][i] = x * (1 - mix) + this.hold[c < 2 ? c : 0] * mix; }
+    }
+    return true;
+  }
+}
+registerProcessor("lofi", LofiProcessor);
