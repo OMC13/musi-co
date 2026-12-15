@@ -230,13 +230,13 @@ def _scan(job, retry_failed, time):
             except OSError:
                 continue
             old = cache.get(key)
-            if old and old.get("mtime") == mtime and (old.get("plugins") or (old.get("error") and not retry_failed)):
+            if old and old.get("mtime") == mtime and (old.get("plugins") or (old.get("error") and not retry_failed and old.get("v") == 2)):
                 new_cache[key] = old
                 continue
             if job:
                 job.update(i / max(1, len(bundles)), f"Checking {b.name}")
             found, err = probe(b)
-            new_cache[key] = {"mtime": mtime, "plugins": found, **({} if found else {"error": err})}
+            new_cache[key] = {"mtime": mtime, "v": 2, "plugins": found, **({} if found else {"error": err})}
         CACHE_FILE.write_text(json.dumps(new_cache, indent=1), "utf-8")
     finally:
         SCAN["running"] = False
@@ -258,13 +258,10 @@ def list_plugins() -> list[dict]:
 
 
 def load(path: str, plugin_name: str = ""):
-    kw = {"plugin_name": plugin_name} if plugin_name and plugin_name != "-" else {}
+    from . import vst3fix
     if not Path(path).exists():
         raise RuntimeError(f"The plugin file is missing: {path}. Reinstall it, then press Rescan in Settings > Plugins.")
-    try:
-        return pb.load_plugin(path, initialization_timeout=30, **kw)
-    except TypeError:
-        return pb.load_plugin(path, **kw)
+    return vst3fix.load(pb, path, plugin_name)
 
 
 def get_instance(key: str, path: str, plugin_name: str = ""):

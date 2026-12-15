@@ -25,11 +25,8 @@ def say(**kw):
 def main():
     path, name, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
     try:
-        kw = {"plugin_name": name} if name != "-" else {}
-        try:
-            plugin = pb.load_plugin(path, initialization_timeout=30, **kw)
-        except TypeError:
-            plugin = pb.load_plugin(path, **kw)
+        from . import vst3fix
+        plugin = vst3fix.load(pb, path, name)
     except Exception as e:
         say(event="error", message=f"The plugin could not be opened: {e}")
         return

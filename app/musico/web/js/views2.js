@@ -360,7 +360,7 @@ async function pluginsPane() {
   if (!pl.plugins.length) wrap.append(h("p", { class: "muted" }, "No VST3 plugins found yet. Install one above, then they appear in the browser under Plugin database."));
   if (pl.failed && pl.failed.length) {
     wrap.append(h("h4", {}, "Found but could not be opened"),
-      h("p", { class: "muted" }, "Musi-Co found these plugins but they did not start. Only 64-bit VST3 plugins work (not VST2 .dll or CLAP). If you just installed one, press Try again."));
+      h("p", { class: "muted" }, "Musi-Co found these plugins but they did not start; the reason is under each one. Only 64-bit VST3 plugins work (not VST2 .dll or CLAP). Plugins installed anywhere else, for example by their own installer, can be added with Add a plugin folder. If you just installed or fixed one, press Try again."));
     for (const f of pl.failed) wrap.append(h("div", { class: "item slim" }, h("div", { class: "grow" }, h("b", {}, f.name), h("small", { class: "sel" }, f.error), h("small", { class: "muted sel" }, f.path)), h("button", { class: "btn sm", onclick: rescan }, "Try again")));
   }
   for (const p of pl.plugins) wrap.append(h("div", { class: "item slim" }, h("div", { class: "grow" }, h("b", {}, p.name), h("small", {}, `${p.vendor || ""} ${p.bundled ? "· installed by Musi-Co" : ""}`)), h("span", { class: "badge" }, p.is_instrument ? "Instrument" : "Effect")));
