@@ -1,0 +1,339 @@
+/* Musi-Co app: song state, sync with the engine process, toolbar, shortcuts, typing keyboard, MIDI. */
+"use strict";
+
+const S = { d: null, ver: -1, dirty: false, seq: 0, pushing: false, pushAgain: false, selCh: null, selInsert: 1, snap: 0.25,
+            typing: true, octave: 4, agents: [], plugins: [], pressed: new Set(), recArmed: false, handled: new Set(), brush: null };
+
+/* ------------------------------------------------------------------ editing & sync */
+let pushTimer = null, renderQueued = null;
+function edit(fn, opts = {}) { fn(S.d); afterEdit(opts.skip); }
+function editQuiet(fn) { fn(S.d); S.dirty = true; S.seq++; E.sync(S.d); schedulePush(); }
+function commit() { afterEdit(); }
+function afterEdit(skip) { S.dirty = true; S.seq++; E.sync(S.d); schedulePush(); queueRender(skip); }
+function queueRender(skip) {
+  if (renderQueued !== null) { if (renderQueued !== skip) renderQueued = undefined; return; }
+  renderQueued = skip;
+  requestAnimationFrame(() => {
+    const sk = renderQueued; renderQueued = null;
+    for (const id of Object.keys(WM.wins)) if (id !== sk && WM.isOpen(id) && !["settings", "songs", "export", "copilot"].includes(id)) WM.render(id);
+    UI.renderTop(); Browser.render();
+  });
+}
+function schedulePush() { clearTimeout(pushTimer); pushTimer = setTimeout(push, 250); }
+async function push() {
+  if (S.pushing) { S.pushAgain = true; return; }
+  const seq = S.seq;
+  S.pushing = true;
+  try {
+    const r = await api("PUT", "/api/project", { data: S.d, base_version: S.ver });
+    S.ver = r.version;
+    if (S.seq === seq) S.dirty = false;
+  } catch (e) {
+    if (e.status === 409) { toast("The song was changed by an AI agent; reloaded the latest version."); S.dirty = false; await pull(true); }
+    else toast("Could not save: " + e.message, true);
+  }
+  S.pushing = false;
+  if (S.pushAgain || (S.dirty && S.seq !== seq)) { S.pushAgain = false; push(); }
+}
+async function flush() {
+  clearTimeout(pushTimer);
+  if (S.dirty) await push();
+  while (S.pushing) await new Promise((r) => setTimeout(r, 30));
+}
+function adopt(project, version) {
+  S.d = project; S.ver = version; S.dirty = false;
+  if (!S.d.channels.find((c) => c.id === S.selCh)) S.selCh = S.d.channels.find((c) => c.type !== "audio")?.id || null;
+  E.sync(S.d);
+  WM.renderAll(); UI.renderTop(); Browser.render();
+}
+async function pull(force) {
+  const st = await api("GET", "/api/state");
+  if (force || (!S.dirty && st.version !== S.ver)) adopt(st.project, st.version);
+  return st;
+}
+async function poll() {
+  try {
+    const st = await api("GET", `/api/state?since=${S.ver}`);
+    S.agents = st.agents;
+    if (st.project && !S.dirty && !S.pushing && !S.dragging) adopt(st.project, st.version);
+    for (const r of st.renders || []) if (!S.handled.has(r.id)) { S.handled.add(r.id); handleRender(r); }
+    UI.renderMcp();
+  } catch (e) {}
+  setTimeout(poll, 1000);
+}
+async function handleRender(r) {
+  try {
+    await api("POST", `/api/render-request/${r.id}/taken`, {});
+    await flush();
+    if (r.kind === "export") await exportSong({ master: !!r.opts.master, target: r.opts.target_lufs ?? -14, requestId: r.id });
+    else if (r.kind === "analyze") { S.mixResult = await analyzeMix(r.id); if (WM.isOpen("copilot")) WM.render("copilot"); }
+  } catch (e) { api("POST", `/api/render-request/${r.id}/taken`, { error: e.message }); }
+}
+
+/* ------------------------------------------------------------------ transport */
+function togglePlay() { if (E.playing) stopPlay(); else startPlay(); }
+async function startPlay() {
+  E.play();
+  UI.renderTop();
+  if (S.recArmed) {
+    const armed = S.d.mixer.findIndex((m) => m.armed);
+    if (armed > 0) {
+      await flush();
+      try { await api("POST", "/api/record/start", { start_beat: E.position(), insert: armed }); S.micRec = true; UI.renderTop(); }
+      catch (e) { toast(e.message, true); }
+    }
+  }
+}
+async function stopPlay() {
+  E.stop(true);
+  if (S.micRec) {
+    S.micRec = false;
+    try { const r = await api("POST", "/api/record/stop"); if (r.channel) { toast("Recording added to the playlist."); await pull(true); } } catch (e) { toast(e.message, true); }
+  }
+  UI.renderTop();
+  drawPlaylist(); drawPiano();
+}
+function toggleMode() { edit((d) => (d.mode = d.mode === "song" ? "pat" : "song")); E.pos = 0; }
+
+/* ------------------------------------------------------------------ toolbar */
+const UI = {
+  hint(t) { const el = $("#hint"); if (el) el.textContent = t || ""; },
+  status(t) { const el = $("#status"); if (el) { el.textContent = t || ""; el.classList.toggle("busy", !!t); } },
+  renderMcp() { const n = S.agents.length; $("#mcpPill").classList.toggle("live", n > 0); $("#mcpText").textContent = n ? `MCP · ${n} agent${n > 1 ? "s" : ""}` : "MCP"; },
+  updateWinButtons() { for (const b of $$("[data-win]")) b.classList.toggle("on", b.dataset.win === "browser" ? !$("#browser").hidden : WM.isOpen(b.dataset.win)); },
+  renderTop() {
+    const d = S.d; if (!d) return;
+    $("#btnPat").classList.toggle("on", d.mode !== "song"); $("#btnSong").classList.toggle("on", d.mode === "song");
+    $("#btnPlay").classList.toggle("on", E.playing);
+    $("#btnRec").classList.toggle("on", S.recArmed); $("#btnRec").classList.toggle("live", !!S.micRec);
+    $("#btnMetro").classList.toggle("on", E.metronome);
+    $("#btnTyping").classList.toggle("on", S.typing);
+    $("#octave").textContent = "C" + (S.octave + 1);
+    if (document.activeElement !== $("#tempo")) $("#tempo").textContent = Number(d.bpm).toFixed(3);
+    $("#patName").textContent = Song.pattern(d).name;
+    $("#patName").style.setProperty("--c", Song.pattern(d).color);
+    const ch = Song.channel(d, S.selCh);
+    $("#selCh").textContent = ch ? ch.name : "—";
+    $("#songName").textContent = d.name;
+    if (UI.masterKnob) UI.masterKnob.setValue(d.mixer[0].vol_db || 0);
+    this.updateWinButtons();
+  },
+};
+
+function buildToolbar() {
+  const tb = $("#mainbar");
+  const menus = {
+    FILE: () => [{ label: "New song…", key: "Ctrl+N", on: openSongs }, { label: "Open song…", key: "Ctrl+O", on: openSongs }, { label: "Save", key: "Ctrl+S", on: save },
+      { label: "Rename song…", on: async () => { const n = await ask("Song name", S.d.name); if (n) edit((d) => (d.name = n)); } }, "-",
+      { label: "Import audio file…", on: async () => { const fs = await pickFile("audio/*", true); for (const f of fs) { const fd = new FormData(); fd.append("file", f); const r = await api("POST", "/api/media/upload", null, fd); await addAudioClip(r.src, r.name, 0, firstFreeTrack()); } openPlaylist(); } },
+      { label: "Export WAV…", key: "Ctrl+R", on: openExport }, { label: "Master and export", key: "Ctrl+Shift+R", on: () => exportSong({ master: true }) }, "-",
+      { label: "Open song folder", on: () => api("POST", "/api/open-folder", { path: "" }) }],
+    EDIT: () => [{ label: "Undo", key: "Ctrl+Z", on: undo }, { label: "Redo", key: "Ctrl+Y", on: redo }],
+    ADD: () => [{ label: "Channel", sub: addChannelMenu() }, { label: "Mixer track", on: () => edit((d) => d.mixer.push(newInsert(d.mixer.length))) }, { label: "Pattern", key: "F4", on: newPattern }],
+    PATTERNS: () => [{ label: "New pattern", key: "F4", on: newPattern }, { label: "Rename…", key: "F2", on: renamePattern }, { label: "Clone", on: () => edit((d) => { const p = JSON.parse(JSON.stringify(Song.pattern(d))); p.id = uid(); p.name += " (2)"; d.patterns.push(p); d.current_pattern = p.id; }) }, "-",
+      ...S.d.patterns.map((p) => ({ label: p.name, checked: p.id === S.d.current_pattern, on: () => selectPattern(p.id) }))],
+    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Browser", key: "Alt+F8", on: toggleBrowser },
+      { label: "Mixer", key: "F9", on: openMixer }, { label: "AI Co-pilot", key: "F11", on: () => openCopilot() }, "-", { label: "Reset window layout", on: resetLayout }],
+    OPTIONS: () => [{ label: "Components…", on: openComponents }, { label: "Audio & MIDI", on: () => openSettings("audio") }, { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "MCP & agents", on: () => openSettings("mcp") },
+      { label: "Metronome", checked: E.metronome, on: () => { E.metronome = !E.metronome; UI.renderTop(); } }, { label: "Typing keyboard to piano", key: "Ctrl+T", checked: S.typing, on: toggleTyping }],
+    TOOLS: () => [{ label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
+      { label: "Free plugin library", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }],
+    HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "About Musi-Co", on: () => openSettings("about") }],
+  };
+  const mb = $("#menus");
+  for (const [k, fn] of Object.entries(menus)) mb.append(h("button", { class: "menubtn", onclick: (e) => Menu.at(e.currentTarget, fn()) }, k));
+  $("#btnPat").addEventListener("click", () => S.d.mode === "song" && toggleMode());
+  $("#btnSong").addEventListener("click", () => S.d.mode !== "song" && toggleMode());
+  $("#btnPlay").addEventListener("click", togglePlay);
+  $("#btnStop").addEventListener("click", () => { if (!E.playing) { E.pos = 0; } stopPlay(); });
+  $("#btnRec").addEventListener("click", () => { S.recArmed = !S.recArmed; UI.renderTop(); if (S.recArmed) toast(S.d.mixer.some((m) => m.armed) ? "Recording armed: press Play to record your mic." : "Recording armed: play notes on the keyboard while playing (PAT mode). To record a mic, arm a mixer track."); });
+  $("#btnMetro").addEventListener("click", () => { E.metronome = !E.metronome; UI.renderTop(); });
+  $("#btnTyping").addEventListener("click", toggleTyping);
+  $("#octDown").addEventListener("click", () => { S.octave = Math.max(0, S.octave - 1); UI.renderTop(); });
+  $("#octUp").addEventListener("click", () => { S.octave = Math.min(8, S.octave + 1); UI.renderTop(); });
+  const tempo = $("#tempo");
+  tempo.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); tempo.setPointerCapture(e.pointerId);
+    const b0 = Number(S.d.bpm), y0 = e.clientY;
+    const mv = (ev) => { const v = clamp(Math.round((b0 + (y0 - ev.clientY) / (ev.shiftKey ? 20 : 2)) * (ev.shiftKey ? 100 : 1)) / (ev.shiftKey ? 100 : 1), 20, 999); editQuiet((d) => (d.bpm = v)); tempo.textContent = v.toFixed(3); };
+    const up = () => { tempo.removeEventListener("pointermove", mv); tempo.removeEventListener("pointerup", up); commit(); };
+    tempo.addEventListener("pointermove", mv); tempo.addEventListener("pointerup", up);
+  });
+  tempo.addEventListener("dblclick", async () => { const v = parseFloat(await ask("Tempo (BPM)", String(S.d.bpm))); if (v >= 20 && v <= 999) edit((d) => (d.bpm = v)); });
+  tempo.addEventListener("wheel", (e) => { e.preventDefault(); editQuiet((d) => (d.bpm = clamp(Number(d.bpm) - Math.sign(e.deltaY), 20, 999))); tempo.textContent = Number(S.d.bpm).toFixed(3); clearTimeout(tempo._t); tempo._t = setTimeout(commit, 300); }, { passive: false });
+  $("#patPrev").addEventListener("click", () => stepPattern(-1));
+  $("#patNext").addEventListener("click", () => stepPattern(1));
+  $("#patName").addEventListener("click", (e) => patternMenu(e.currentTarget));
+  $("#patNew").addEventListener("click", newPattern);
+  const snap = $("#snap");
+  for (const [v, l] of SNAPS) snap.append(h("option", { value: v, selected: v === S.snap }, l));
+  snap.addEventListener("change", () => { S.snap = +snap.value; drawPlaylist(); drawPiano(); });
+  UI.masterKnob = knob({ size: 30, small: true, label: "Master volume", min: -40, max: 6, def: 0, value: 0, unit: "dB", onInput: (v) => editQuiet((d) => (d.mixer[0].vol_db = v)), onChange: commit });
+  $("#masterKnob").append(UI.masterKnob);
+  for (const b of $$("[data-win]")) b.addEventListener("click", () => {
+    const k = b.dataset.win;
+    if (k === "browser") return toggleBrowser();
+    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot() }[k];
+    WM.toggle(k, open);
+  });
+  $("#mcpPill").addEventListener("click", () => openSettings("mcp"));
+  $("#browserSearch").addEventListener("input", () => Browser.render());
+  document.addEventListener("mouseover", (e) => { const t = e.target.closest("[data-hint]"); if (t && t.dataset.hint) UI.hint(t.dataset.hint); });
+}
+function firstFreeTrack() { const used = new Set(S.d.playlist.clips.map((c) => c.track)); let i = 0; while (used.has(i)) i++; return i; }
+function toggleBrowser() { $("#browser").hidden = !$("#browser").hidden; UI.updateWinButtons(); WM.renderAll(); }
+function toggleTyping() { S.typing = !S.typing; UI.renderTop(); toast(S.typing ? "Typing keyboard to piano: ON" : "Typing keyboard to piano: OFF (letters are shortcuts)"); }
+function resetLayout() { for (const k of Object.keys(localStorage)) if (k.startsWith("win:")) localStorage.removeItem(k); location.reload(); }
+async function save() { await flush(); toast("Saved."); }
+async function undo() { await flush(); const r = await api("POST", "/api/undo"); if (r.changed) await pull(true); else toast("Nothing to undo."); }
+async function redo() { await flush(); const r = await api("POST", "/api/redo"); if (r.changed) await pull(true); else toast("Nothing to redo."); }
+
+/* ------------------------------------------------------------------ typing keyboard & shortcuts */
+const KEYMAP = { KeyZ: 0, KeyS: 1, KeyX: 2, KeyD: 3, KeyC: 4, KeyV: 5, KeyG: 6, KeyB: 7, KeyH: 8, KeyN: 9, KeyJ: 10, KeyM: 11, Comma: 12, Period: 14, Slash: 16,
+  KeyQ: 12, Digit2: 13, KeyW: 14, Digit3: 15, KeyE: 16, KeyR: 17, Digit5: 18, KeyT: 19, Digit6: 20, KeyY: 21, Digit7: 22, KeyU: 23, KeyI: 24, Digit9: 25, KeyO: 26, Digit0: 27, KeyP: 28, BracketLeft: 29, Equal: 30, BracketRight: 31 };
+const held = new Map();
+function noteDown(p, v = 100) {
+  const ch = S.selCh;
+  if (!ch) return toast("Select a channel in the channel rack first.");
+  E.keyOn(ch, p, v);
+  S.pressed.add(p); markKeys();
+  if (WM.isOpen("piano")) drawPiano();
+  if (S.recArmed && E.playing && S.d.mode !== "song") held.set(p, { ch, start: E.position(), v });
+}
+function noteUp(p) {
+  E.keyOff(S.selCh, p);
+  S.pressed.delete(p); markKeys();
+  if (WM.isOpen("piano")) drawPiano();
+  const r = held.get(p);
+  if (r) {
+    held.delete(p);
+    const q = S.snap || 0.25;
+    let end = E.position(); if (end < r.start) end += Song.loopBeats(S.d);
+    const n = { id: uid(), p, s: Math.max(0, Math.round(r.start / q) * q), d: Math.max(q, Math.round((end - r.start) / q) * q), v: r.v };
+    editQuiet((d) => { const pt = Song.pattern(d); const c = pt.data[r.ch] || (pt.data[r.ch] = { steps: [], notes: [] }); c.notes = [...(c.notes || []), n]; });
+    clearTimeout(S.recT); S.recT = setTimeout(commit, 400);
+  }
+}
+function onKeyDown(e) {
+  const t = e.target;
+  if (t.matches && t.matches("input, textarea, select, [contenteditable]")) { if (e.key === "Escape") t.blur(); return; }
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl) {
+    if (k === "s") { e.preventDefault(); save(); }
+    else if (k === "z" && !e.shiftKey) { e.preventDefault(); undo(); }
+    else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
+    else if (k === "r") { e.preventDefault(); e.shiftKey ? exportSong({ master: true }) : openExport(); }
+    else if (k === "o" || k === "n") { e.preventDefault(); openSongs(); }
+    else if (k === "t") { e.preventDefault(); toggleTyping(); }
+    else if (prKey(e)) e.preventDefault();
+    return;
+  }
+  if (e.altKey && e.key === "F8") { e.preventDefault(); toggleBrowser(); return; }
+  const fk = { F1: openHelp, F2: renamePattern, F4: newPattern, F5: () => WM.toggle("playlist", openPlaylist), F6: () => WM.toggle("rack", openRack), F7: () => WM.toggle("piano", openPiano), F8: () => toggleBrowser(), F9: () => WM.toggle("mixer", openMixer), F10: () => openSettings("audio"), F11: () => WM.toggle("copilot", () => openCopilot()) }[e.key];
+  if (fk) { e.preventDefault(); fk(); return; }
+  if (e.code === "Space") { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
+  if (e.key === "Escape") { if (Menu.el) Menu.close(); else if (WM.focused) WM.close(WM.focused); return; }
+  if (e.code === "NumpadAdd") { stepPattern(1); return; }
+  if (e.code === "NumpadSubtract") { stepPattern(-1); return; }
+  if (prKey(e)) { e.preventDefault(); return; }
+  if ((e.key === "Delete" || e.key === "Backspace") && WM.focused === "playlist" && PL.sel) { const id = PL.sel; PL.sel = null; edit((d) => (d.playlist.clips = d.playlist.clips.filter((c) => c.id !== id))); return; }
+  if (e.code === "KeyL" && !e.repeat) { toggleMode(); return; }
+  if (S.typing && e.code in KEYMAP) { e.preventDefault(); if (!e.repeat) noteDown(12 * S.octave + KEYMAP[e.code]); return; }
+  if (!S.typing) {
+    const tl = { KeyP: "draw", KeyD: "del", KeyB: "paint", KeyT: "mute" }[e.code];
+    if (tl) { if (WM.focused === "piano") { PR.tool = tl === "paint" ? "draw" : tl === "mute" ? PR.tool : tl; WM.render("piano"); } else { PL.tool = tl; if (WM.isOpen("playlist")) WM.render("playlist"); } }
+  }
+}
+function onKeyUp(e) { if (S.typing && e.code in KEYMAP) noteUp(12 * S.octave + KEYMAP[e.code]); }
+
+/* ------------------------------------------------------------------ MIDI keyboards */
+const MIDI = {
+  status: "",
+  async init() {
+    if (!navigator.requestMIDIAccess) { this.status = "This window has no MIDI support."; return; }
+    try {
+      const acc = await navigator.requestMIDIAccess();
+      const bind = () => { const names = []; for (const inp of acc.inputs.values()) { inp.onmidimessage = (m) => this.msg(m.data); names.push(inp.name); } this.status = names.length ? "Connected: " + names.join(", ") : "No MIDI keyboard found."; };
+      bind(); acc.onstatechange = bind;
+    } catch (e) { this.status = "MIDI access was refused."; }
+  },
+  msg([st, a, b]) {
+    const c = st & 0xf0;
+    if (c === 0x90 && b > 0) noteDown(a, b);
+    else if (c === 0x80 || (c === 0x90 && b === 0)) noteUp(a);
+  },
+};
+
+/* ------------------------------------------------------------------ frame loop: clock, playheads, meters, scopes */
+const mbuf = new Float32Array(1024);
+const peakHold = {};
+function lvl(an) { an.getFloatTimeDomainData(mbuf); let m = 0; for (let i = 0; i < mbuf.length; i += 2) { const v = Math.abs(mbuf[i]); if (v > m) m = v; } return m; }
+function frame() {
+  if (S.d) {
+    const b = E.position(), sg = sig(S.d);
+    const bar = Math.floor(b / sg) + 1, step = Math.floor((b % sg) * 4) + 1, tick = Math.floor(((b * 4) % 1) * 24);
+    $("#clock").textContent = `${bar}:${String(step).padStart(2, "0")}:${String(tick).padStart(2, "0")}`;
+    if (E.playing) {
+      if (WM.isOpen("playlist") && S.d.mode === "song") drawPlaylist();
+      if (WM.isOpen("piano") && S.d.mode !== "song") drawPiano();
+      if (WM.isOpen("rack") && S.d.mode !== "song") {
+        const st = Math.floor(b * 4);
+        if (st !== S.lastStep) { S.lastStep = st; for (const x of $$(".step.play")) x.classList.remove("play"); for (const x of $$(`.step[data-i="${st}"]`)) x.classList.add("play"); }
+      }
+    } else if (S.lastStep !== undefined) { S.lastStep = undefined; for (const x of $$(".step.play")) x.classList.remove("play"); }
+    for (const cv of $$("canvas.meter")) {
+      const I = E.G.ins[+cv.dataset.ins]; if (!I) continue;
+      const v = lvl(I.an), db = v > 0 ? 20 * Math.log10(v) : -90, n = clamp((db + 60) / 66, 0, 1);
+      const key = cv.dataset.ins; peakHold[key] = Math.max((peakHold[key] || 0) - 0.006, n);
+      const g = cv.getContext("2d"), W = cv.width, H = cv.height;
+      g.fillStyle = "#0B0C10"; g.fillRect(0, 0, W, H);
+      const grd = g.createLinearGradient(0, H, 0, 0); grd.addColorStop(0, "#2FD3B5"); grd.addColorStop(0.75, "#E8B04B"); grd.addColorStop(1, "#FF5A3C");
+      g.fillStyle = grd; g.fillRect(2, H * (1 - n), W - 4, H * n);
+      g.fillStyle = "#F3F1EC"; g.fillRect(2, H * (1 - peakHold[key]), W - 4, 2);
+    }
+    const sc = $("#outScope");
+    if (sc && E.G.ins[0]) {
+      const g = fitCanvas(sc, sc.clientWidth, sc.clientHeight), W = sc.clientWidth, H = sc.clientHeight;
+      E.G.ins[0].an.getFloatTimeDomainData(mbuf);
+      g.fillStyle = "#0B0C10"; g.fillRect(0, 0, W, H);
+      g.beginPath(); for (let x = 0; x < W; x++) { const v = mbuf[Math.floor((x / W) * 1024)]; const y = H / 2 - v * H * 0.48; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+      g.strokeStyle = "#FF5A3C"; g.lineWidth = 1.2; g.stroke();
+    }
+    drawScopes();
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ------------------------------------------------------------------ boot */
+async function loadPlugins() { try { S.plugins = (await api("GET", "/api/plugins")).plugins; } catch (e) { S.plugins = []; } Browser.render(); }
+function sendCatalog() {
+  const inst = {}, fx = {};
+  for (const [k, v] of Object.entries(INSTRUMENTS)) inst[k] = { label: v.label, about: v.about, presets: Object.keys(v.cls.PRESETS), params: v.cls.DEFS.map((d) => ({ k: d.k, label: d.label, min: d.min, max: d.max, def: d.def, opts: d.opts })) };
+  for (const [k, v] of Object.entries(EFFECTS)) fx[k] = { label: v.label, about: v.about, params: v.cls.DEFS.map((d) => ({ k: d.k, label: d.label, min: d.min, max: d.max, def: d.def, opts: d.opts })) };
+  api("PUT", "/api/catalog", { instruments: inst, effects: fx, packs: Browser.packs.map((p) => ({ name: p.name, files: p.files })) }).catch(() => {});
+}
+async function boot() {
+  buildToolbar();
+  await E.init();
+  const st = await api("GET", "/api/state");
+  adopt(st.project, st.version);
+  try { S.components = await api("GET", "/api/components"); } catch (e) { S.components = { full: true }; }
+  await loadPlugins();
+  await Browser.load();
+  sendCatalog();
+  const fresh = !localStorage.getItem("win:playlist");
+  openPlaylist();
+  openRack();
+  if (fresh) { const ws = $("#workspace"); const pw = WM.wins.playlist; pw.x = 0; pw.y = 0; pw.w = ws.clientWidth; pw.h = ws.clientHeight; WM.place(pw); const rk = WM.wins.rack; rk.x = 24; rk.y = 34; WM.place(rk); WM.focus("rack"); }
+  document.addEventListener("keydown", onKeyDown);
+  document.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", () => { for (const p of [...S.pressed]) noteUp(p); });
+  window.addEventListener("resize", () => { drawPlaylist(); drawPiano(); });
+  document.addEventListener("pointerdown", () => E.resume(), { once: true });
+  MIDI.init();
+  if (!S.components.full) openComponents();
+  requestAnimationFrame(frame);
+  setTimeout(poll, 1000);
+  UI.hint("Welcome to Musi-Co. Space plays, F6 channel rack, F5 playlist, F7 piano roll, F9 mixer. Ctrl+T toggles the typing keyboard.");
+}
+window.addEventListener("DOMContentLoaded", () => boot().catch((e) => { console.error(e); document.body.append(h("pre", { class: "fatal" }, "Musi-Co failed to start: " + e.message)); }));

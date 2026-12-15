@@ -1,0 +1,451 @@
+/* Musi-Co audio engine: builds the audio graph from the song, schedules playback, renders offline. */
+"use strict";
+
+const SR = 44100;
+const sig = (d) => d.sig || 4;
+
+/* ------------------------------------------------------------------ song helpers (shared with the UI) */
+const Song = {
+  pattern(d, id) { return d.patterns.find((p) => p.id === (id || d.current_pattern)) || d.patterns[0]; },
+  channel(d, id) { return d.channels.find((c) => c.id === id); },
+  patternBeats(d, p) {
+    let end = Math.max(4, (p.bars || 0) * sig(d));
+    for (const cd of Object.values(p.data || {})) {
+      const st = cd.steps || [];
+      for (let i = st.length - 1; i >= 0; i--) if (st[i]) { end = Math.max(end, (i + 1) / 4); break; }
+      for (const n of cd.notes || []) end = Math.max(end, n.s + n.d);
+    }
+    return Math.max(sig(d), Math.ceil(end / sig(d) - 1e-6) * sig(d));
+  },
+  songBeats(d) {
+    let end = 0;
+    for (const c of d.playlist.clips) end = Math.max(end, c.start + c.len);
+    return Math.max(sig(d), Math.ceil(end / sig(d) - 1e-6) * sig(d));
+  },
+  loopBeats(d) { return d.mode === "song" ? Song.songBeats(d) : Song.patternBeats(d, Song.pattern(d)); },
+  /* note events in content beats [x0, x1): {ch, b, p, v, d} */
+  events(d, x0, x1, onlyCh) {
+    const out = [];
+    const emit = (p, base, from, to, cutEnd) => {
+      for (const [cid, cd] of Object.entries(p.data || {})) {
+        if (onlyCh && cid !== onlyCh) continue;
+        const ch = Song.channel(d, cid);
+        if (!ch) continue;
+        (cd.steps || []).forEach((on, i) => {
+          if (!on) return;
+          const b = base + i * 0.25;
+          if (b >= from && b < to && b < cutEnd) out.push({ ch: cid, b, p: ch.root || 60, v: typeof on === "number" ? on : 100, d: 0.25 });
+        });
+        for (const n of cd.notes || []) {
+          const b = base + n.s;
+          if (b >= from && b < to && b < cutEnd) out.push({ ch: cid, b, p: n.p, v: n.v ?? 100, d: Math.min(n.d, cutEnd - b) });
+        }
+      }
+    };
+    if (d.mode !== "song") {
+      const p = Song.pattern(d);
+      emit(p, 0, x0, x1, Infinity);
+    } else {
+      for (const c of d.playlist.clips) {
+        if (c.kind !== "pattern" || d.playlist.tracks[c.track]?.mute || c.mute) continue;
+        const end = c.start + c.len;
+        if (end <= x0 || c.start >= x1) continue;
+        const p = d.patterns.find((q) => q.id === c.ref);
+        if (!p) continue;
+        const PL = Song.patternBeats(d, p);
+        const off = c.off || 0;
+        for (let base = c.start - off; base < Math.min(end, x1); base += PL) {
+          if (base + PL <= Math.max(x0, c.start)) continue;
+          emit(p, base, Math.max(x0, c.start), Math.min(x1, end), end);
+        }
+      }
+    }
+    return out;
+  },
+  /* audio regions in content beats: {ch, start, len, off(sec)} */
+  audioRegions(d) {
+    if (d.mode !== "song") return [];
+    return d.playlist.clips.filter((c) => c.kind === "audio" && !d.playlist.tracks[c.track]?.mute && !c.mute)
+      .map((c) => ({ id: c.id, ch: c.ref, start: c.start, len: c.len, off: c.off || 0 }));
+  },
+};
+
+/* ------------------------------------------------------------------ graph */
+class Graph {
+  constructor(ctx, opts = {}) {
+    this.ctx = ctx; this.offline = !!opts.offline; this.env = opts.env || {};
+    this.ins = []; this.chans = {}; this.d = null;
+    this.out = ctx.createGain();
+    if (!opts.noDestination) this.out.connect(ctx.destination);
+  }
+  bpm() { return this.d ? Number(this.d.bpm) : 120; }
+
+  sync(d) {
+    this.d = d;
+    const ctx = this.ctx;
+    // inserts
+    d.mixer.forEach((m, i) => {
+      let I = this.ins[i];
+      if (!I) {
+        I = this.ins[i] = { input: ctx.createGain(), pan: ctx.createStereoPanner(), vol: ctx.createGain(), mute: ctx.createGain(),
+                            an: ctx.createAnalyser(), output: ctx.createGain(), fx: [], fxSig: null, route: null, frozen: null };
+        I.an.fftSize = 2048;
+        I.pan.connect(I.vol).connect(I.mute).connect(I.output);
+        I.output.connect(I.an);
+        I.input.connect(I.pan);
+      }
+      const hasVst = m.fx.some((f) => f.type === "vst" && f.enabled !== false);
+      const fsig = JSON.stringify(m.fx.map((f) => [f.id, f.type, f.enabled !== false])) + (hasVst ? "v" : "");
+      if (fsig !== I.fxSig) this.rebuildFx(I, m, i, hasVst);
+      else for (const f of I.fx) { const src = m.fx.find((x) => x.id === f.id); if (src && f.obj) f.obj.set({ ...fxDefaults(f.type), ...(src.params || {}) }); }
+      const t = ctx.currentTime;
+      I.pan.pan.setTargetAtTime(m.pan || 0, t, 0.01);
+      I.vol.gain.setTargetAtTime(Math.pow(10, (m.vol_db || 0) / 20), t, 0.01);
+    });
+    // routing & solo
+    const solo = d.mixer.some((m, i) => i > 0 && m.solo);
+    d.mixer.forEach((m, i) => {
+      const I = this.ins[i];
+      const target = i === 0 ? this.out : (this.ins[m.route || 0] || this.ins[0]).input;
+      if (I.route !== target) { if (I.route) try { I.output.disconnect(I.route); } catch (e) {} I.output.connect(target); I.route = target; }
+      const audible = !m.mute && (i === 0 || !solo || m.solo);
+      I.mute.gain.setTargetAtTime(audible ? 1 : 0, ctx.currentTime, 0.01);
+    });
+    this.wireSidechains(d);
+    // channels
+    const seen = new Set();
+    for (const ch of d.channels) {
+      seen.add(ch.id);
+      let C = this.chans[ch.id];
+      const kindSig = ch.type + "|" + (ch.synth || "");
+      if (!C || C.kindSig !== kindSig) {
+        if (C) this.removeChannel(ch.id);
+        C = this.chans[ch.id] = { kindSig, gain: ctx.createGain(), pan: ctx.createStereoPanner(), an: ctx.createAnalyser(), inst: null, insert: null };
+        C.an.fftSize = 2048;
+        C.gain.connect(C.pan); C.pan.connect(C.an);
+        if (ch.type === "sampler") C.inst = new Sampler(ctx, C.gain, resolveParams("sampler", ch.preset, ch.params), ch);
+        else if (ch.type === "synth" && INSTRUMENTS[ch.synth]) C.inst = new INSTRUMENTS[ch.synth].cls(ctx, C.gain, resolveParams(ch.synth, ch.preset, ch.params), ch, { offline: this.offline });
+      } else if (C.inst) {
+        const type = ch.type === "sampler" ? "sampler" : ch.synth;
+        C.inst.update(resolveParams(type, ch.preset, ch.params));
+        if (C.inst.setChannel) C.inst.setChannel(ch);
+      }
+      const ins = this.ins[ch.insert ?? 0] || this.ins[0];
+      if (C.insert !== ins) { if (C.insert) try { C.pan.disconnect(C.insert.input); } catch (e) {} C.pan.connect(ins.input); C.insert = ins; }
+      const t = ctx.currentTime;
+      C.gain.gain.setTargetAtTime(ch.mute ? 0 : ch.vol ?? 0.78, t, 0.01);
+      C.pan.pan.setTargetAtTime(ch.pan || 0, t, 0.01);
+    }
+    for (const id of Object.keys(this.chans)) if (!seen.has(id)) this.removeChannel(id);
+  }
+
+  removeChannel(id) {
+    const C = this.chans[id];
+    if (!C) return;
+    if (C.inst) C.inst.dispose();
+    try { C.pan.disconnect(); C.gain.disconnect(); } catch (e) {}
+    delete this.chans[id];
+  }
+
+  rebuildFx(I, m, idx, hasVst) {
+    try { I.input.disconnect(); } catch (e) {}
+    for (const f of I.fx) if (f.obj) f.obj.dispose();
+    I.fx = []; I.fxSig = JSON.stringify(m.fx.map((f) => [f.id, f.type, f.enabled !== false])) + (hasVst ? "v" : "");
+    I.hasVst = hasVst;
+    if (I.frozenIn) { try { I.frozenIn.disconnect(); } catch (e) {} I.frozenIn = null; }
+    if (hasVst) {
+      // the chain is processed by the engine (frozen); the live input is muted and the frozen audio plays instead
+      I.frozenIn = this.ctx.createGain(); I.frozenIn.connect(I.pan);
+      return;
+    }
+    let node = I.input;
+    for (const f of m.fx) {
+      if (f.enabled === false || !EFFECTS[f.type]) continue;
+      const obj = new EFFECTS[f.type].cls(this.ctx, { ...fxDefaults(f.type), ...(f.params || {}) }, this);
+      node.connect(obj.input);
+      node = obj.output;
+      I.fx.push({ id: f.id, type: f.type, obj });
+    }
+    node.connect(I.pan);
+    I.sidechains = null;
+  }
+
+  wireSidechains(d) {
+    d.mixer.forEach((m, i) => {
+      const I = this.ins[i];
+      for (const f of I.fx) {
+        if (f.type !== "ducker") continue;
+        const src = this.ins[Number(f.obj.p.source)];
+        if (f.src === src) continue;
+        if (f.src) try { f.src.output.disconnect(f.obj.node); } catch (e) {}
+        if (src && src !== I) { src.output.connect(f.obj.node, 0, 1); f.src = src; }
+      }
+    });
+  }
+
+  ready() { return Promise.all(Object.values(this.chans).map((c) => c.inst && c.inst.ready())); }
+  finalize() { for (const c of Object.values(this.chans)) if (c.inst && c.inst.finalize) c.inst.finalize(); }
+  noteOn(chId, t, p, v, dur) { const C = this.chans[chId]; if (C && C.inst) C.inst.noteOn(t, p, v, dur); }
+  noteOff(chId, t, p) { const C = this.chans[chId]; if (C && C.inst) C.inst.noteOff(t, p); }
+  allOff(t) { for (const C of Object.values(this.chans)) if (C.inst) C.inst.allOff(t); }
+  fxObj(insert, fxId) { const I = this.ins[insert]; return I && I.fx.find((f) => f.id === fxId)?.obj; }
+}
+
+/* ------------------------------------------------------------------ WAV */
+function encodeWav(channels, sr = SR, bits = 24) {
+  const n = channels[0].length, nc = channels.length, bps = bits / 8;
+  const buf = new ArrayBuffer(44 + n * nc * bps), v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, "RIFF"); v.setUint32(4, 36 + n * nc * bps, true); w(8, "WAVE"); w(12, "fmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, bits === 32 ? 3 : 1, true); v.setUint16(22, nc, true); v.setUint32(24, sr, true);
+  v.setUint32(28, sr * nc * bps, true); v.setUint16(32, nc * bps, true); v.setUint16(34, bits, true); w(36, "data"); v.setUint32(40, n * nc * bps, true);
+  let o = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < nc; c++) {
+    const s = Math.max(-1, Math.min(1, channels[c][i]));
+    if (bits === 32) v.setFloat32(o, channels[c][i], true);
+    else if (bits === 24) { const x = Math.round(s * 8388607); v.setUint8(o, x & 255); v.setUint8(o + 1, (x >> 8) & 255); v.setUint8(o + 2, (x >> 16) & 255); }
+    else v.setInt16(o, Math.round(s * 32767), true);
+    o += bps;
+  }
+  return new Blob([buf], { type: "audio/wav" });
+}
+
+/* ------------------------------------------------------------------ engine */
+const E = {
+  ctx: null, G: null, d: null, playing: false, startCtx: 0, startBeat: 0, pos: 0, sched: 0, timer: null,
+  sources: new Set(), metronome: false, vstBufs: {}, freezes: {}, vstPending: {}, buffers: new Map(), onTick: null,
+  liveWs: null, status: "",
+
+  async init() {
+    this.ctx = new AudioContext({ latencyHint: "interactive", sampleRate: SR });
+    await this.ctx.audioWorklet.addModule("js/worklets.js");
+    this.G = new Graph(this.ctx, { env: { bpm: () => this.bpm() } });
+    this.G.env = this.G;
+  },
+  bpm() { return this.d ? Number(this.d.bpm) : 120; },
+  sync(d) {
+    const modeChanged = this.d && (this.d.mode !== d.mode || this.d.current_pattern !== d.current_pattern);
+    this.d = d;
+    this.G.sync(d);
+    this.loadAudio(d);
+    this.scheduleRenders();
+    if (this.playing && modeChanged) this.play(0);
+  },
+  resume() { if (this.ctx.state !== "running") this.ctx.resume(); },
+
+  /* ---------- timing */
+  beatAt(t) { return this.startBeat + ((t - this.startCtx) * this.bpm()) / 60; },
+  timeAt(b) { return this.startCtx + ((b - this.startBeat) * 60) / this.bpm(); },
+  loopLen() { return Song.loopBeats(this.d); },
+  position() { if (!this.playing) return this.pos; const L = this.loopLen(); const b = this.beatAt(this.ctx.currentTime); return ((b % L) + L) % L; },
+
+  play(from = null) {
+    this.resume();
+    this.stop(true);
+    const L = this.loopLen();
+    this.startBeat = from ?? (this.pos >= L ? 0 : this.pos);
+    this.startCtx = this.ctx.currentTime + 0.06;
+    this.sched = this.startBeat;
+    this.playing = true;
+    this.firstRange = true;
+    this.tick();
+    this.timer = setInterval(() => this.tick(), 25);
+  },
+  stop(keep) {
+    if (this.playing) this.pos = this.position();
+    if (!keep && !this.playing) this.pos = 0;
+    this.playing = false;
+    clearInterval(this.timer);
+    const t = this.ctx.currentTime;
+    for (const s of this.sources) { try { s.stop(t + 0.01); } catch (e) {} }
+    this.sources.clear();
+    this.G.allOff(t);
+  },
+  seek(b) { if (this.playing) this.play(b); else this.pos = b; },
+
+  tick() {
+    const d = this.d, L = this.loopLen();
+    const horizon = this.beatAt(this.ctx.currentTime + 0.12);
+    if (horizon <= this.sched) return;
+    this.scheduleRange(this.sched, horizon, L);
+    this.sched = horizon;
+  },
+  scheduleRange(c0, c1, L) {
+    const d = this.d;
+    for (let k = Math.floor(c0 / L); k * L < c1; k++) {
+      const base = k * L, x0 = Math.max(0, c0 - base), x1 = Math.min(L, c1 - base);
+      if (x1 <= x0) continue;
+      for (const e of Song.events(d, x0, x1)) {
+        if (this.vstChan(e.ch)) continue;
+        const t = this.timeAt(base + e.b);
+        this.G.noteOn(e.ch, Math.max(t, this.ctx.currentTime), e.p, e.v, (e.d * 60) / this.bpm());
+      }
+      if (this.metronome) for (let b = Math.ceil(x0); b < x1; b++) this.click(this.timeAt(base + b), b % sig(d) === 0);
+      this.scheduleBuffers(base, x0, x1, this.firstRange && k === Math.floor(c0 / L));
+    }
+    this.firstRange = false;
+  },
+  /* audio clips, rendered VST channels and frozen inserts */
+  regions() {
+    const d = this.d, L = this.loopLen(), out = [];
+    for (const r of Song.audioRegions(d)) {
+      const ch = Song.channel(d, r.ch);
+      const buf = ch && this.buffers.get(ch.file);
+      if (buf && buf !== "loading") out.push({ buf, node: this.G.chans[ch.id]?.gain, start: r.start, len: r.len, off: r.off });
+    }
+    for (const [cid, v] of Object.entries(this.vstBufs)) if (v.buf && v.mode === this.modeKey() && this.G.chans[cid]) out.push({ buf: v.buf, node: this.G.chans[cid].gain, start: 0, len: L, off: 0 });
+    for (const [i, v] of Object.entries(this.freezes)) { const I = this.G.ins[i]; if (v.buf && v.mode === this.modeKey() && I && I.frozenIn) out.push({ buf: v.buf, node: I.frozenIn, start: 0, len: L, off: 0 }); }
+    return out;
+  },
+  scheduleBuffers(base, x0, x1, first) {
+    const spb = 60 / this.bpm();
+    for (const r of this.regions()) {
+      if (!r.node) continue;
+      let offBeats = null;
+      if (r.start >= x0 && r.start < x1) offBeats = 0;
+      else if (first && r.start < x0 && r.start + r.len > x0) offBeats = x0 - r.start;
+      if (offBeats === null) continue;
+      const s = this.ctx.createBufferSource();
+      s.buffer = r.buf;
+      s.connect(r.node);
+      const when = Math.max(this.ctx.currentTime, this.timeAt(base + r.start + offBeats));
+      const off = r.off + offBeats * spb;
+      const dur = (r.len - offBeats) * spb;
+      if (off < r.buf.duration) { s.start(when, off, Math.max(0.01, dur)); this.sources.add(s); s.onended = () => this.sources.delete(s); }
+    }
+  },
+  click(t, accent) {
+    const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.frequency.value = accent ? 1760 : 1320;
+    g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+    o.connect(g).connect(this.G.out); o.start(t); o.stop(t + 0.06);
+  },
+
+  /* ---------- audio files used by audio clips */
+  loadAudio(d) {
+    for (const ch of d.channels) {
+      if (ch.type !== "audio" || !ch.file || this.buffers.has(ch.file)) continue;
+      this.buffers.set(ch.file, "loading");
+      loadSample(ch.file).then((b) => this.buffers.set(ch.file, b));
+    }
+  },
+
+  /* ---------- keyboard / live */
+  keyOn(chId, p, v = 100) {
+    this.resume();
+    const ch = Song.channel(this.d, chId);
+    if (!ch) return;
+    if (ch.type === "vst") return this.liveSend({ key: ch.id, type: "on", p, v }, ch);
+    this.G.noteOn(chId, this.ctx.currentTime, p, v, null);
+  },
+  keyOff(chId, p) {
+    const ch = Song.channel(this.d, chId);
+    if (!ch) return;
+    if (ch.type === "vst") return this.liveSend({ key: ch.id, type: "off", p }, ch);
+    this.G.noteOff(chId, this.ctx.currentTime, p);
+  },
+  preview(chId, p = null) { const ch = Song.channel(this.d, chId); if (!ch) return; const pitch = p ?? (ch.root || 60); this.keyOn(chId, pitch, 100); setTimeout(() => this.keyOff(chId, pitch), 250); },
+  liveSend(msg, ch) {
+    if (!this.liveOpen?.[ch.id]) {
+      this.liveOpen = this.liveOpen || {};
+      this.liveOpen[ch.id] = true;
+      api("POST", "/api/vst/live/open", { key: ch.id, path: ch.path, plugin_name: ch.plugin_name, state: ch.state });
+    }
+    if (!this.liveWs || this.liveWs.readyState > 1) { this.liveWs = new WebSocket(`ws://${location.host}/ws/live`); this.liveQ = []; this.liveWs.onopen = () => { for (const m of this.liveQ) this.liveWs.send(m); this.liveQ = []; }; }
+    const s = JSON.stringify(msg);
+    if (this.liveWs.readyState === 1) this.liveWs.send(s); else this.liveQ.push(s);
+  },
+
+  /* ---------- VST instruments and VST effect chains are rendered by the engine process */
+  modeKey() { const d = this.d; return d.mode === "song" ? "song" : "pat:" + d.current_pattern; },
+  vstChan(id) { const ch = Song.channel(this.d, id); return ch && ch.type === "vst"; },
+  scheduleRenders() {
+    clearTimeout(this.renderTimer);
+    this.renderTimer = setTimeout(() => this.renderVst(), 500);
+  },
+  async renderVst() {
+    const d = this.d, L = this.loopLen(), secs = (L * 60) / this.bpm();
+    for (const ch of d.channels.filter((c) => c.type === "vst")) {
+      const ev = Song.events(d, 0, L, ch.id).map((e) => ({ t: (e.b * 60) / this.bpm(), p: e.p, v: e.v, d: (e.d * 60) / this.bpm() }));
+      const sigS = JSON.stringify([ev, ch.path, ch.plugin_name, ch.state, ch.state_rev, secs]);
+      const cur = this.vstBufs[ch.id];
+      if (cur && cur.sig === sigS) continue;
+      if (!ev.length) { this.vstBufs[ch.id] = { sig: sigS, buf: null, mode: this.modeKey() }; continue; }
+      this.setStatus(`Rendering ${ch.name}…`);
+      try {
+        const r = await api("POST", "/api/vst/render", { key: ch.id, path: ch.path, plugin_name: ch.plugin_name, state: ch.state, events: ev, length: secs + 2 });
+        const buf = await loadSample("/files/" + r.file);
+        this.vstBufs[ch.id] = { sig: sigS, buf, mode: this.modeKey() };
+        if (this.playing) this.restartRegions();
+      } catch (e) { toast(`${ch.name}: ${e.message}`, true); this.vstBufs[ch.id] = { sig: sigS, buf: null, mode: this.modeKey() }; }
+    }
+    await this.renderFreezes();
+    this.setStatus("");
+  },
+  async renderFreezes() {
+    const d = this.d;
+    for (let i = 0; i < d.mixer.length; i++) {
+      const m = d.mixer[i];
+      if (!m.fx.some((f) => f.type === "vst" && f.enabled !== false)) { delete this.freezes[i]; continue; }
+      const feeding = d.channels.filter((c) => (c.insert ?? 0) === i);
+      const sigS = JSON.stringify([this.modeKey(), m.fx, feeding, Song.events(d, 0, this.loopLen()).filter((e) => feeding.some((c) => c.id === e.ch)), Song.audioRegions(d), d.bpm]);
+      if (this.freezes[i]?.sig === sigS) continue;
+      this.setStatus(`Processing ${m.name} plugins…`);
+      try {
+        const dry = await this.renderOffline({ onlyInsertInput: i });
+        const fd = new FormData();
+        fd.append("key", "ins" + i); fd.append("chain", JSON.stringify(m.fx)); fd.append("bpm", d.bpm);
+        fd.append("file", encodeWav([dry.getChannelData(0), dry.getChannelData(1)], SR, 32), "dry.wav");
+        const r = await api("POST", "/api/vst/chain", null, fd);
+        SAMPLE_CACHE.delete("/files/" + r.file);
+        const buf = await loadSample("/files/" + r.file);
+        this.freezes[i] = { sig: sigS, buf, mode: this.modeKey() };
+        if (this.playing) this.restartRegions();
+      } catch (e) { toast(`${m.name}: ${e.message}`, true); this.freezes[i] = { sig: sigS, buf: null, mode: this.modeKey() }; }
+    }
+  },
+  restartRegions() { if (this.playing) this.play(this.position()); },
+  setStatus(s) { this.status = s; if (window.UI) UI.status(s); },
+
+  /* ---------- offline rendering: whole song, stems, or one insert's dry input */
+  async renderOffline(opts = {}) {
+    const d = JSON.parse(JSON.stringify(this.d));
+    const L = this.loopLen(), spb = 60 / Number(d.bpm);
+    const tail = opts.onlyInsertInput != null ? 0.5 : 3;
+    const len = Math.ceil((L * spb + tail) * SR);
+    const stemIns = opts.stems ? d.mixer.map((m, i) => i).filter((i) => i === 0 || d.channels.some((c) => (c.insert ?? 0) === i)).slice(0, 15) : null;
+    const nch = stemIns ? stemIns.length * 2 : 2;
+    const octx = new OfflineAudioContext(nch, len, SR);
+    await octx.audioWorklet.addModule("js/worklets.js");
+    const G = new Graph(octx, { offline: true, noDestination: true });
+    G.env = G;
+    if (opts.onlyInsertInput != null) {
+      const k = opts.onlyInsertInput;
+      d.channels = d.channels.filter((c) => (c.insert ?? 0) === k);
+      d.mixer = d.mixer.map((m, i) => ({ ...m, fx: [], vol_db: 0, pan: 0, mute: false, solo: false, route: i === k ? 0 : m.route }));
+      d.mixer[0] = { ...d.mixer[0], fx: [], vol_db: 0 };
+    }
+    G.sync(d);
+    await G.ready();
+    if (stemIns) {
+      octx.destination.channelCount = nch; octx.destination.channelCountMode = "explicit"; octx.destination.channelInterpretation = "discrete";
+      const merger = octx.createChannelMerger(nch);
+      stemIns.forEach((ins, j) => { const sp = octx.createChannelSplitter(2); G.ins[ins].output.connect(sp); sp.connect(merger, 0, 2 * j); sp.connect(merger, 1, 2 * j + 1); });
+      merger.connect(octx.destination);
+    } else G.out.connect(octx.destination);
+    for (const e of Song.events(d, 0, L)) {
+      if (Song.channel(d, e.ch)?.type === "vst") continue;
+      G.noteOn(e.ch, e.b * spb, e.p, e.v, e.d * spb);
+    }
+    G.finalize();
+    const regions = [];
+    for (const r of Song.audioRegions(d)) { const ch = Song.channel(d, r.ch); const b = ch && this.buffers.get(ch.file); if (b && b !== "loading" && G.chans[ch.id]) regions.push({ buf: b, node: G.chans[ch.id].gain, ...r }); }
+    for (const [cid, v] of Object.entries(this.vstBufs)) if (v.buf && G.chans[cid]) regions.push({ buf: v.buf, node: G.chans[cid].gain, start: 0, len: L, off: 0 });
+    if (opts.onlyInsertInput == null) for (const [i, v] of Object.entries(this.freezes)) if (v.buf && G.ins[i]?.frozenIn) regions.push({ buf: v.buf, node: G.ins[i].frozenIn, start: 0, len: L, off: 0 });
+    for (const r of regions) { const s = octx.createBufferSource(); s.buffer = r.buf; s.connect(r.node); s.start(r.start * spb, r.off, r.len * spb); }
+    const out = await octx.startRendering();
+    if (stemIns) out.stemInserts = stemIns;
+    return out;
+  },
+  async ensureRendered() { await this.renderVst(); },
+};

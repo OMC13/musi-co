@@ -1,0 +1,320 @@
+/* Musi-Co UI toolkit: DOM helpers, knobs, faders, LEDs, menus, dialogs and the window manager. */
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const uid = () => Math.random().toString(16).slice(2, 10);
+const NOTE_NAMES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const noteName = (p) => NOTE_NAMES[((p % 12) + 12) % 12] + Math.floor(p / 12);
+const isBlack = (p) => [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k.startsWith("on") && typeof v === "function") el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === "html") el.innerHTML = v;
+    else if (v === true) el.setAttribute(k, "");
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return el;
+}
+function svg(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const kid of kids.flat()) if (kid) el.append(kid);
+  return el;
+}
+
+async function api(method, path, body, form) {
+  const opt = { method, headers: {} };
+  if (form) opt.body = form;
+  else if (body !== undefined && body !== null) { opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+  const r = await fetch(path, opt);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (!r.ok) { const err = new Error((data && (data.error || data.detail)) || `HTTP ${r.status}`); err.status = r.status; throw err; }
+  return data;
+}
+
+function toast(msg, err) {
+  if (err && typeof needsComponents === "function" && needsComponents(msg)) err = false;
+  const t = h("div", { class: "toast" + (err ? " err" : "") }, msg);
+  $("#toasts").append(t);
+  setTimeout(() => t.classList.add("out"), err ? 6000 : 3200);
+  setTimeout(() => t.remove(), err ? 6500 : 3700);
+}
+
+async function trackJob(promise, label, onDone) {
+  let jid;
+  try { jid = (await promise).job; } catch (e) { toast(e.message, true); return null; }
+  const bar = h("i"), msg = h("small");
+  const el = h("div", { class: "toast job" }, h("b", {}, label), h("div", { class: "pbar" }, bar), msg);
+  $("#toasts").append(el);
+  for (;;) {
+    await new Promise((r) => setTimeout(r, 600));
+    let j;
+    try { j = await api("GET", `/api/jobs/${jid}`); } catch (e) { continue; }
+    bar.style.width = Math.max(2, j.progress * 100) + "%";
+    msg.textContent = j.message || "";
+    if (j.status === "done") { el.remove(); onDone && onDone(j.result); return j.result; }
+    if (j.status === "error") { el.remove(); toast(`${label} failed: ${j.error}`, true); return null; }
+  }
+}
+
+/* ------------------------------------------------------------------ value formatting */
+function fmtVal(v, def) {
+  if (def && def.labels && def.opts) { const i = def.opts.indexOf(v); return i >= 0 ? def.labels[i] : String(v); }
+  if (typeof v !== "number") return String(v);
+  const u = def?.unit ? " " + def.unit : "";
+  if (def?.unit === "Hz" && v >= 1000) return (v / 1000).toFixed(v >= 10000 ? 1 : 2) + " kHz";
+  if (def?.step === 1 || Number.isInteger(def?.step)) return Math.round(v) + u;
+  const a = Math.abs(v);
+  return (a >= 100 ? v.toFixed(0) : a >= 10 ? v.toFixed(1) : a >= 1 ? v.toFixed(2) : v.toFixed(3)) + u;
+}
+
+/* ------------------------------------------------------------------ knob */
+function knob(o) {
+  const size = o.size || 36, r = size / 2 - 3, cx = size / 2, cy = size / 2;
+  const norm = (v) => { if (o.log) return Math.log(v / o.min) / Math.log(o.max / o.min); return (v - o.min) / (o.max - o.min); };
+  const denorm = (n) => { n = clamp(n, 0, 1); let v = o.log ? o.min * Math.pow(o.max / o.min, n) : o.min + n * (o.max - o.min); if (o.step) v = Math.round(v / o.step) * o.step; return clamp(v, o.min, o.max); };
+  let value = o.value ?? o.def ?? o.min;
+  const A0 = 135, SWEEP = 270;
+  const arcPath = (a0, a1) => {
+    const p = (a) => [cx + r * Math.cos((a * Math.PI) / 180), cy + r * Math.sin((a * Math.PI) / 180)];
+    const [x0, y0] = p(a0), [x1, y1] = p(a1);
+    return `M ${x0} ${y0} A ${r} ${r} 0 ${a1 - a0 > 180 ? 1 : 0} 1 ${x1} ${y1}`;
+  };
+  const track = svg("path", { d: arcPath(A0, A0 + SWEEP), class: "k-track" });
+  const fill = svg("path", { class: "k-fill", style: o.color ? `stroke:${o.color}` : "" });
+  const body = svg("circle", { cx, cy, r: r - 4, class: "k-body" });
+  const ptr = svg("line", { class: "k-ptr" });
+  const s = svg("svg", { width: size, height: size, viewBox: `0 0 ${size} ${size}` }, track, fill, body, ptr);
+  const lab = o.label ? h("span", { class: "k-label" }, o.label) : null;
+  const val = o.showValue ? h("span", { class: "k-val" }) : null;
+  const el = h("div", { class: "knob" + (o.small ? " small" : ""), tabindex: 0, role: "slider", "aria-label": o.label || "knob" }, s, lab, val);
+  const draw = () => {
+    const n = clamp(norm(value), 0, 1);
+    const a = A0 + n * SWEEP;
+    const base = o.bipolar ? A0 + SWEEP / 2 : A0;
+    fill.setAttribute("d", Math.abs(a - base) < 0.5 ? "" : a > base ? arcPath(base, a) : arcPath(a, base));
+    const rad = (a * Math.PI) / 180;
+    ptr.setAttribute("x1", cx + (r - 12) * Math.cos(rad) * 0.2); ptr.setAttribute("y1", cy + (r - 12) * Math.sin(rad) * 0.2);
+    ptr.setAttribute("x1", cx + Math.cos(rad) * 3); ptr.setAttribute("y1", cy + Math.sin(rad) * 3);
+    ptr.setAttribute("x2", cx + Math.cos(rad) * (r - 6)); ptr.setAttribute("y2", cy + Math.sin(rad) * (r - 6));
+    const txt = (o.fmt || ((v) => fmtVal(v, o)))(value);
+    el.dataset.hint = `${o.label || ""}: ${txt}`;
+    if (val) val.textContent = txt;
+  };
+  const set = (v, fire) => { value = v; draw(); if (fire) o.onInput && o.onInput(value); };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault(); el.focus();
+    el.setPointerCapture(e.pointerId);
+    let n0 = norm(value), y0 = e.clientY;
+    const mv = (ev) => { const k = ev.shiftKey ? 1200 : 200; set(denorm(n0 + (y0 - ev.clientY) / k), true); UI.hint(el.dataset.hint); };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); o.onChange && o.onChange(value); };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
+  });
+  el.addEventListener("dblclick", () => { set(o.def ?? o.min, true); o.onChange && o.onChange(value); });
+  el.addEventListener("wheel", (e) => { e.preventDefault(); const st = o.step || (o.log ? 0 : (o.max - o.min) / 100); const nv = o.log ? denorm(norm(value) - Math.sign(e.deltaY) * 0.01) : clamp(value - Math.sign(e.deltaY) * st, o.min, o.max); set(nv, true); clearTimeout(el._wt); el._wt = setTimeout(() => o.onChange && o.onChange(value), 250); }, { passive: false });
+  el.addEventListener("keydown", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); set(denorm(norm(value) + (e.key === "ArrowUp" ? 0.01 : -0.01)), true); o.onChange && o.onChange(value); } });
+  el.setValue = (v) => { value = v; draw(); };
+  draw();
+  return el;
+}
+
+/* ------------------------------------------------------------------ vertical fader (dB) */
+function fader(o) {
+  const H = o.height || 120;
+  const thumb = h("div", { class: "f-thumb" });
+  const fill = h("div", { class: "f-fill" });
+  const el = h("div", { class: "fader", style: { height: H + "px" }, tabindex: 0, role: "slider", "aria-label": o.label || "Volume" }, h("div", { class: "f-track" }, fill), thumb);
+  const toN = (db) => clamp((db - o.min) / (o.max - o.min), 0, 1) ** 0.6;
+  const toDb = (n) => o.min + Math.pow(clamp(n, 0, 1), 1 / 0.6) * (o.max - o.min);
+  let v = o.value;
+  const draw = () => { const n = toN(v); thumb.style.bottom = n * (H - 14) + "px"; fill.style.height = n * 100 + "%"; el.dataset.hint = `${o.label || "Volume"}: ${v <= o.min + 0.1 ? "-∞" : (v > 0 ? "+" : "") + v.toFixed(1) + " dB"}`; };
+  el.addEventListener("pointerdown", (e) => {
+    e.preventDefault(); el.setPointerCapture(e.pointerId);
+    const n0 = toN(v), y0 = e.clientY;
+    const mv = (ev) => { v = toDb(n0 + (y0 - ev.clientY) / (ev.shiftKey ? H * 6 : H - 14)); draw(); o.onInput && o.onInput(v); UI.hint(el.dataset.hint); };
+    const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); o.onChange && o.onChange(v); };
+    el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
+  });
+  el.addEventListener("dblclick", () => { v = o.def ?? 0; draw(); o.onInput && o.onInput(v); o.onChange && o.onChange(v); });
+  el.addEventListener("wheel", (e) => { e.preventDefault(); v = clamp(v - Math.sign(e.deltaY) * 0.5, o.min, o.max); draw(); o.onInput && o.onInput(v); clearTimeout(el._wt); el._wt = setTimeout(() => o.onChange && o.onChange(v), 250); }, { passive: false });
+  el.setValue = (nv) => { v = nv; draw(); };
+  draw();
+  return el;
+}
+
+function led(on, onclick, hint, color) {
+  const b = h("button", { class: "led" + (on ? " on" : ""), "data-hint": hint || "", "aria-label": hint || "toggle", "aria-pressed": on ? "true" : "false", style: color ? { "--led": color } : null });
+  b.addEventListener("click", (e) => { e.stopPropagation(); onclick && onclick(e); });
+  return b;
+}
+
+/* ------------------------------------------------------------------ menus */
+const Menu = {
+  el: null,
+  open(items, x, y) {
+    this.close();
+    const m = h("div", { class: "menu", role: "menu" });
+    const build = (list, host) => {
+      for (const it of list) {
+        if (!it) continue;
+        if (it === "-") { host.append(h("div", { class: "msep" })); continue; }
+        if (it.header) { host.append(h("div", { class: "mhead" }, it.header)); continue; }
+        const row = h("button", { class: "mitem" + (it.disabled ? " dis" : "") + (it.checked ? " chk" : ""), role: "menuitem", disabled: it.disabled },
+          h("span", { class: "mcheck" }, it.checked ? "✓" : ""), h("span", { class: "mlabel" }, it.label), h("span", { class: "mkey" }, it.key || (it.sub ? "›" : "")));
+        if (it.sub) {
+          const sub = h("div", { class: "menu sub" });
+          build(it.sub, sub);
+          row.append(sub);
+          row.addEventListener("mouseenter", () => { const r = row.getBoundingClientRect(); sub.style.display = "flex"; sub.style.left = r.width - 4 + "px"; sub.style.top = "-4px"; const sr = sub.getBoundingClientRect(); if (sr.right > innerWidth) sub.style.left = -sr.width + 4 + "px"; if (sr.bottom > innerHeight) sub.style.top = innerHeight - sr.bottom - 8 + "px"; });
+          row.addEventListener("mouseleave", () => (sub.style.display = "none"));
+        } else row.addEventListener("click", (e) => { e.stopPropagation(); this.close(); it.on && it.on(); });
+        host.append(row);
+      }
+    };
+    build(items, m);
+    document.body.append(m);
+    const r = m.getBoundingClientRect();
+    m.style.left = Math.min(x, innerWidth - r.width - 6) + "px";
+    m.style.top = Math.min(y, innerHeight - r.height - 6) + "px";
+    this.el = m;
+    setTimeout(() => document.addEventListener("pointerdown", this._away = (e) => { if (!m.contains(e.target)) this.close(); }), 0);
+  },
+  at(el, items) { const r = el.getBoundingClientRect(); this.open(items, r.left, r.bottom + 2); },
+  close() { if (this.el) { this.el.remove(); this.el = null; document.removeEventListener("pointerdown", this._away); } },
+};
+
+/* ------------------------------------------------------------------ small dialogs */
+function ask(title, value = "", label = "") {
+  return new Promise((res) => {
+    const inp = h("input", { value, "aria-label": label || title });
+    const done = (v) => { bg.remove(); res(v); };
+    const bg = h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, title), label ? h("small", {}, label) : null, inp,
+      h("div", { class: "row end" }, h("button", { class: "btn", onclick: () => done(null) }, "Cancel"), h("button", { class: "btn primary", onclick: () => done(inp.value) }, "OK"))));
+    inp.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") done(inp.value); if (e.key === "Escape") done(null); });
+    document.body.append(bg); inp.focus(); inp.select();
+  });
+}
+function confirmBox(title) {
+  return new Promise((res) => {
+    const done = (v) => { bg.remove(); res(v); };
+    const bg = h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, title),
+      h("div", { class: "row end" }, h("button", { class: "btn", onclick: () => done(false) }, "Cancel"), h("button", { class: "btn primary", onclick: () => done(true) }, "OK"))));
+    document.body.append(bg);
+  });
+}
+function pickFile(accept, multiple) {
+  return new Promise((res) => { const i = h("input", { type: "file", accept, multiple }); i.addEventListener("change", () => res([...i.files])); i.click(); });
+}
+
+/* ------------------------------------------------------------------ window manager */
+const WM = {
+  wins: {}, z: 20, focused: null,
+  geom(id, def) { try { return { ...def, ...(JSON.parse(localStorage.getItem("win:" + id)) || {}) }; } catch (e) { return def; } },
+  save(id, w) { try { localStorage.setItem("win:" + id, JSON.stringify({ x: w.x, y: w.y, w: w.w, h: w.h, max: w.max })); } catch (e) {} },
+  open(id, o) {
+    let w = this.wins[id];
+    if (w) { w.o = { ...w.o, ...o }; w.el.hidden = false; this.focus(id); this.render(id); return w; }
+    const ws = $("#workspace");
+    const g = this.geom(id, { x: o.x ?? 40 + Object.keys(this.wins).length * 24, y: o.y ?? 30 + Object.keys(this.wins).length * 20, w: o.w ?? 640, h: o.h ?? 400, max: !!o.max });
+    const body = h("div", { class: "wbody" });
+    const tools = h("div", { class: "wtools" });
+    const title = h("span", { class: "wtitle" }, o.title);
+    const el = h("section", { class: "win", "data-id": id, role: "dialog", "aria-label": o.title },
+      h("header", { class: "whead" }, h("span", { class: "wicon", style: o.color ? { background: o.color } : null }), title, tools,
+        h("div", { class: "wbtns" },
+          h("button", { class: "wbtn", "aria-label": "Maximize", "data-hint": "Maximize", onclick: () => this.toggleMax(id) }, "▢"),
+          h("button", { class: "wbtn close", "aria-label": "Close", "data-hint": "Close (Esc)", onclick: () => this.close(id) }, "✕"))),
+      body, h("div", { class: "wresize", "aria-hidden": "true" }));
+    ws.append(el);
+    w = this.wins[id] = { id, el, body, tools, title, o, ...g };
+    this.place(w);
+    el.addEventListener("pointerdown", () => this.focus(id), true);
+    const head = $(".whead", el);
+    head.addEventListener("dblclick", (e) => { if (!e.target.closest("button,select,input")) this.toggleMax(id); });
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button,select,input,.wtools") || w.max) return;
+      e.preventDefault();
+      const x0 = e.clientX - w.x, y0 = e.clientY - w.y;
+      head.setPointerCapture(e.pointerId);
+      const mv = (ev) => { w.x = Math.max(-w.w + 80, ev.clientX - x0); w.y = Math.max(0, ev.clientY - y0); this.place(w); };
+      const up = () => { head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); this.save(id, w); };
+      head.addEventListener("pointermove", mv); head.addEventListener("pointerup", up);
+    });
+    const rz = $(".wresize", el);
+    rz.addEventListener("pointerdown", (e) => {
+      e.preventDefault(); e.stopPropagation(); rz.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, y0 = e.clientY, w0 = w.w, h0 = w.h;
+      const mv = (ev) => { w.w = Math.max(260, w0 + ev.clientX - x0); w.h = Math.max(140, h0 + ev.clientY - y0); this.place(w); o.onResize && o.onResize(); };
+      const up = () => { rz.removeEventListener("pointermove", mv); rz.removeEventListener("pointerup", up); this.save(id, w); this.render(id); };
+      rz.addEventListener("pointermove", mv); rz.addEventListener("pointerup", up);
+    });
+    this.focus(id);
+    this.render(id);
+    return w;
+  },
+  place(w) {
+    if (w.max) Object.assign(w.el.style, { left: "0px", top: "0px", width: "100%", height: "100%" });
+    else Object.assign(w.el.style, { left: w.x + "px", top: w.y + "px", width: w.w + "px", height: w.h + "px" });
+    w.el.classList.toggle("max", !!w.max);
+  },
+  toggleMax(id) { const w = this.wins[id]; w.max = !w.max; this.place(w); this.save(id, w); this.render(id); },
+  render(id) {
+    const w = this.wins[id];
+    if (!w || w.el.hidden) return;
+    if (w.o.title) w.title.textContent = typeof w.o.title === "function" ? w.o.title() : w.o.title;
+    try { w.o.render(w.body, w); } catch (e) { console.error(e); }
+  },
+  renderAll() { for (const id of Object.keys(this.wins)) this.render(id); },
+  focus(id) {
+    const w = this.wins[id];
+    if (!w) return;
+    w.el.style.zIndex = ++this.z;
+    this.focused = id;
+    $$(".win.focus").forEach((x) => x.classList.remove("focus"));
+    w.el.classList.add("focus");
+    UI.updateWinButtons();
+  },
+  close(id) {
+    const w = this.wins[id];
+    if (!w) return;
+    if (w.o.onClose) w.o.onClose();
+    if (w.o.keep) w.el.hidden = true; else { w.el.remove(); delete this.wins[id]; }
+    if (this.focused === id) this.focused = null;
+    UI.updateWinButtons();
+  },
+  isOpen(id) { const w = this.wins[id]; return !!w && !w.el.hidden; },
+  toggle(id, opener) { if (this.isOpen(id) && this.focused === id) this.close(id); else opener(); },
+  closeTransient() { for (const id of Object.keys(this.wins)) if (!this.wins[id].o.keep) this.close(id); },
+};
+
+/* ------------------------------------------------------------------ canvas helper with high-DPI */
+function fitCanvas(cv, w, hgt) {
+  const dpr = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(hgt * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(hgt * dpr); }
+  const g = cv.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return g;
+}
+
+/* peaks for drawing waveforms from an AudioBuffer */
+const PEAKS = new WeakMap();
+function peaksOf(buf, perSec = 200) {
+  if (!buf) return null;
+  if (PEAKS.has(buf)) return PEAKS.get(buf);
+  const d0 = buf.getChannelData(0), d1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : d0;
+  const hop = Math.max(1, Math.floor(buf.sampleRate / perSec)), n = Math.floor(d0.length / hop);
+  const pk = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let m = 0; for (let j = i * hop, e = j + hop; j < e; j += 2) { const v = Math.max(Math.abs(d0[j]), Math.abs(d1[j])); if (v > m) m = v; } pk[i] = m; }
+  const res = { perSec, pk, dur: buf.duration };
+  PEAKS.set(buf, res);
+  return res;
+}

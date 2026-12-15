@@ -1,0 +1,122 @@
+"""Entry point: starts the engine server and opens the Musi-Co window."""
+import faulthandler
+import socket
+import traceback
+import sys
+import threading
+import time
+import webbrowser
+
+from . import __version__
+from .paths import APP_DIR, DATA, DEFAULT_PORT, LOGS, PORT_FILE
+
+
+def free_port(start: int) -> int:
+    for port in range(start, start + 50):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                continue
+    raise RuntimeError("No free port")
+
+
+ICON = APP_DIR / "assets" / "musico.ico"
+ICON_PNG = APP_DIR / "assets" / "musico.png"
+
+
+def set_app_id():
+    """Give Musi-Co its own taskbar identity instead of python's."""
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("MusiCo.Studio")
+        except Exception:
+            pass
+
+
+def set_window_icon(win):
+    """Replace the python icon in the title bar and taskbar with the Musi-Co icon."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        hwnd = None
+        try:
+            hwnd = int(win.native.Handle.ToInt64())
+        except Exception:
+            hwnd = ctypes.windll.user32.FindWindowW(None, "Musi-Co")
+        if not hwnd:
+            return
+        u = ctypes.windll.user32
+        u.LoadImageW.restype = ctypes.c_void_p
+        u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        big = u.LoadImageW(None, str(ICON), 1, 256, 256, 0x10)
+        small = u.LoadImageW(None, str(ICON), 1, 16, 16, 0x10)
+        u.SendMessageW(ctypes.c_void_p(hwnd), 0x80, ctypes.c_void_p(1), ctypes.c_void_p(big))
+        u.SendMessageW(ctypes.c_void_p(hwnd), 0x80, ctypes.c_void_p(0), ctypes.c_void_p(small))
+    except Exception as e:
+        print("icon:", e)
+
+
+def main():
+    if sys.stdout is None or "pythonw" in sys.executable.lower():
+        log = open(LOGS / "musico.log", "a", buffering=1, encoding="utf-8")
+        sys.stdout = sys.stderr = log
+        faulthandler.enable(log)
+    print("---", time.ctime(), "Musi-Co", __version__, "Python", sys.version.split()[0], flush=True)
+    import uvicorn
+    from .server import app
+
+    port = free_port(DEFAULT_PORT)
+    PORT_FILE.write_text(str(port))
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+    server = uvicorn.Server(cfg)
+    th = threading.Thread(target=server.run, daemon=True)
+    th.start()
+    while not server.started:
+        time.sleep(0.05)
+    url = f"http://127.0.0.1:{port}/"
+    print("Musi-Co running at", url, flush=True)
+    opened = False
+    shown = []
+    try:
+        import webview  # pywebview: a real desktop window (Edge WebView2 on Windows)
+        print("pywebview", getattr(webview, "__version__", "?"), flush=True)
+        set_app_id()
+        win = webview.create_window("Musi-Co", url, width=1500, height=920, min_size=(1100, 680), background_color="#15171C")
+
+        def on_shown():
+            print("window shown", flush=True)
+            shown.append(1)
+            set_window_icon(win)
+        win.events.shown += on_shown
+        opened = True
+        webview.start(private_mode=False, storage_path=str(DATA / "webview"))
+        print("window closed", flush=True)
+    except Exception:
+        traceback.print_exc()
+        sys.stdout.flush()
+    if opened and not shown:
+        print("the window never appeared", flush=True)
+        opened = False
+    if not opened:
+        # no desktop window available: use the default browser instead
+        print("opening in the browser", flush=True)
+        webbrowser.open(url)
+        try:
+            while th.is_alive():
+                time.sleep(1)
+        except KeyboardInterrupt:
+            pass
+    server.should_exit = True
+    try:
+        from . import ai
+        ai.ace_stop()
+    except Exception:
+        pass
+
+
+if __name__ == "__main__":
+    main()
