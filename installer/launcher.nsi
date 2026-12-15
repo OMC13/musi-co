@@ -11,10 +11,10 @@ Icon "..\app\musico\assets\musico.ico"
 RequestExecutionLevel user
 ShowInstDetails show
 BrandingText "Musi-Co 0.2"
-VIProductVersion "0.7.2.0"
+VIProductVersion "0.7.3.0"
 VIAddVersionKey "ProductName" "Musi-Co"
 VIAddVersionKey "FileDescription" "Musi-Co music studio"
-VIAddVersionKey "FileVersion" "0.7.2"
+VIAddVersionKey "FileVersion" "0.7.3"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define MUI_ICON "..\app\musico\assets\musico.ico"
 !define MUI_PAGE_HEADER_TEXT "Preparing Musi-Co"

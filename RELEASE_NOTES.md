@@ -1,3 +1,18 @@
+## Musi-Co 0.7.3
+
+### New
+- **Stop a generation**: the box at the bottom right has a **Stop** button. It ends the generation, deletes what it left (the half-made audio and the engine's temporary files) and starts the engine again so the next Generate works. A second Generate waits for the first instead of running beside it.
+- **Free memory**: in Co-pilot › Generate. It frees what Musi-Co holds and, if you tick it, closes the AI engine with its models. It shows memory before and after and lists the programs using the most memory, so you can close them yourself. Musi-Co never closes another program.
+- **Online music and voice**: choose where to make it: this computer (ACE-Step, free, offline), **deAPI** (ACE-Step 1.5, also the bigger XL model, $5 of free credit when you sign up; free accounts get 1 song a minute and 15 a day), **ElevenLabs** (music and voice; the free plan has about 10,000 characters of speech a month and a few minutes of music) or **Google Gemini** (voice, in Gemini's free tier). Paste your own key in the Co-pilot; it stays on your computer. Music or voice lands on a new playlist track. Free tiers are set by each service and can change.
+- **Memory use**: Automatic, Low memory or Normal. On a GPU of 8 GB or less, or when less than 6 GB of memory is free, the engine moves the models to the GPU one at a time and decodes the audio in smaller pieces, so it does not run out of memory.
+- **Check of your computer** in Co-pilot › Generate: GPU, its memory, PyTorch, system memory and disk, with plain advice, and **Repair engine** when PyTorch can't use your NVIDIA card.
+
+### Fixed
+- **Generate stuck near the end with the GPU idle**: on the first Generate the engine silently downloaded about 10 GB of models while the bar crept to 90%. The models now download in their own step with size, speed and time left, and the engine loads them when it starts. The bar follows the engine's real steps.
+- **A stuck generation waited forever**: when nothing moves for 7 minutes, the engine closes or fails, Musi-Co stops waiting and says why, with the last lines of the engine's log. When memory is almost full it says so while generating, and it waits for free memory before it starts.
+- **Models downloaded from the Model hub were not used** by the Co-pilot: they now go into the engine's own folder, and an earlier copy is moved there.
+- **"Failed to acquire lock" while installing**: the engine now starts with its own Python instead of `uv run` (which could start a second install), waits up to 30 minutes for uv's lock and explains the error if it still happens. Stop engine also ends its leftover processes.
+
 ## Musi-Co 0.7.2
 
 ### New

@@ -152,6 +152,9 @@ Insert tracks with pan, volume, mute, solo, routing and recording, and **10 FL-s
 
 ### 🤖 AI and MCP
 - **Co-pilot (F11)**: generate music locally with ACE-Step 1.5, a mix assistant that renders every track and suggests fixes, and mastering to −14 LUFS or to match a reference song.
+- **Local generation that tells you what it does**: the AI models (about 10 GB) download once with their size, speed and time left; a check of your computer shows the GPU, its memory and system memory, with a **Repair engine** button when PyTorch can't use your NVIDIA card. The bar follows the engine's real steps, and a stuck, failed or closed engine is said in plain words with its log.
+- **Stop and Free memory**: every generation has a **Stop** button that ends it and cleans what it left. Generations run one at a time, so two never fight for memory. **Free memory** releases what Musi-Co holds (and, if you tick it, the AI engine with its models) and lists the programs using the most memory, without closing any of them. On a small GPU or when memory is short, the engine moves the models to the GPU one at a time and decodes the audio in smaller pieces (Memory use: Automatic, Low memory or Normal).
+- **Online generators with free tiers**: make music or a voice on [deAPI](https://deapi.ai) (ACE-Step 1.5 XL in the cloud), [ElevenLabs](https://elevenlabs.io) (music and voice) or [Google Gemini](https://ai.google.dev) (voice), with your own free key. Your computer does no work; the result lands on a new playlist track. Keys stay on your computer and go only to that service.
 - **Model hub**: download models from Hugging Face from the settings.
 - **Built-in MCP server**: Claude, Cursor and other AI agents can read your song, add channels, write beats and notes, arrange, mix, master, export and generate while Musi-Co is open. The **MCP** button shows the config to paste.
 
