@@ -24,7 +24,15 @@ def say(**kw):
 
 def main():
     path, name, state = sys.argv[1], sys.argv[2], Path(sys.argv[3])
-    plugin = pb.load_plugin(path, plugin_name=name) if name != "-" else pb.load_plugin(path)
+    try:
+        kw = {"plugin_name": name} if name != "-" else {}
+        try:
+            plugin = pb.load_plugin(path, initialization_timeout=30, **kw)
+        except TypeError:
+            plugin = pb.load_plugin(path, **kw)
+    except Exception as e:
+        say(event="error", message=f"The plugin could not be opened: {e}")
+        return
     if state.exists():
         try:
             plugin.raw_state = state.read_bytes()
@@ -67,7 +75,7 @@ def main():
             stream = sd.OutputStream(samplerate=SR, channels=2, dtype="float32", blocksize=BLOCK, latency="low", callback=cb)
             stream.start()
         except Exception as e:
-            say(event="error", message=f"audio output: {e}")
+            say(event="warning", message=f"audio output: {e}")
     say(event="ready")
 
     def reader():
@@ -95,7 +103,10 @@ def main():
     while True:
         c = main_q.get()
         if c == "editor":
-            plugin.show_editor()  # blocks until the window closes (needs the main thread)
+            try:
+                plugin.show_editor()  # blocks until the window closes (needs the main thread)
+            except Exception as e:
+                say(event="warning", message=f"The plugin window could not be shown: {e}")
             save()
         elif c == "save":
             save()

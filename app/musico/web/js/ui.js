@@ -169,37 +169,67 @@ function led(on, onclick, hint, color) {
 
 /* ------------------------------------------------------------------ menus */
 const Menu = {
-  el: null,
+  el: null, stack: [], _t: 0,
+  /* every menu level is its own fixed panel on the page, so a scrolling menu never cuts off the submenu next to it */
   open(items, x, y) {
     this.close();
-    const m = h("div", { class: "menu", role: "menu" });
-    const build = (list, host) => {
-      for (const it of list) {
-        if (!it) continue;
-        if (it === "-") { host.append(h("div", { class: "msep" })); continue; }
-        if (it.header) { host.append(h("div", { class: "mhead" }, it.header)); continue; }
-        const row = h("button", { class: "mitem" + (it.disabled ? " dis" : "") + (it.checked ? " chk" : "") + (it.cls ? " " + it.cls : ""), role: "menuitem", disabled: it.disabled },
-          h("span", { class: "mcheck" }, it.checked ? "✓" : ""), it.color ? h("span", { class: "mcolor", style: { background: it.color } }) : null, h("span", { class: "mlabel" }, it.label), h("span", { class: "mkey" }, it.key || (it.sub ? "›" : "")));
-        if (it.sub) {
-          const sub = h("div", { class: "menu sub" });
-          build(it.sub, sub);
-          row.append(sub);
-          row.addEventListener("mouseenter", () => { const r = row.getBoundingClientRect(); sub.style.display = "flex"; sub.style.left = r.width - 4 + "px"; sub.style.top = "-4px"; const sr = sub.getBoundingClientRect(); if (sr.right > innerWidth) sub.style.left = -sr.width + 4 + "px"; if (sr.bottom > innerHeight) sub.style.top = innerHeight - sr.bottom - 8 + "px"; });
-          row.addEventListener("mouseleave", () => (sub.style.display = "none"));
-        } else row.addEventListener("click", (e) => { e.stopPropagation(); this.close(); it.on && it.on(); });
-        host.append(row);
-      }
-    };
-    build(items, m);
+    const m = this._panel(items, 0);
     document.body.append(m);
     const r = m.getBoundingClientRect();
-    m.style.left = Math.min(x, innerWidth - r.width - 6) + "px";
-    m.style.top = Math.min(y, innerHeight - r.height - 6) + "px";
-    this.el = m;
-    setTimeout(() => document.addEventListener("pointerdown", this._away = (e) => { if (!m.contains(e.target)) this.close(); }), 0);
+    m.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 6)) + "px";
+    m.style.top = Math.max(4, Math.min(y, innerHeight - r.height - 6)) + "px";
+    this.el = m; this.stack = [m];
+    setTimeout(() => {
+      document.addEventListener("pointerdown", this._away = (e) => { if (!this.stack.some((p) => p.contains(e.target))) this.close(); }, true);
+      document.addEventListener("keydown", this._key = (e) => { if (e.key === "Escape") { e.stopPropagation(); this.close(); } }, true);
+      addEventListener("blur", this._blur = () => this.close());
+    }, 0);
+  },
+  _panel(list, level) {
+    const m = h("div", { class: "menu" + (level ? " sub" : ""), role: "menu" });
+    m.addEventListener("pointerenter", () => clearTimeout(this._t));
+    m.addEventListener("contextmenu", (e) => e.preventDefault());
+    for (const it of list) {
+      if (!it) continue;
+      if (it === "-") { m.append(h("div", { class: "msep" })); continue; }
+      if (it.header) { m.append(h("div", { class: "mhead" }, it.header)); continue; }
+      const row = h("button", { class: "mitem" + (it.disabled ? " dis" : "") + (it.checked ? " chk" : "") + (it.sub ? " hassub" : "") + (it.cls ? " " + it.cls : ""), role: "menuitem", disabled: it.disabled, "aria-haspopup": it.sub ? "menu" : null },
+        h("span", { class: "mcheck" }, it.checked ? "✓" : ""), it.color ? h("span", { class: "mcolor", style: { background: it.color } }) : null, h("span", { class: "mlabel" }, it.label), h("span", { class: "mkey" }, it.key || (it.sub ? "›" : "")));
+      if (it.sub) {
+        const show = () => { clearTimeout(this._t); this._openSub(row, it.sub, level + 1); };
+        row.addEventListener("pointerenter", () => { clearTimeout(this._t); this._t = setTimeout(show, 90); });
+        row.addEventListener("click", (e) => { e.stopPropagation(); show(); });
+      } else {
+        row.addEventListener("pointerenter", () => { clearTimeout(this._t); if (this.stack.length > level + 1) this._t = setTimeout(() => this._trim(level + 1), 220); });
+        row.addEventListener("click", (e) => { e.stopPropagation(); this.close(); it.on && it.on(); });
+      }
+      m.append(row);
+    }
+    return m;
+  },
+  _trim(n) { while (this.stack.length > n) { const p = this.stack.pop(); p._row && p._row.classList.remove("open"); p.remove(); } },
+  _openSub(row, list, level) {
+    if (this.stack[level] && this.stack[level]._row === row) { this._trim(level + 1); return; }
+    this._trim(level);
+    const sub = this._panel(list.filter(Boolean).length ? list : [{ label: "(empty)", disabled: true }], level);
+    sub._row = row; row.classList.add("open");
+    sub.style.visibility = "hidden";
+    document.body.append(sub);
+    const r = row.getBoundingClientRect(), sr = sub.getBoundingClientRect();
+    let left = r.right + 2;
+    if (left + sr.width > innerWidth - 4) left = Math.max(4, r.left - sr.width - 2);
+    let top = r.top - 5;
+    if (top + sr.height > innerHeight - 6) top = Math.max(4, innerHeight - sr.height - 6);
+    sub.style.left = left + "px"; sub.style.top = top + "px"; sub.style.visibility = "";
+    this.stack.push(sub);
   },
   at(el, items) { const r = el.getBoundingClientRect(); this.open(items, r.left, r.bottom + 2); },
-  close() { if (this.el) { this.el.remove(); this.el = null; document.removeEventListener("pointerdown", this._away); } },
+  close() {
+    clearTimeout(this._t);
+    if (this.stack.length) { this._trim(0); }
+    if (this.el) { this.el.remove(); this.el = null; }
+    if (this._away) { document.removeEventListener("pointerdown", this._away, true); document.removeEventListener("keydown", this._key, true); removeEventListener("blur", this._blur); this._away = null; }
+  },
 };
 
 /* ------------------------------------------------------------------ small dialogs */

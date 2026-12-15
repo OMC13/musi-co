@@ -346,7 +346,19 @@ function frame() {
 }
 
 /* ------------------------------------------------------------------ boot */
-async function loadPlugins() { try { S.plugins = (await api("GET", "/api/plugins")).plugins; } catch (e) { S.plugins = []; } Browser.render(); }
+async function loadPlugins(watch) {
+  const before = new Set((S.plugins || []).map((p) => p.path + "|" + p.name));
+  let r = null;
+  try { r = await api("GET", "/api/plugins"); S.plugins = r.plugins; S.pluginsFailed = r.failed || []; } catch (e) { S.plugins = S.plugins || []; }
+  Browser.render();
+  if (WM.isOpen("rack")) WM.render("rack");
+  // Musi-Co looks for newly installed plugins when it starts; show them as soon as that check finishes
+  if (r && r.scanning) { clearTimeout(S.plugWatch); S.plugWatch = setTimeout(() => loadPlugins(true), 2500); }
+  else if (r && watch) {
+    const added = S.plugins.filter((p) => !before.has(p.path + "|" + p.name));
+    if (added.length && before.size) toast(`New plugin${added.length > 1 ? "s" : ""} found: ${added.map((p) => p.name).join(", ")}`);
+  }
+}
 function sendCatalog() {
   const inst = {}, fx = {};
   for (const [k, v] of Object.entries(INSTRUMENTS)) inst[k] = { label: v.label, about: v.about, presets: Object.keys(v.cls.PRESETS), params: v.cls.DEFS.map((d) => ({ k: d.k, label: d.label, min: d.min, max: d.max, def: d.def, opts: d.opts })) };

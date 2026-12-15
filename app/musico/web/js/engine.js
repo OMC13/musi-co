@@ -410,9 +410,11 @@ const E = {
   preview(chId, p = null) { const ch = Song.channel(this.d, chId); if (!ch) return; const pitch = p ?? (ch.root || 60); this.keyOn(chId, pitch, 100); setTimeout(() => this.keyOff(chId, pitch), 250); },
   liveSend(msg, ch) {
     if (!this.liveOpen?.[ch.id]) {
-      this.liveOpen = this.liveOpen || {};
+      this.liveOpen = this.liveOpen || {}; this.liveFail = this.liveFail || {};
+      if (Date.now() - (this.liveFail[ch.id] || 0) < 8000) return;
       this.liveOpen[ch.id] = true;
-      api("POST", "/api/vst/live/open", { key: ch.id, path: ch.path, plugin_name: ch.plugin_name, state: ch.state });
+      api("POST", "/api/vst/live/open", { key: ch.id, path: ch.path, plugin_name: ch.plugin_name, state: ch.state })
+        .catch((e) => { delete this.liveOpen[ch.id]; this.liveFail[ch.id] = Date.now(); toast(`${ch.name}: ${e.message}`, true); });
     }
     if (!this.liveWs || this.liveWs.readyState > 1) { this.liveWs = new WebSocket(`ws://${location.host}/ws/live`); this.liveQ = []; this.liveWs.onopen = () => { for (const m of this.liveQ) this.liveWs.send(m); this.liveQ = []; }; }
     const s = JSON.stringify(msg);

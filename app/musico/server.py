@@ -59,6 +59,7 @@ class S:
     agents: dict[str, float] = {}
     catalog: dict = {}
     renders: dict[str, dict] = {}   # render requests for the window (from MCP)
+    plugin_scan = False              # the start-up plugin check is still running
 
 
 def store() -> P.Store:
@@ -497,7 +498,8 @@ def record_stop():
 # ---------------------------------------------------------------- plugins
 @app.get("/api/plugins")
 def plugins_list():
-    return {"plugins": plugins.list_plugins(), "folders": [str(f) for f in plugins.system_folders()],
+    return {"plugins": plugins.list_plugins(), "failed": plugins.list_failed(), "scanning": S.plugin_scan or plugins.SCAN["running"],
+            "folders": [str(f) for f in plugins.system_folders()],
             "user_folders": load_settings().get("plugin_folders", []), "musico_folder": str(PLUGINS)}
 
 
@@ -789,6 +791,17 @@ def _startup():
             print("packs:", e, flush=True)
     threading.Thread(target=make_packs, daemon=True).start()
     threading.Thread(target=_autosave_loop, daemon=True).start()
+
+    def scan_plugins():
+        # finds plugins installed since the last start (e.g. with their own installer or copied into a folder)
+        try:
+            plugins.scan(retry_failed=False)
+        except Exception as e:
+            print("plugin scan:", e, flush=True)
+        finally:
+            S.plugin_scan = False
+    S.plugin_scan = True
+    threading.Thread(target=scan_plugins, daemon=True).start()
     store()
 
 

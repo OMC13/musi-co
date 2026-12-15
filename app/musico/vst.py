@@ -156,21 +156,44 @@ class LiveHosts:
         self.procs: dict[str, subprocess.Popen] = {}
         self.lock = threading.Lock()
         self.on_state = None  # callback(key, sid)
+        self.last_error = ""
 
-    def ensure(self, key: str, path: str, plugin_name: str, state_file: Path) -> subprocess.Popen:
+    def ensure(self, key: str, path: str, plugin_name: str, state_file: Path, wait: float = 60) -> subprocess.Popen:
+        """Start (or reuse) the live process for a plugin and wait until it has really loaded.
+        Raises RuntimeError with the reason when the plugin can't be opened, so the window can say why."""
         with self.lock:
             p = self.procs.get(key)
             if p and p.poll() is None and getattr(p, "_path", "") == path:
                 return p
             if p and p.poll() is None:
                 self._kill(p)
+            if not Path(path).exists():
+                raise RuntimeError(f"The plugin file is missing: {path}. Reinstall it, then press Rescan in Settings > Plugins.")
             p = subprocess.Popen([plugins._python(), "-m", "musico.vst_host", path, plugin_name or "-", str(state_file)],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1,
-                                 creationflags=plugins._NO_WINDOW)
+                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                 bufsize=1, cwd=str(Path(__file__).resolve().parent.parent), creationflags=plugins._NO_WINDOW)
             p._path = path
+            p._ready = threading.Event()
+            p._error = ""
+            p._err_tail = []
             self.procs[key] = p
             threading.Thread(target=self._reader, args=(key, p, state_file), daemon=True).start()
-            return p
+            threading.Thread(target=self._stderr, args=(p,), daemon=True).start()
+        if not p._ready.wait(wait):
+            raise RuntimeError("The plugin is taking a long time to open. Try again in a moment.")
+        if p._error or p.poll() is not None:
+            with self.lock:
+                if self.procs.get(key) is p:
+                    self.procs.pop(key, None)
+            why = p._error or " ".join(p._err_tail[-2:])[-300:] or "it closed while starting"
+            raise RuntimeError(f"{Path(path).stem} could not be opened: {why}")
+        return p
+
+    def _stderr(self, p):
+        for line in p.stderr:
+            if line.strip():
+                p._err_tail.append(line.strip())
+                del p._err_tail[:-6]
 
     def _reader(self, key, p, state_file):
         for line in p.stdout:
@@ -178,8 +201,17 @@ class LiveHosts:
                 msg = json.loads(line)
             except Exception:
                 continue
-            if msg.get("event") == "state_saved" and self.on_state:
+            ev = msg.get("event")
+            if ev == "ready":
+                p._ready.set()
+            elif ev == "error":
+                if not p._ready.is_set():
+                    p._error = msg.get("message", "")
+                    p._ready.set()
+                self.last_error = msg.get("message", "")
+            elif ev == "state_saved" and self.on_state:
                 self.on_state(key, state_file.name)
+        p._ready.set()  # the process ended
 
     def send(self, key: str, msg: dict) -> bool:
         p = self.procs.get(key)

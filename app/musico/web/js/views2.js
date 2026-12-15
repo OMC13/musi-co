@@ -354,7 +354,13 @@ async function pluginsPane() {
     h("button", { class: "btn", onclick: async () => { const r = await api("POST", "/api/dialog/folder"); const p = r.path || (await ask("Add a plugin folder", "", "Full folder path")); if (p) trackJob(api("POST", "/api/plugins/folders", { folders: [...pl.user_folders, p] }), "Scanning", async () => { await loadPlugins(); WM.render("settings"); }); } }, "Add a plugin folder"),
     h("button", { class: "btn", onclick: () => api("POST", "/api/open-folder", { path: pl.musico_folder }) }, "Open Musi-Co plugins folder")),
     h("small", { class: "muted sel" }, "Scanned: " + pl.folders.join(" · ")));
+  if (pl.scanning) wrap.append(h("p", { class: "muted" }, "Looking for new plugins…"));
   if (!pl.plugins.length) wrap.append(h("p", { class: "muted" }, "No VST3 plugins found yet. Install one above, then they appear in the browser under Plugin database."));
+  if (pl.failed && pl.failed.length) {
+    wrap.append(h("h4", {}, "Found but could not be opened"),
+      h("p", { class: "muted" }, "Musi-Co found these plugins but they did not start. Only 64-bit VST3 plugins work (not VST2 .dll or CLAP). If you just installed one, press Try again."));
+    for (const f of pl.failed) wrap.append(h("div", { class: "item slim" }, h("div", { class: "grow" }, h("b", {}, f.name), h("small", { class: "sel" }, f.error), h("small", { class: "muted sel" }, f.path)), h("button", { class: "btn sm", onclick: rescan }, "Try again")));
+  }
   for (const p of pl.plugins) wrap.append(h("div", { class: "item slim" }, h("div", { class: "grow" }, h("b", {}, p.name), h("small", {}, `${p.vendor || ""} ${p.bundled ? "· installed by Musi-Co" : ""}`)), h("span", { class: "badge" }, p.is_instrument ? "Instrument" : "Effect")));
   for (const f of pl.user_folders) wrap.append(h("div", { class: "row" }, h("code", { class: "grow" }, f), h("button", { class: "btn sm", onclick: () => trackJob(api("POST", "/api/plugins/folders", { folders: pl.user_folders.filter((x) => x !== f) }), "Scanning", () => WM.render("settings")) }, "Remove")));
   return wrap;

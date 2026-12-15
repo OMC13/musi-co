@@ -123,8 +123,10 @@ LIBRARY = [
 def system_folders() -> list[Path]:
     out = [PLUGINS]
     if sys.platform == "win32":
-        cf = os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")
-        out.append(Path(cf) / "VST3")
+        for var, default in (("CommonProgramFiles", r"C:\Program Files\Common Files"), ("CommonProgramW6432", "")):
+            cf = os.environ.get(var, default)
+            if cf:
+                out.append(Path(cf) / "VST3")
         la = os.environ.get("LOCALAPPDATA")
         if la:
             out.append(Path(la) / "Programs" / "Common" / "VST3")
@@ -134,19 +136,33 @@ def system_folders() -> list[Path]:
         out += [Path.home() / ".vst3", Path("/usr/lib/vst3"), Path("/usr/local/lib/vst3")]
     for f in load_settings().get("plugin_folders", []):
         out.append(Path(f))
-    return out
+    seen, uniq = set(), []
+    for f in out:
+        k = os.path.normcase(str(f))
+        if k not in seen:
+            seen.add(k)
+            uniq.append(f)
+    return uniq
 
 
 def find_bundles() -> list[Path]:
+    """Every .vst3 under the plugin folders, also inside vendor subfolders (Surge XT installs to VST3\\Surge Synth Team)."""
     found = []
     for root in system_folders():
         if not root.exists():
             continue
-        for p in root.rglob("*.vst3"):
-            # skip files nested inside another .vst3 bundle
-            if any(part.endswith(".vst3") for part in p.parts[len(root.parts):-1]):
-                continue
-            found.append(p)
+        if root.suffix.lower() == ".vst3":  # someone added the plugin itself as a folder
+            found.append(root)
+            continue
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=True):
+            here = Path(dirpath)
+            for d in list(dirnames):
+                if d.lower().endswith(".vst3"):
+                    found.append(here / d)  # a bundle folder: take it whole, don't look inside
+                    dirnames.remove(d)
+            for f in filenames:
+                if f.lower().endswith(".vst3"):
+                    found.append(here / f)  # a single-file VST3 (older Windows style)
     return sorted(set(found))
 
 
@@ -154,18 +170,33 @@ def _python() -> str:
     return sys.executable.replace("pythonw.exe", "python.exe")
 
 
-def probe(path: Path, timeout: float = 45) -> list[dict]:
-    """Load a plugin in a separate process so a crashing plugin can't take Musi-Co down."""
+def probe(path: Path, timeout: float = 120) -> tuple[list[dict], str]:
+    """Load a plugin in a separate process so a crashing plugin can't take Musi-Co down.
+    Returns (plugins, error); error says why nothing could be loaded."""
     try:
-        r = subprocess.run([_python(), "-m", "musico.plugin_probe", str(path)], capture_output=True,
-                           text=True, timeout=timeout, creationflags=_NO_WINDOW)
-        line = [l for l in r.stdout.splitlines() if l.startswith("[")]
-        return json.loads(line[-1]) if line else []
-    except Exception:
-        return []
+        r = subprocess.run([_python(), "-m", "musico.plugin_probe", str(path)], capture_output=True, cwd=str(Path(__file__).resolve().parent.parent),
+                           text=True, encoding="utf-8", errors="replace", timeout=timeout, creationflags=_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        return [], f"The plugin took more than {int(timeout)} seconds to open."
+    except Exception as e:
+        return [], f"Could not start the plugin checker: {e}"
+    found, err = [], ""
+    for line in r.stdout.splitlines():
+        line = line.strip()
+        if line.startswith("{\"musico_probe\""):
+            try:
+                data = json.loads(line)["musico_probe"]
+                found, err = data.get("plugins", []), data.get("error", "")
+            except Exception:
+                pass
+    if not found and not err:
+        tail = [l for l in (r.stderr or "").splitlines() if l.strip()][-3:]
+        err = " ".join(tail)[-300:] or (f"The plugin checker stopped (code {r.returncode})." if r.returncode else "No plugin was found inside.")
+    return found, err
 
 
 _NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+SCAN = {"running": False, "done_at": 0.0}
 
 
 def load_cache() -> dict:
@@ -175,21 +206,47 @@ def load_cache() -> dict:
         return {}
 
 
-def scan(job=None) -> list[dict]:
-    cache = load_cache()
-    bundles = find_bundles()
-    new_cache = {}
-    for i, b in enumerate(bundles):
-        key = str(b)
-        mtime = b.stat().st_mtime
-        if key in cache and cache[key].get("mtime") == mtime and cache[key].get("plugins"):
-            new_cache[key] = cache[key]
-        else:
+def scan(job=None, retry_failed: bool = True) -> list[dict]:
+    """Check new and changed plugins. Plugins that failed before are tried again unless retry_failed is False
+    (the scan at start-up skips them, so one broken plugin can't slow every start)."""
+    import time
+    with _scan_lock:
+        return _scan(job, retry_failed, time)
+
+
+_scan_lock = threading.Lock()
+
+
+def _scan(job, retry_failed, time):
+    SCAN["running"] = True
+    try:
+        cache = load_cache()
+        bundles = find_bundles()
+        new_cache = {}
+        for i, b in enumerate(bundles):
+            key = str(b)
+            try:
+                mtime = b.stat().st_mtime
+            except OSError:
+                continue
+            old = cache.get(key)
+            if old and old.get("mtime") == mtime and (old.get("plugins") or (old.get("error") and not retry_failed)):
+                new_cache[key] = old
+                continue
             if job:
                 job.update(i / max(1, len(bundles)), f"Checking {b.name}")
-            new_cache[key] = {"mtime": mtime, "plugins": probe(b)}
-    CACHE_FILE.write_text(json.dumps(new_cache, indent=1), "utf-8")
+            found, err = probe(b)
+            new_cache[key] = {"mtime": mtime, "plugins": found, **({} if found else {"error": err})}
+        CACHE_FILE.write_text(json.dumps(new_cache, indent=1), "utf-8")
+    finally:
+        SCAN["running"] = False
+        SCAN["done_at"] = time.time()
     return list_plugins()
+
+
+def list_failed() -> list[dict]:
+    return [{"path": path, "name": Path(path).stem, "error": e.get("error") or "Could not be opened."}
+            for path, e in load_cache().items() if not e.get("plugins")]
 
 
 def list_plugins() -> list[dict]:
@@ -200,13 +257,22 @@ def list_plugins() -> list[dict]:
     return sorted(out, key=lambda x: (not x.get("is_instrument"), x["name"].lower()))
 
 
+def load(path: str, plugin_name: str = ""):
+    kw = {"plugin_name": plugin_name} if plugin_name and plugin_name != "-" else {}
+    if not Path(path).exists():
+        raise RuntimeError(f"The plugin file is missing: {path}. Reinstall it, then press Rescan in Settings > Plugins.")
+    try:
+        return pb.load_plugin(path, initialization_timeout=30, **kw)
+    except TypeError:
+        return pb.load_plugin(path, **kw)
+
+
 def get_instance(key: str, path: str, plugin_name: str = ""):
     """One live plugin instance per effect slot (key = fx id)."""
     with _inst_lock:
         inst = _instances.get(key)
         if inst is None or getattr(inst, "_musico_path", None) != path:
-            kw = {"plugin_name": plugin_name} if plugin_name else {}
-            inst = pb.load_plugin(path, **kw)
+            inst = load(path, plugin_name)
             inst._musico_path = path
             _instances[key] = inst
         return inst
