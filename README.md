@@ -76,13 +76,14 @@ The **Record audio** window walks you through it: choose the microphone, check t
   <img src="docs/audio.png" width="49%" alt="Audio settings with output and input meters">
 </p>
 
-### 🥁🎵 Voice to beat & melody (beatbox, hum)
-**Tools › Voice to beat & melody**, or press **Record** and pick *Beatbox or hum*. Beatbox into the microphone and Musi-Co finds every hit, sorts it into **kick, snare, hat or open hat**, and writes the beat as a new pattern in the channel rack. Hum, sing or whistle and it follows the pitch and writes the **notes in the piano roll**.
+### 🎤 Voice Live (beatbox and hum into instruments, live)
+Press the **microphone button next to the Drum pad** (or **Shift + F3**). As you make a sound, Musi-Co plays it: there is no recording step and no waiting.
 
-- **Your own sounds**: the clearest kick, snare and hat of your take become sampler channels, so the beat sounds like your mouth. The longest note you held becomes a **"My Voice" sampler** that plays your melody. Or pick a kit (Trap, Boom Bap, House, Rock, Jazz, Tunisian darbouka) or any instrument.
-- Record with a metronome and a one-bar count-in (1 to 8 bars), or freely: your first sound becomes beat 1. You can also load a file.
-- Check the result before adding it: click a hit to change its sound, or a note to leave it out. Snap to 1/16 or 1/8, or keep your feel; for melodies, snap to a scale (major, minor, Hijaz, pentatonic) in the key Musi-Co hears, and move it up or down an octave.
-- Runs on your computer, with nothing to download: YIN pitch tracking for melodies, onset detection and spectral analysis for beats.
+- **Beatbox**: each kick, snare, hat and open hat from your mouth fires a drum sound the moment you make it, louder hits play louder. Each pad picks which channel it plays. It works straight away; press **Train** on a pad and make that sound 6 times so it learns *your* sounds (and the open hat).
+- **Melody**: hum, sing or whistle and the selected instrument follows your pitch. It holds a note through vibrato and changes only when you clearly move. Lock it to a **key and scale** (Auto detects the key from what you sing; major, minor, Hijaz, Dorian, pentatonic, blues), turn single notes on or off, or let it keep **only the notes you sang**. Move it up or down an octave.
+- **Chords**: each note you sing plays a chord that fits the key (triad, seventh, power chord or octaves).
+- **Record into pattern** plays the pattern and writes what you perform: beats on the step grid, notes in the piano roll, snapped to 1/16 or 1/8 or kept as you played them.
+- Use headphones so the instruments don't get back into the microphone. Runs on your computer in the audio engine, with nothing to download.
 
 ### 💾 Save the way you expect
 Changes are kept in a working copy until you press **Ctrl + S**. Closing Musi-Co with unsaved changes asks **Save / Don't save / Cancel**, and after a crash Musi-Co offers to recover your work. Turn on **auto-save** (every 1, 2, 5 or 10 minutes) in Settings.

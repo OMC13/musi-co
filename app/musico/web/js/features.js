@@ -655,7 +655,7 @@ const REC_CHOICES = [
   { k: "notes", g: "piano", t: "Notes: loop record in the piano roll", s: "Arm, play your first note, and a new pattern records until the loop ends." },
   { k: "drums", g: "drum", t: "Drums: loop record from the drum pad", s: "Hit the pads (or keys 1-4, Q-R, A-F, Z-V); the beat is saved as its own pattern." },
   { k: "pattern", g: "grid", t: "Notes into the current pattern", s: "Overdub while the pattern plays: every note you play is added to it." },
-  { k: "voice", g: "sparkle", t: "Beatbox or hum: your voice into drums or a melody", s: "Beatbox and get a drum pattern, or hum and get notes, played with your own sounds or any instrument." },
+  { k: "voice", g: "mic", t: "Voice Live: beatbox and hum into instruments", s: "As you beatbox, drums play; as you hum, an instrument follows you. Live, with no wait, and it can write what you do into the pattern." },
 ];
 function recordChoice(force) {
   const saved = localStorage.getItem("recChoice");
@@ -683,6 +683,6 @@ function doRecord(k) {
   if (k === "audio") { if (!WM.isOpen("recorder")) openRecorder(); toast("Choose the microphone and press Record in the recorder."); }
   else if (k === "notes") { openPiano(); loopRecArm("piano", true); }
   else if (k === "drums") { openDrumPad(); loopRecArm("drum", true); }
-  else if (k === "voice") openVoice();
+  else if (k === "voice") openVoiceLive();
   else { S.recArmed = true; UI.renderTop(); toast("Recording armed: press Play and play notes; they are added to the current pattern."); }
 }

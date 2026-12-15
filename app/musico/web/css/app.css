@@ -536,12 +536,45 @@ canvas.pvthumb{width:100%;height:160px;border-radius:10px}
 .ell{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* Voice to beat & melody */
-.v2m{gap:10px}
-.v2m-seg{grid-template-columns:1fr 1fr}
-.v2m-intro{margin:0;line-height:1.45}
-.v2m-view{width:100%;height:150px;border-radius:8px;border:1px solid var(--line);cursor:pointer;display:block}
-canvas.lmeter.v2m-meter{min-width:120px;max-width:220px}
-.v2m-status{font-weight:600;color:#FF6B5E;font-variant-numeric:tabular-nums}
-.v2m-field select,.v2m-field input[type=range]{max-width:230px}
-.v2m-rec.live{animation:v2mpulse 1s ease-in-out infinite}
-@keyframes v2mpulse{50%{filter:brightness(1.25)}}
+/* Voice Live: a dark stage like a hardware vocal controller */
+.vl{display:flex;flex-direction:column;gap:10px;padding:12px;background:radial-gradient(circle at 50% -10%,#2A2420,#0E0F12 65%);color:#ECEAE4;overflow:auto}
+.vl-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.vl-power{display:flex;align-items:center;gap:6px;padding:7px 14px;border-radius:20px;border:1px solid #ffffff22;background:#1A1C21;color:#9EA2AD;font-weight:600;cursor:pointer}
+.vl-power.on{color:#14161B;background:#FF8A3D;border-color:#FF8A3D;box-shadow:0 0 18px rgba(255,138,61,.45)}
+canvas.lmeter.vl-meter{width:150px;height:14px;border-radius:7px}
+.vl-tabs{display:flex;background:#0B0D11;border:1px solid #ffffff14;border-radius:22px;padding:3px}
+.vl-tab{border:0;background:none;color:#9EA2AD;padding:6px 16px;border-radius:18px;font-weight:600;cursor:pointer;letter-spacing:.02em}
+.vl-tab.on{background:#FF8A3D;color:#14161B}
+.vl-check{display:flex;align-items:center;gap:5px;color:#9EA2AD;font-size:12px}
+.vl-rec{display:flex;align-items:center;gap:7px;padding:7px 14px;border-radius:20px;border:1px solid #FF3B3055;background:#1A1C21;color:#FF6B5E;font-weight:600;cursor:pointer}
+.vl-rec.on{background:#FF3B30;color:#fff;animation:vlpulse 1s ease-in-out infinite}
+@keyframes vlpulse{50%{filter:brightness(1.25)}}
+.vl-err{background:#3A1A18;border:1px solid #FF3B3066;color:#FFB4AC;padding:8px 10px;border-radius:8px}
+.vl-stage{display:grid;grid-template-columns:230px 1fr;gap:12px;min-height:220px;flex:1}
+.vl-dial{width:100%;height:230px;border-radius:50%;background:radial-gradient(circle,#1C1E24,#0B0D11 70%);box-shadow:inset 0 0 0 1px #ffffff12,0 10px 30px #0008}
+.vl-trail{width:100%;height:230px;border-radius:12px;border:1px solid #ffffff12}
+.vl-row{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
+.vl-keys{display:flex;gap:4px;flex-wrap:wrap}
+.vl-key{width:38px;height:34px;border-radius:8px;border:1px solid #ffffff1c;background:#16181D;color:#6E7380;font-weight:600;font-size:12px;cursor:pointer}
+.vl-key.sharp{background:#0E1014}
+.vl-key.on{color:#14161B;background:#FF8A3D;border-color:#FF8A3D}
+.vl-key.sharp.on{background:#D9732F}
+.vl-ctrls{background:#ffffff08;border:1px solid #ffffff10;border-radius:12px;padding:10px}
+.vl-field{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#9EA2AD;text-transform:uppercase;letter-spacing:.05em}
+.vl-field select,.vl-field input[type=range]{max-width:210px;text-transform:none}
+.vl-foot{line-height:1.4}
+.vl-pads{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
+.vl-pad{--glow:0;position:relative;display:flex;flex-direction:column;gap:6px;padding:14px;min-height:190px;border-radius:16px;cursor:pointer;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--c) calc(var(--glow)*70%),#1E2026),#121418);border:1px solid color-mix(in srgb,var(--c) 45%,transparent);
+  box-shadow:0 0 calc(var(--glow)*40px) color-mix(in srgb,var(--c) 70%,transparent),inset 0 0 0 1px #ffffff08;transform:scale(calc(1 + var(--glow)*.03))}
+.vl-pad.training{outline:2px dashed var(--c);outline-offset:3px}
+.vl-pad-name{font:700 22px var(--display);color:var(--c)}
+.vl-pad-hint{font-size:12px;color:#9EA2AD}
+.vl-dots{display:flex;gap:4px}
+.vl-dots i{width:9px;height:9px;border-radius:50%;background:#ffffff18}
+.vl-dots i.on{background:var(--c)}
+.vl-pad .vl-field select{max-width:100%;width:100%}
+.vl-pad-btns{display:flex;gap:6px;margin-top:auto}
+.vl-glow{width:100%;height:26px}
+.wbody.narrow .vl-pads,.vl.narrow .vl-pads{grid-template-columns:repeat(2,1fr)}
+@media (max-width:760px){.vl-stage{grid-template-columns:1fr}.vl-pads{grid-template-columns:repeat(2,1fr)}}

@@ -147,14 +147,14 @@ function buildToolbar() {
     ADD: () => [{ label: "Channel", sub: addChannelMenu() }, { label: "Mixer track", on: () => edit((d) => d.mixer.push(newInsert(d.mixer.length))) }, { label: "Pattern", key: "F4", on: newPattern }],
     PATTERNS: () => [{ label: "New pattern", key: "F4", on: newPattern }, { label: "From a template", sub: templateMenu() }, { label: "Rename…", key: "F2", on: renamePattern }, { label: "Clone", on: () => edit((d) => { const p = JSON.parse(JSON.stringify(Song.pattern(d))); p.id = uid(); p.name += " (2)"; d.patterns.push(p); d.current_pattern = p.id; }) }, "-",
       ...S.d.patterns.map((p) => ({ label: p.name, checked: p.id === S.d.current_pattern, on: () => selectPattern(p.id) }))],
-    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Mixer", key: "F9", on: openMixer },
+    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Voice Live", key: "Shift+F3", on: () => WM.toggle("voicelive", () => openVoiceLive()) }, { label: "Mixer", key: "F9", on: openMixer },
       { label: "Patterns", key: "Shift+F4", on: openPatterns }, { label: "Browser", key: "Alt+F8", on: toggleBrowser }, { label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "AI Co-pilot", key: "F11", on: () => openCopilot() },
       "-", { label: "Theme", sub: Object.entries(THEMES).map(([k, t]) => ({ label: t.label, checked: Theme.name === k, on: () => Theme.set(k) })) }, { label: "Window edge snapping", checked: WM.snapOn !== false, on: () => { WM.snapOn = WM.snapOn === false; try { localStorage.setItem("wm:snap", WM.snapOn ? "1" : "0"); } catch (e) {} } },
       { label: "Reset window layout", on: resetLayout }],
     OPTIONS: () => [{ label: "Settings…", key: "F10", on: () => openSettings("general") }, { label: "Audio settings", on: () => openSettings("audio") }, { label: "MIDI & keyboard", on: () => openSettings("midi") }, { label: "Appearance & themes", on: () => openSettings("appearance") },
       { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "Components…", on: openComponents }, { label: "MCP for AI agents", on: openMcp }, "-",
       { label: "Metronome", checked: E.metronome, on: () => { E.metronome = !E.metronome; UI.renderTop(); } }, { label: "Typing keyboard to piano", key: "Ctrl+T", checked: S.typing, on: toggleTyping }],
-    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Sound library (real instruments, Freesound)", on: () => openSoundLib() }, { label: "Record audio…", on: openRecorder }, { label: "Voice to beat & melody (beatbox, hum)…", on: () => openVoice() }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
+    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Sound library (real instruments, Freesound)", on: () => openSoundLib() }, { label: "Record audio…", on: openRecorder }, { label: "Voice Live (beatbox and hum into instruments)", key: "Shift+F3", on: () => openVoiceLive() }, { label: "Drum pad", key: "F3", on: openDrumPad }, { label: "Pattern templates", on: openTemplates }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
       { label: "Get free plugins", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }, { label: "Icon library", on: () => openIconLibrary() }, { label: "MCP for AI agents", on: openMcp }],
     HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "Check for updates", on: () => checkUpdates(false) }, { label: "Musi-Co on GitHub", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co" }) },
       { label: "Report a problem", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co/issues" }) }, "-", { label: "Support Musi-Co ♥", on: openSupport }, { label: "About Musi-Co", on: () => openSettings("about") }],
@@ -195,7 +195,7 @@ function buildToolbar() {
   for (const b of $$("[data-win]")) b.addEventListener("click", () => {
     const k = b.dataset.win;
     if (k === "browser") return toggleBrowser();
-    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot(), patterns: openPatterns, library: () => openLibrary(), drumpad: openDrumPad }[k];
+    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot(), patterns: openPatterns, library: () => openLibrary(), drumpad: openDrumPad, voicelive: () => openVoiceLive() }[k];
     WM.toggle(k, open);
   });
   $("#mcpPill").addEventListener("click", () => WM.toggle("mcp", openMcp));
@@ -265,6 +265,7 @@ function onKeyDown(e) {
     return;
   }
   if (e.altKey && e.key === "F8") { e.preventDefault(); toggleBrowser(); return; }
+  if (e.shiftKey && e.key === "F3") { e.preventDefault(); WM.toggle("voicelive", () => openVoiceLive()); return; }
   if (e.shiftKey && e.key === "F4") { e.preventDefault(); WM.toggle("patterns", openPatterns); return; }
   if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && S.selCh) { e.preventDefault(); moveChannel(S.selCh, e.key === "ArrowUp" ? -1 : 1); return; }
   const fk = { F1: openHelp, F2: renamePattern, F4: newPattern, F5: () => WM.toggle("playlist", openPlaylist), F6: () => WM.toggle("rack", openRack), F7: () => WM.toggle("piano", openPiano), F8: () => openLibrary(), F3: () => WM.toggle("drumpad", openDrumPad), F9: () => WM.toggle("mixer", openMixer), F10: () => WM.toggle("settings", () => openSettings("general")), F11: () => WM.toggle("copilot", () => openCopilot()) }[e.key];
