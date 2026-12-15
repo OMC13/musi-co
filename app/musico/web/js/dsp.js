@@ -52,7 +52,10 @@ function shaperCurve(k) {
 class Instrument {
   constructor(ctx, out, p) { this.ctx = ctx; this.out = out; this.p = p; this.voices = new Map(); this.all = new Set(); }
   update(p) { this.p = p; }
-  track(pitch, v) { if (!this.voices.has(pitch)) this.voices.set(pitch, []); this.voices.get(pitch).push(v); this.all.add(v); }
+  track(pitch, v) {
+    if (!this.voices.has(pitch)) this.voices.set(pitch, []); this.voices.get(pitch).push(v); this.all.add(v);
+    const hs = this.hits || (this.hits = []); hs.push({ p: pitch, t: this.ctx.currentTime }); if (hs.length > 40) hs.shift();
+  }
   noteOff(t, pitch) { for (const v of this.voices.get(pitch) || []) v.stop(t); this.voices.delete(pitch); }
   allOff(t) { for (const v of this.all) v.stop(t, true); this.all.clear(); this.voices.clear(); }
   ready() { return Promise.resolve(); }

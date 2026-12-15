@@ -4,6 +4,12 @@
 const SR = 44100;
 const sig = (d) => d.sig || 4;
 
+/* ------------------------------------------------------------------ audio settings (stored in this window) */
+const AudioCfg = {
+  get() { try { return { driver: "wasapi", out: "", rate: 0, latency: "interactive", ...JSON.parse(localStorage.getItem("audio") || "{}") }; } catch (e) { return { driver: "wasapi", out: "", rate: 0, latency: "interactive" }; } },
+  set(o) { try { localStorage.setItem("audio", JSON.stringify({ ...this.get(), ...o })); } catch (e) {} },
+};
+
 /* ------------------------------------------------------------------ song helpers (shared with the UI) */
 const Song = {
   pattern(d, id) { return d.patterns.find((p) => p.id === (id || d.current_pattern)) || d.patterns[0]; },
@@ -97,7 +103,7 @@ class Graph {
       const hasVst = m.fx.some((f) => f.type === "vst" && f.enabled !== false);
       const fsig = JSON.stringify(m.fx.map((f) => [f.id, f.type, f.enabled !== false])) + (hasVst ? "v" : "");
       if (fsig !== I.fxSig) this.rebuildFx(I, m, i, hasVst);
-      else for (const f of I.fx) { const src = m.fx.find((x) => x.id === f.id); if (src && f.obj) f.obj.set({ ...fxDefaults(f.type), ...(src.params || {}) }); }
+      else for (const f of I.fx) { const src = m.fx.find((x) => x.id === f.id); if (src && f.obj) { f.obj.set({ ...fxDefaults(f.type), ...(src.params || {}) }); const mix = src.mix ?? 1; if (f.wet) f.wet.gain.setTargetAtTime(mix, ctx.currentTime, 0.01); if (f.dry) f.dry.gain.setTargetAtTime(1 - mix, ctx.currentTime, 0.01); } }
       const t = ctx.currentTime;
       I.pan.pan.setTargetAtTime(m.pan || 0, t, 0.01);
       I.vol.gain.setTargetAtTime(Math.pow(10, (m.vol_db || 0) / 20), t, 0.01);
@@ -162,9 +168,13 @@ class Graph {
     for (const f of m.fx) {
       if (f.enabled === false || !EFFECTS[f.type]) continue;
       const obj = new EFFECTS[f.type].cls(this.ctx, { ...fxDefaults(f.type), ...(f.params || {}) }, this);
-      node.connect(obj.input);
-      node = obj.output;
-      I.fx.push({ id: f.id, type: f.type, obj });
+      // FL-style slot mix: dry/wet around each effect
+      const sum = this.ctx.createGain(), dry = this.ctx.createGain(), wet = this.ctx.createGain();
+      const mix = f.mix ?? 1; dry.gain.value = 1 - mix; wet.gain.value = mix;
+      node.connect(obj.input); node.connect(dry).connect(sum);
+      obj.output.connect(wet).connect(sum);
+      node = sum;
+      I.fx.push({ id: f.id, type: f.type, obj, dry, wet });
     }
     node.connect(I.pan);
     I.sidechains = null;
@@ -217,7 +227,10 @@ const E = {
   liveWs: null, status: "",
 
   async init() {
-    this.ctx = new AudioContext({ latencyHint: "interactive", sampleRate: SR });
+    const cfg = AudioCfg.get();
+    try { this.ctx = new AudioContext({ latencyHint: cfg.latency || "interactive", sampleRate: cfg.rate || SR }); }
+    catch (e) { this.ctx = new AudioContext({ latencyHint: "interactive", sampleRate: SR }); }
+    if (cfg.out && cfg.driver !== "asio") this.setOutput(cfg.out);
     await this.ctx.audioWorklet.addModule("js/worklets.js");
     this.G = new Graph(this.ctx, { env: { bpm: () => this.bpm() } });
     this.G.env = this.G;
@@ -232,6 +245,48 @@ const E = {
     if (this.playing && modeChanged) this.play(0);
   },
   resume() { if (this.ctx.state !== "running") this.ctx.resume(); },
+
+  /* ---------- audio devices */
+  async setOutput(id) {
+    if (!this.ctx.setSinkId) throw new Error("This window cannot choose an output device; it uses the Windows default.");
+    await this.ctx.setSinkId(id || "");
+  },
+  /* ASIO: tap the master and stream it to the engine process, which plays it on the ASIO driver */
+  async asioStart() {
+    const cfg = AudioCfg.get();
+    const st = await api("GET", "/api/audio/devices");
+    const dev = st.asio_output;
+    if (dev === null || dev === undefined) throw new Error("Choose an ASIO device in Settings › Audio.");
+    this.asioStop();
+    const ws = new WebSocket(`ws://${location.host}/ws/asio`);
+    ws.binaryType = "arraybuffer";
+    const ready = new Promise((res, rej) => {
+      ws.onopen = () => ws.send(JSON.stringify({ device: dev, rate: this.ctx.sampleRate, block: st.asio_block || 256 }));
+      ws.onmessage = (m) => { const r = JSON.parse(m.data); if (r.ok) res(r); else rej(new Error(r.error)); };
+      ws.onerror = () => rej(new Error("Could not reach the audio engine."));
+      setTimeout(() => rej(new Error("The ASIO driver did not answer.")), 8000);
+    });
+    const info = await ready;
+    const tap = new AudioWorkletNode(this.ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
+    tap.port.postMessage({ size: Math.max(256, Math.min(2048, (st.asio_block || 256) * 2)) });
+    tap.port.onmessage = (e) => { if (ws.readyState === 1 && ws.bufferedAmount < 1 << 18) ws.send(e.data.buffer); };
+    const silent = this.ctx.createGain(); silent.gain.value = 0;
+    try { this.G.out.disconnect(this.ctx.destination); } catch (e) {}
+    this.G.out.connect(tap); tap.connect(silent).connect(this.ctx.destination);
+    ws.onclose = () => { if (this.asio && this.asio.ws === ws) { toast("ASIO output stopped. Musi-Co plays through Windows audio again."); this.asioStop(); } };
+    this.asio = { ws, tap, silent, info };
+    UI.status(`ASIO · ${info.device} · ${info.latency_ms} ms`);
+    setTimeout(() => UI.status(""), 4000);
+    return info;
+  },
+  asioStop() {
+    const a = this.asio; this.asio = null;
+    if (!a) return;
+    try { this.G.out.disconnect(a.tap); } catch (e) {}
+    try { a.tap.disconnect(); a.silent.disconnect(); } catch (e) {}
+    try { a.ws.close(); } catch (e) {}
+    try { this.G.out.connect(this.ctx.destination); } catch (e) {}
+  },
 
   /* ---------- timing */
   beatAt(t) { return this.startBeat + ((t - this.startCtx) * this.bpm()) / 60; },

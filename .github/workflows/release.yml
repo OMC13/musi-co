@@ -1,0 +1,26 @@
+# Push a tag like v0.3.1 and GitHub builds the Windows installer and publishes the release.
+# Musi-Co checks these releases for updates.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install NSIS
+        run: sudo apt-get update && sudo apt-get install -y nsis
+      - name: Build installer
+        run: ./build.sh
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/Musi-Co-Setup-*.exe
+          generate_release_notes: true

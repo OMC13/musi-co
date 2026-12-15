@@ -10,10 +10,10 @@ Icon "..\app\musico\assets\musico.ico"
 RequestExecutionLevel user
 ShowInstDetails show
 BrandingText "Musi-Co 0.2"
-VIProductVersion "0.2.2.0"
+VIProductVersion "0.3.0.0"
 VIAddVersionKey "ProductName" "Musi-Co"
 VIAddVersionKey "FileDescription" "Musi-Co music studio"
-VIAddVersionKey "FileVersion" "0.2.2"
+VIAddVersionKey "FileVersion" "0.3.0"
 VIAddVersionKey "LegalCopyright" "GPL-3.0"
 !define MUI_ICON "..\app\musico\assets\musico.ico"
 !define MUI_PAGE_HEADER_TEXT "Preparing Musi-Co"
@@ -45,7 +45,11 @@ Section
   ${If} ${FileExists} "$EXEDIR\.venv\*.*"
     DetailPrint "Removing an incomplete Python environment..."
     RMDir /r "$EXEDIR\.venv"
-    ${If} ${FileExists} "$EXEDIR\.venv\*.*"
+    RMDir "$EXEDIR\.venv"
+    ; an empty leftover folder is fine for uv; only real files that are still locked are a problem
+    ${If} ${FileExists} "$EXEDIR\.venv\Scripts\python.exe"
+    ${OrIf} ${FileExists} "$EXEDIR\.venv\Scripts\pythonw.exe"
+    ${OrIf} ${FileExists} "$EXEDIR\.venv\Lib\site-packages\*.py"
       MessageBox MB_ICONEXCLAMATION "The old Python environment is still in use. Close Musi-Co (or restart Windows), then open Musi-Co again."
       Abort
     ${EndIf}

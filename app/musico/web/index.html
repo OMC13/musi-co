@@ -6,48 +6,58 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" href="logo.svg">
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/skins.css">
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><radialGradient id="kgrad" cx="40%" cy="30%" r="75%"><stop offset="0" stop-color="#666C79"/><stop offset="0.6" stop-color="#3A3F49"/><stop offset="1" stop-color="#1E2127"/></radialGradient></defs></svg>
 <header id="mainbar">
   <div class="tb-row1">
-    <div class="brand" data-hint="Musi-Co"><img src="logo.svg" alt="" width="24" height="24"><span class="wordmark">Musi-Co</span></div>
+    <div class="brand" data-tip="Musi-Co"><img src="logo.svg" alt="" width="26" height="26"><span class="wordmark">Musi-Co</span></div>
     <nav id="menus" aria-label="Menu"></nav>
+    <div class="spacer"></div>
     <div class="transport">
       <div class="patsong" role="group" aria-label="Pattern or song mode">
-        <button id="btnPat" data-hint="Pattern mode: play the selected pattern (L)">PAT</button>
-        <button id="btnSong" data-hint="Song mode: play the playlist (L)">SONG</button>
+        <button id="btnPat" data-tip="Pattern mode|L" data-hint="Pattern mode: play the selected pattern (L)">PAT</button>
+        <button id="btnSong" data-tip="Song mode|L" data-hint="Song mode: play the playlist (L)">SONG</button>
       </div>
-      <button id="btnPlay" class="tp play" aria-label="Play" data-hint="Play / stop (Space)"><svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg></button>
-      <button id="btnStop" class="tp" aria-label="Stop" data-hint="Stop. Press again to go back to the start"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>
-      <button id="btnRec" class="tp rec" aria-label="Record" data-hint="Record: arm, then Play. Records the typing keyboard into the pattern, or your mic into an armed mixer track"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg></button>
-      <div class="lcd" data-hint="Tempo: drag up/down, scroll, or double-click to type"><small>BPM</small><span id="tempo" tabindex="0">130.000</span></div>
-      <div class="lcd clock" data-hint="Bar : step : tick"><small>B:S:T</small><span id="clock">1:01:00</span></div>
+      <button id="btnPlay" class="tp play" aria-label="Play" data-tip="Play / stop|Space"><svg viewBox="0 0 16 16"><path d="M4 2.5v11l9.5-5.5z"/></svg></button>
+      <button id="btnStop" class="tp" aria-label="Stop" data-tip="Stop (again: back to start)"><svg viewBox="0 0 16 16"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg></button>
+      <button id="btnRec" class="tp rec" aria-label="Record" data-tip="Record|R" data-hint="Record: arm, then Play. Records the typing keyboard into the pattern, or your mic into an armed mixer track"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="5"/></svg></button>
+      <div class="lcd" data-tip="Tempo: drag, scroll or double-click"><small>BPM</small><span id="tempo" tabindex="0">130.000</span></div>
+      <div class="lcd clock" data-tip="Bar : step : tick"><small>B:S:T</small><span id="clock">1:01:00</span></div>
     </div>
     <div class="tb-tools">
-      <button id="btnMetro" class="tbtn icon" aria-label="Metronome" data-hint="Metronome"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5.5 2h5l2.5 12H3z"/><path d="M8 11l4-7"/></svg></button>
-      <button id="btnTyping" class="tbtn icon" aria-label="Typing keyboard to piano" data-hint="Typing keyboard to piano (Ctrl+T)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 7h1M7 7h1M10 7h1M4.5 10h7"/></svg></button>
-      <div class="octave" data-hint="Keyboard octave"><button id="octDown" aria-label="Octave down">−</button><span id="octave">C5</span><button id="octUp" aria-label="Octave up">+</button></div>
+      <button id="btnMetro" class="tbtn icon" aria-label="Metronome" data-tip="Metronome"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M5.5 2h5l2.5 12H3z"/><path d="M8 11l4-7"/></svg></button>
+      <button id="btnTyping" class="tbtn icon" aria-label="Typing keyboard to piano" data-tip="Typing keyboard to piano|Ctrl+T"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="4" width="13" height="8.5" rx="1.5"/><path d="M4 7h1M7 7h1M10 7h1M4.5 10h7"/></svg></button>
+      <div class="octave" data-tip="Keyboard octave"><button id="octDown" aria-label="Octave down">−</button><span id="octave">C5</span><button id="octUp" aria-label="Octave up">+</button></div>
     </div>
-    <div class="patbox" data-hint="Pattern selector (Numpad + / −, F4 new)">
-      <button id="patPrev" aria-label="Previous pattern">◀</button><button id="patName">Pattern 1</button><button id="patNext" aria-label="Next pattern">▶</button><button id="patNew" aria-label="New pattern">+</button>
-    </div>
-    <div id="masterKnob" class="mk"></div>
-    <canvas id="outScope" data-hint="Master output"></canvas>
+    <div id="masterKnob" class="mk" data-tip="Master volume"></div>
+    <canvas id="outScope" data-tip="Master output"></canvas>
     <div class="spacer"></div>
-    <button id="mcpPill" class="pill" data-hint="AI agents connected through MCP"><span class="dot"></span><span id="mcpText">MCP</span></button>
+    <button id="btnSupport" class="tbtn round support" aria-label="Support Musi-Co" data-tip="Support Musi-Co ♥"><svg viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.6 3.5 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg></button>
+    <button id="mcpPill" class="pill" data-tip="MCP: connect AI agents (Claude, Cursor…)"><span class="dot"></span><span id="mcpText">MCP</span></button>
+    <button id="btnSettings" class="tbtn round" aria-label="Settings" data-tip="Settings|F10"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h0a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v0a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </div>
   <div class="tb-row2">
     <div class="hintbar"><b id="songName"></b><span id="hint"></span></div>
-    <div class="winbtns" role="group" aria-label="Windows">
-      <button data-win="playlist" data-hint="Playlist (F5)"><svg viewBox="0 0 16 16"><rect x="1" y="3" width="6" height="3" rx="1"/><rect x="8" y="3" width="7" height="3" rx="1"/><rect x="4" y="9" width="9" height="3" rx="1"/></svg>Playlist</button>
-      <button data-win="rack" data-hint="Channel rack (F6)"><svg viewBox="0 0 16 16"><rect x="1" y="2" width="14" height="3" rx="1"/><rect x="1" y="6.5" width="14" height="3" rx="1"/><rect x="1" y="11" width="14" height="3" rx="1"/></svg>Channel rack</button>
-      <button data-win="piano" data-hint="Piano roll (F7)"><svg viewBox="0 0 16 16"><rect x="1" y="2" width="4" height="12" rx="1"/><rect x="7" y="4" width="5" height="2" rx="1"/><rect x="9" y="8" width="6" height="2" rx="1"/><rect x="6" y="11" width="4" height="2" rx="1"/></svg>Piano roll</button>
-      <button data-win="mixer" data-hint="Mixer (F9)"><svg viewBox="0 0 16 16"><rect x="2" y="2" width="2" height="12" rx="1"/><rect x="7" y="2" width="2" height="12" rx="1"/><rect x="12" y="2" width="2" height="12" rx="1"/><rect x="0.5" y="9" width="5" height="2.5" rx="1"/><rect x="5.5" y="4" width="5" height="2.5" rx="1"/><rect x="10.5" y="7" width="5" height="2.5" rx="1"/></svg>Mixer</button>
-      <button data-win="browser" data-hint="Browser (Alt+F8)"><svg viewBox="0 0 16 16"><rect x="1" y="2" width="5" height="12" rx="1"/><rect x="7" y="2" width="8" height="12" rx="1" opacity=".4"/></svg>Browser</button>
-      <button data-win="copilot" data-hint="AI Co-pilot (F11)"><svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor"/></svg>Co-pilot</button>
+    <div class="patbox" data-tip="Patterns: click to choose · Numpad + / −">
+      <button id="patPrev" aria-label="Previous pattern" data-tip="Previous pattern|Numpad −">◀</button>
+      <button id="patName"><i class="pswatch"></i><span>Pattern 1</span><b class="pcaret">▾</b></button>
+      <button id="patNext" aria-label="Next pattern" data-tip="Next pattern|Numpad +">▶</button>
+      <button id="patNew" aria-label="New pattern" data-tip="New pattern|F4">+</button>
     </div>
-    <label class="snapbox" data-hint="Snap for the playlist and piano roll">Snap <select id="snap" aria-label="Snap"></select></label>
+    <div class="winbtns" role="group" aria-label="Windows">
+      <button data-win="playlist" data-tip="Playlist|F5" aria-label="Playlist"><svg viewBox="0 0 24 24"><rect x="2" y="4" width="9" height="4.5" rx="1.2"/><rect x="12.5" y="4" width="9.5" height="4.5" rx="1.2" opacity=".75"/><rect x="5" y="10.5" width="13" height="4.5" rx="1.2" opacity=".9"/><rect x="2" y="17" width="7" height="4" rx="1.2" opacity=".6"/><rect x="11" y="17" width="11" height="4" rx="1.2" opacity=".8"/></svg></button>
+      <button data-win="rack" data-tip="Channel rack|F6" aria-label="Channel rack"><svg viewBox="0 0 24 24"><rect x="2" y="3" width="6" height="4.5" rx="1"/><rect x="2" y="9.75" width="6" height="4.5" rx="1"/><rect x="2" y="16.5" width="6" height="4.5" rx="1"/><g opacity=".85"><rect x="10" y="3.5" width="2.6" height="3.5" rx=".6"/><rect x="14.2" y="3.5" width="2.6" height="3.5" rx=".6" opacity=".45"/><rect x="18.4" y="3.5" width="2.6" height="3.5" rx=".6"/><rect x="10" y="10.25" width="2.6" height="3.5" rx=".6" opacity=".45"/><rect x="14.2" y="10.25" width="2.6" height="3.5" rx=".6"/><rect x="18.4" y="10.25" width="2.6" height="3.5" rx=".6" opacity=".45"/><rect x="10" y="17" width="2.6" height="3.5" rx=".6"/><rect x="14.2" y="17" width="2.6" height="3.5" rx=".6"/><rect x="18.4" y="17" width="2.6" height="3.5" rx=".6" opacity=".45"/></g></svg></button>
+      <button data-win="piano" data-tip="Piano roll|F7" aria-label="Piano roll"><svg viewBox="0 0 24 24"><path d="M2 3h5v18H2z" opacity=".9"/><path d="M2 6h3M2 10h3M2 14h3M2 18h3" stroke="#000" stroke-opacity=".5" stroke-width="1.2"/><rect x="9" y="4" width="6" height="3" rx="1"/><rect x="13" y="9" width="8" height="3" rx="1" opacity=".8"/><rect x="9.5" y="14" width="5" height="3" rx="1" opacity=".9"/><rect x="16" y="18" width="6" height="3" rx="1" opacity=".7"/></svg></button>
+      <button data-win="mixer" data-tip="Mixer|F9" aria-label="Mixer"><svg viewBox="0 0 24 24"><rect x="4" y="2.5" width="2" height="19" rx="1" opacity=".55"/><rect x="11" y="2.5" width="2" height="19" rx="1" opacity=".55"/><rect x="18" y="2.5" width="2" height="19" rx="1" opacity=".55"/><rect x="1.5" y="13" width="7" height="4" rx="1.2"/><rect x="8.5" y="6" width="7" height="4" rx="1.2"/><rect x="15.5" y="10" width="7" height="4" rx="1.2"/></svg></button>
+      <button data-win="patterns" data-tip="Patterns|Shift+F4" aria-label="Patterns"><svg viewBox="0 0 24 24"><rect x="2.5" y="2.5" width="8.5" height="8.5" rx="2"/><rect x="13" y="2.5" width="8.5" height="8.5" rx="2" opacity=".6"/><rect x="2.5" y="13" width="8.5" height="8.5" rx="2" opacity=".6"/><rect x="13" y="13" width="8.5" height="8.5" rx="2" opacity=".85"/></svg></button>
+      <span class="wsep"></span>
+      <button data-win="browser" data-tip="Browser|Alt+F8" aria-label="Browser"><svg viewBox="0 0 24 24"><path d="M2 5.5A1.5 1.5 0 0 1 3.5 4H9l2 2h9.5A1.5 1.5 0 0 1 22 7.5v11A1.5 1.5 0 0 1 20.5 20h-17A1.5 1.5 0 0 1 2 18.5z"/></svg></button>
+      <button data-win="library" data-tip="Plugin library|F8" aria-label="Plugin library"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="9" height="9" rx="2.2"/><circle cx="17.5" cy="6.5" r="4.5" opacity=".75"/><path d="M6.5 13l4.7 8.2H1.8z" opacity=".75"/><path d="M14 13h7v7h-7z" rx="2" opacity=".9"/></svg></button>
+      <button data-win="copilot" data-tip="AI Co-pilot|F11" aria-label="AI Co-pilot"><svg viewBox="0 0 24 24"><path d="M12 2l2.2 6.3L20.5 10.5l-6.3 2.2L12 19l-2.2-6.3L3.5 10.5l6.3-2.2z"/><path d="M19 15l1 2.6 2.5 1-2.5 1L19 22l-1-2.4-2.5-1 2.5-1z" opacity=".7"/></svg></button>
+    </div>
+    <label class="snapbox" data-tip="Snap for the playlist and piano roll">Snap <select id="snap" aria-label="Snap"></select></label>
     <span class="selch" data-hint="The selected channel. The keyboard and MIDI play it.">▸ <b id="selCh">—</b></span>
     <span id="status"></span>
   </div>
@@ -60,11 +70,14 @@
   <main id="workspace"></main>
 </div>
 <div id="toasts" aria-live="polite"></div>
+<script src="js/theme.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/dsp.js"></script>
+<script src="js/instruments2.js"></script>
 <script src="js/engine.js"></script>
 <script src="js/views.js"></script>
 <script src="js/views2.js"></script>
+<script src="js/library.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

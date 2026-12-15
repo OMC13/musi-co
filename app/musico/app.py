@@ -1,4 +1,8 @@
 """Entry point: starts the engine server and opens the Musi-Co window."""
+import os
+
+os.environ.setdefault("SD_ENABLE_ASIO", "1")  # sounddevice: load the ASIO-enabled PortAudio on Windows
+
 import faulthandler
 import socket
 import traceback

@@ -120,6 +120,14 @@ function knob(o) {
     el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
   });
   el.addEventListener("dblclick", () => { set(o.def ?? o.min, true); o.onChange && o.onChange(value); });
+  el.addEventListener("contextmenu", (e) => {
+    e.preventDefault(); e.stopPropagation();
+    Menu.open([{ header: o.label || "Value" },
+      { label: "Reset", key: "Dbl-click", on: () => { set(o.def ?? o.min, true); o.onChange && o.onChange(value); } },
+      { label: "Type a value…", on: async () => { const r = await ask(o.label || "Value", String(Math.round(value * 1000) / 1000), `${o.min} … ${o.max}${o.unit ? " " + o.unit : ""}`); const v = parseFloat(r); if (!isNaN(v)) { set(clamp(v, o.min, o.max), true); o.onChange && o.onChange(value); } } },
+      { label: "Minimum", on: () => { set(o.min, true); o.onChange && o.onChange(value); } },
+      { label: "Maximum", on: () => { set(o.max, true); o.onChange && o.onChange(value); } }], e.clientX, e.clientY);
+  });
   el.addEventListener("wheel", (e) => { e.preventDefault(); const st = o.step || (o.log ? 0 : (o.max - o.min) / 100); const nv = o.log ? denorm(norm(value) - Math.sign(e.deltaY) * 0.01) : clamp(value - Math.sign(e.deltaY) * st, o.min, o.max); set(nv, true); clearTimeout(el._wt); el._wt = setTimeout(() => o.onChange && o.onChange(value), 250); }, { passive: false });
   el.addEventListener("keydown", (e) => { if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); e.stopPropagation(); set(denorm(norm(value) + (e.key === "ArrowUp" ? 0.01 : -0.01)), true); o.onChange && o.onChange(value); } });
   el.setValue = (v) => { value = v; draw(); };
@@ -145,6 +153,8 @@ function fader(o) {
     el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
   });
   el.addEventListener("dblclick", () => { v = o.def ?? 0; draw(); o.onInput && o.onInput(v); o.onChange && o.onChange(v); });
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); const setv = (x) => { v = x; draw(); o.onInput && o.onInput(v); o.onChange && o.onChange(v); };
+    Menu.open([{ header: o.label || "Volume" }, { label: "Reset to 0 dB", on: () => setv(o.def ?? 0) }, { label: "Type a value (dB)…", on: async () => { const r = parseFloat(await ask("Volume (dB)", v.toFixed(1))); if (!isNaN(r)) setv(clamp(r, o.min, o.max)); } }, { label: "Silence (-∞)", on: () => setv(o.min) }], e.clientX, e.clientY); });
   el.addEventListener("wheel", (e) => { e.preventDefault(); v = clamp(v - Math.sign(e.deltaY) * 0.5, o.min, o.max); draw(); o.onInput && o.onInput(v); clearTimeout(el._wt); el._wt = setTimeout(() => o.onChange && o.onChange(v), 250); }, { passive: false });
   el.setValue = (nv) => { v = nv; draw(); };
   draw();
@@ -168,8 +178,8 @@ const Menu = {
         if (!it) continue;
         if (it === "-") { host.append(h("div", { class: "msep" })); continue; }
         if (it.header) { host.append(h("div", { class: "mhead" }, it.header)); continue; }
-        const row = h("button", { class: "mitem" + (it.disabled ? " dis" : "") + (it.checked ? " chk" : ""), role: "menuitem", disabled: it.disabled },
-          h("span", { class: "mcheck" }, it.checked ? "✓" : ""), h("span", { class: "mlabel" }, it.label), h("span", { class: "mkey" }, it.key || (it.sub ? "›" : "")));
+        const row = h("button", { class: "mitem" + (it.disabled ? " dis" : "") + (it.checked ? " chk" : "") + (it.cls ? " " + it.cls : ""), role: "menuitem", disabled: it.disabled },
+          h("span", { class: "mcheck" }, it.checked ? "✓" : ""), it.color ? h("span", { class: "mcolor", style: { background: it.color } }) : null, h("span", { class: "mlabel" }, it.label), h("span", { class: "mkey" }, it.key || (it.sub ? "›" : "")));
         if (it.sub) {
           const sub = h("div", { class: "menu sub" });
           build(it.sub, sub);
@@ -217,7 +227,7 @@ function pickFile(accept, multiple) {
 
 /* ------------------------------------------------------------------ window manager */
 const WM = {
-  wins: {}, z: 20, focused: null,
+  wins: {}, z: 20, focused: null, snapOn: (() => { try { return localStorage.getItem("wm:snap") !== "0"; } catch (e) { return true; } })(),
   geom(id, def) { try { return { ...def, ...(JSON.parse(localStorage.getItem("win:" + id)) || {}) }; } catch (e) { return def; } },
   save(id, w) { try { localStorage.setItem("win:" + id, JSON.stringify({ x: w.x, y: w.y, w: w.w, h: w.h, max: w.max })); } catch (e) {} },
   open(id, o) {
@@ -240,26 +250,80 @@ const WM = {
     el.addEventListener("pointerdown", () => this.focus(id), true);
     const head = $(".whead", el);
     head.addEventListener("dblclick", (e) => { if (!e.target.closest("button,select,input")) this.toggleMax(id); });
+    head.addEventListener("contextmenu", (e) => { e.preventDefault(); this.headMenu(id, e.clientX, e.clientY); });
     head.addEventListener("pointerdown", (e) => {
-      if (e.target.closest("button,select,input,.wtools") || w.max) return;
+      if (e.button !== 0 || w.max || e.target.closest("button,select,input,textarea,a,label,.knob,canvas,[data-nodrag]")) return;
       e.preventDefault();
       const x0 = e.clientX - w.x, y0 = e.clientY - w.y;
       head.setPointerCapture(e.pointerId);
-      const mv = (ev) => { w.x = Math.max(-w.w + 80, ev.clientX - x0); w.y = Math.max(0, ev.clientY - y0); this.place(w); };
-      const up = () => { head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); this.save(id, w); };
+      el.classList.add("dragging");
+      const mv = (ev) => { const p = this.snapMove(w, ev.clientX - x0, ev.clientY - y0, ev.altKey); w.x = p.x; w.y = p.y; this.place(w); };
+      const up = () => { head.removeEventListener("pointermove", mv); head.removeEventListener("pointerup", up); el.classList.remove("dragging"); this.guides(); this.save(id, w); };
       head.addEventListener("pointermove", mv); head.addEventListener("pointerup", up);
     });
     const rz = $(".wresize", el);
     rz.addEventListener("pointerdown", (e) => {
       e.preventDefault(); e.stopPropagation(); rz.setPointerCapture(e.pointerId);
       const x0 = e.clientX, y0 = e.clientY, w0 = w.w, h0 = w.h;
-      const mv = (ev) => { w.w = Math.max(260, w0 + ev.clientX - x0); w.h = Math.max(140, h0 + ev.clientY - y0); this.place(w); o.onResize && o.onResize(); };
-      const up = () => { rz.removeEventListener("pointermove", mv); rz.removeEventListener("pointerup", up); this.save(id, w); this.render(id); };
+      const mv = (ev) => { const p = this.snapSize(w, Math.max(260, w0 + ev.clientX - x0), Math.max(140, h0 + ev.clientY - y0), ev.altKey); w.w = p.w; w.h = p.h; this.place(w); o.onResize && o.onResize(); };
+      const up = () => { rz.removeEventListener("pointermove", mv); rz.removeEventListener("pointerup", up); this.guides(); this.save(id, w); this.render(id); };
       rz.addEventListener("pointermove", mv); rz.addEventListener("pointerup", up);
     });
     this.focus(id);
     this.render(id);
     return w;
+  },
+  SNAP: 12,
+  /* edges a window can snap to: the workspace borders and every other open window */
+  edges(self) {
+    const ws = $("#workspace"), W = ws.clientWidth, H = ws.clientHeight;
+    const xs = [0, W], ys = [0, H];
+    for (const o of Object.values(this.wins)) {
+      if (o === self || o.el.hidden || o.max) continue;
+      xs.push(o.x, o.x + o.w); ys.push(o.y, o.y + o.h);
+    }
+    return { xs, ys, W, H };
+  },
+  snapMove(w, x, y, off) {
+    const g = [];
+    if (!off && this.snapOn !== false) {
+      const { xs, ys } = this.edges(w), S = this.SNAP;
+      let bx = null, by = null;
+      for (const c of xs) { if (Math.abs(x - c) < S && (bx === null || Math.abs(x - c) < Math.abs(bx.d))) bx = { v: c, d: x - c, line: c }; if (Math.abs(x + w.w - c) < S && (bx === null || Math.abs(x + w.w - c) < Math.abs(bx.d))) bx = { v: c - w.w, d: x + w.w - c, line: c }; }
+      for (const c of ys) { if (Math.abs(y - c) < S && (by === null || Math.abs(y - c) < Math.abs(by.d))) by = { v: c, d: y - c, line: c }; if (Math.abs(y + w.h - c) < S && (by === null || Math.abs(y + w.h - c) < Math.abs(by.d))) by = { v: c - w.h, d: y + w.h - c, line: c }; }
+      if (bx) { x = bx.v; g.push({ x: bx.line }); }
+      if (by) { y = by.v; g.push({ y: by.line }); }
+    }
+    this.guides(g);
+    return { x: Math.max(-w.w + 80, x), y: Math.max(0, y) };
+  },
+  snapSize(w, ww, hh, off) {
+    const g = [];
+    if (!off && this.snapOn !== false) {
+      const { xs, ys } = this.edges(w), S = this.SNAP;
+      for (const c of xs) if (Math.abs(w.x + ww - c) < S) { ww = c - w.x; g.push({ x: c }); break; }
+      for (const c of ys) if (Math.abs(w.y + hh - c) < S) { hh = c - w.y; g.push({ y: c }); break; }
+    }
+    this.guides(g);
+    return { w: ww, h: hh };
+  },
+  guides(list = []) {
+    const ws = $("#workspace");
+    $$(".snapguide", ws).forEach((x) => x.remove());
+    for (const gd of list) ws.append(h("div", { class: "snapguide " + (gd.x !== undefined ? "v" : "h"), style: gd.x !== undefined ? { left: gd.x - 1 + "px" } : { top: gd.y - 1 + "px" } }));
+  },
+  headMenu(id, x, y) {
+    const w = this.wins[id], ws = $("#workspace"), W = ws.clientWidth, H = ws.clientHeight;
+    const put = (g) => { w.max = false; Object.assign(w, g); this.place(w); this.save(id, w); this.render(id); };
+    Menu.open([{ header: typeof w.o.title === "function" ? w.o.title() : w.o.title },
+      { label: w.max ? "Restore" : "Maximize", key: "Dbl-click", on: () => this.toggleMax(id) },
+      { label: "Snap to the left half", on: () => put({ x: 0, y: 0, w: Math.round(W / 2), h: H }) },
+      { label: "Snap to the right half", on: () => put({ x: Math.round(W / 2), y: 0, w: W - Math.round(W / 2), h: H }) },
+      { label: "Snap to the top half", on: () => put({ x: 0, y: 0, w: W, h: Math.round(H / 2) }) },
+      { label: "Snap to the bottom half", on: () => put({ x: 0, y: Math.round(H / 2), w: W, h: H - Math.round(H / 2) }) },
+      { label: "Center", on: () => put({ x: Math.max(0, Math.round((W - w.w) / 2)), y: Math.max(0, Math.round((H - w.h) / 2)) }) },
+      { label: "Edge snapping", checked: this.snapOn !== false, on: () => { this.snapOn = this.snapOn === false; try { localStorage.setItem("wm:snap", this.snapOn ? "1" : "0"); } catch (e) {} } },
+      "-", { label: "Close", key: "Esc", on: () => this.close(id) }], x, y);
   },
   place(w) {
     if (w.max) Object.assign(w.el.style, { left: "0px", top: "0px", width: "100%", height: "100%" });
@@ -318,3 +382,28 @@ function peaksOf(buf, perSec = 200) {
   PEAKS.set(buf, res);
   return res;
 }
+
+/* ------------------------------------------------------------------ tooltips for icon-only buttons */
+const Tip = {
+  el: null, t: null,
+  init() {
+    document.addEventListener("pointerover", (e) => {
+      const t = e.target.closest && e.target.closest("[data-tip]");
+      clearTimeout(this.t);
+      if (!t) { this.hide(); return; }
+      this.t = setTimeout(() => this.show(t), 280);
+    });
+    document.addEventListener("pointerdown", () => { clearTimeout(this.t); this.hide(); }, true);
+  },
+  show(t) {
+    if (!t.isConnected) return;
+    this.hide();
+    const [title, key] = t.dataset.tip.split("|");
+    const el = this.el = h("div", { class: "tip" }, h("b", {}, title), key ? h("kbd", {}, key) : null);
+    document.body.append(el);
+    const r = t.getBoundingClientRect(), er = el.getBoundingClientRect();
+    el.style.left = clamp(r.left + r.width / 2 - er.width / 2, 6, innerWidth - er.width - 6) + "px";
+    el.style.top = (r.bottom + 8 + er.height > innerHeight ? r.top - er.height - 8 : r.bottom + 8) + "px";
+  },
+  hide() { if (this.el) { this.el.remove(); this.el = null; } },
+};

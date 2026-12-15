@@ -77,3 +77,23 @@ class DuckerProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor("ducker", DuckerProcessor);
+
+// Taps the master output and posts interleaved stereo blocks (used by the ASIO output bridge).
+class TapProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = 1024; this.n = 0; this.buf = new Float32Array(8192 * 2);
+    this.port.onmessage = (e) => { if (e.data && e.data.size) { this.size = Math.min(8192, e.data.size); this.n = 0; } };
+  }
+  process(inputs) {
+    const inp = inputs[0];
+    if (!inp || !inp.length) return true;
+    const L = inp[0], R = inp[1] || inp[0];
+    for (let i = 0; i < L.length; i++) {
+      this.buf[this.n * 2] = L[i]; this.buf[this.n * 2 + 1] = R[i];
+      if (++this.n >= this.size) { this.port.postMessage(this.buf.slice(0, this.size * 2)); this.n = 0; }
+    }
+    return true;
+  }
+}
+registerProcessor("tap", TapProcessor);

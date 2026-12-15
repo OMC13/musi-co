@@ -99,8 +99,8 @@ function toggleMode() { edit((d) => (d.mode = d.mode === "song" ? "pat" : "song"
 const UI = {
   hint(t) { const el = $("#hint"); if (el) el.textContent = t || ""; },
   status(t) { const el = $("#status"); if (el) { el.textContent = t || ""; el.classList.toggle("busy", !!t); } },
-  renderMcp() { const n = S.agents.length; $("#mcpPill").classList.toggle("live", n > 0); $("#mcpText").textContent = n ? `MCP · ${n} agent${n > 1 ? "s" : ""}` : "MCP"; },
-  updateWinButtons() { for (const b of $$("[data-win]")) b.classList.toggle("on", b.dataset.win === "browser" ? !$("#browser").hidden : WM.isOpen(b.dataset.win)); },
+  renderMcp() { const n = S.agents.length; $("#mcpPill").classList.toggle("live", n > 0); $("#mcpText").textContent = n ? `MCP · ${n}` : "MCP"; },
+  updateWinButtons() { for (const b of $$("[data-win]")) b.classList.toggle("on", b.dataset.win === "browser" ? !$("#browser").hidden : WM.isOpen(b.dataset.win)); $("#btnSettings")?.classList.toggle("on", WM.isOpen("settings")); },
   renderTop() {
     const d = S.d; if (!d) return;
     $("#btnPat").classList.toggle("on", d.mode !== "song"); $("#btnSong").classList.toggle("on", d.mode === "song");
@@ -110,7 +110,7 @@ const UI = {
     $("#btnTyping").classList.toggle("on", S.typing);
     $("#octave").textContent = "C" + (S.octave + 1);
     if (document.activeElement !== $("#tempo")) $("#tempo").textContent = Number(d.bpm).toFixed(3);
-    $("#patName").textContent = Song.pattern(d).name;
+    $("#patName span").textContent = Song.pattern(d).name;
     $("#patName").style.setProperty("--c", Song.pattern(d).color);
     const ch = Song.channel(d, S.selCh);
     $("#selCh").textContent = ch ? ch.name : "—";
@@ -132,13 +132,17 @@ function buildToolbar() {
     ADD: () => [{ label: "Channel", sub: addChannelMenu() }, { label: "Mixer track", on: () => edit((d) => d.mixer.push(newInsert(d.mixer.length))) }, { label: "Pattern", key: "F4", on: newPattern }],
     PATTERNS: () => [{ label: "New pattern", key: "F4", on: newPattern }, { label: "Rename…", key: "F2", on: renamePattern }, { label: "Clone", on: () => edit((d) => { const p = JSON.parse(JSON.stringify(Song.pattern(d))); p.id = uid(); p.name += " (2)"; d.patterns.push(p); d.current_pattern = p.id; }) }, "-",
       ...S.d.patterns.map((p) => ({ label: p.name, checked: p.id === S.d.current_pattern, on: () => selectPattern(p.id) }))],
-    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Browser", key: "Alt+F8", on: toggleBrowser },
-      { label: "Mixer", key: "F9", on: openMixer }, { label: "AI Co-pilot", key: "F11", on: () => openCopilot() }, "-", { label: "Reset window layout", on: resetLayout }],
-    OPTIONS: () => [{ label: "Components…", on: openComponents }, { label: "Audio & MIDI", on: () => openSettings("audio") }, { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "MCP & agents", on: () => openSettings("mcp") },
+    VIEW: () => [{ label: "Playlist", key: "F5", on: openPlaylist }, { label: "Channel rack", key: "F6", on: openRack }, { label: "Piano roll", key: "F7", on: openPiano }, { label: "Mixer", key: "F9", on: openMixer },
+      { label: "Patterns", key: "Shift+F4", on: openPatterns }, { label: "Browser", key: "Alt+F8", on: toggleBrowser }, { label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "AI Co-pilot", key: "F11", on: () => openCopilot() },
+      "-", { label: "Theme", sub: Object.entries(THEMES).map(([k, t]) => ({ label: t.label, checked: Theme.name === k, on: () => Theme.set(k) })) }, { label: "Window edge snapping", checked: WM.snapOn !== false, on: () => { WM.snapOn = WM.snapOn === false; try { localStorage.setItem("wm:snap", WM.snapOn ? "1" : "0"); } catch (e) {} } },
+      { label: "Reset window layout", on: resetLayout }],
+    OPTIONS: () => [{ label: "Settings…", key: "F10", on: () => openSettings("general") }, { label: "Audio settings", on: () => openSettings("audio") }, { label: "MIDI & keyboard", on: () => openSettings("midi") }, { label: "Appearance & themes", on: () => openSettings("appearance") },
+      { label: "Plugins (VST3)", on: () => openSettings("plugins") }, { label: "Components…", on: openComponents }, { label: "MCP for AI agents", on: openMcp }, "-",
       { label: "Metronome", checked: E.metronome, on: () => { E.metronome = !E.metronome; UI.renderTop(); } }, { label: "Typing keyboard to piano", key: "Ctrl+T", checked: S.typing, on: toggleTyping }],
-    TOOLS: () => [{ label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
-      { label: "Free plugin library", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }],
-    HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "About Musi-Co", on: () => openSettings("about") }],
+    TOOLS: () => [{ label: "Plugin library", key: "F8", on: () => openLibrary() }, { label: "Generate music (AI)", on: () => openCopilot("gen") }, { label: "Mix assistant", on: () => openCopilot("mix") }, { label: "Master", on: () => openCopilot("master") }, "-",
+      { label: "Get free plugins", on: () => openSettings("plugins") }, { label: "Model hub", on: () => openSettings("models") }, { label: "Icon library", on: () => openIconLibrary() }, { label: "MCP for AI agents", on: openMcp }],
+    HELP: () => [{ label: "Keyboard shortcuts", key: "F1", on: openHelp }, { label: "Check for updates", on: () => checkUpdates(false) }, { label: "Musi-Co on GitHub", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co" }) },
+      { label: "Report a problem", on: () => api("POST", "/api/open-url", { url: "https://github.com/OMC13/musi-co/issues" }) }, "-", { label: "Support Musi-Co ♥", on: openSupport }, { label: "About Musi-Co", on: () => openSettings("about") }],
   };
   const mb = $("#menus");
   for (const [k, fn] of Object.entries(menus)) mb.append(h("button", { class: "menubtn", onclick: (e) => Menu.at(e.currentTarget, fn()) }, k));
@@ -173,10 +177,13 @@ function buildToolbar() {
   for (const b of $$("[data-win]")) b.addEventListener("click", () => {
     const k = b.dataset.win;
     if (k === "browser") return toggleBrowser();
-    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot() }[k];
+    const open = { playlist: openPlaylist, rack: openRack, piano: openPiano, mixer: openMixer, copilot: () => openCopilot(), patterns: openPatterns, library: () => openLibrary() }[k];
     WM.toggle(k, open);
   });
-  $("#mcpPill").addEventListener("click", () => openSettings("mcp"));
+  $("#mcpPill").addEventListener("click", () => WM.toggle("mcp", openMcp));
+  $("#btnSettings").addEventListener("click", () => WM.toggle("settings", () => openSettings(S.setPane || "general")));
+  $("#btnSupport").addEventListener("click", () => WM.toggle("support", openSupport));
+  $("#patName").addEventListener("contextmenu", (e) => { e.preventDefault(); patternMenu(e.currentTarget); });
   $("#browserSearch").addEventListener("input", () => Browser.render());
   document.addEventListener("mouseover", (e) => { const t = e.target.closest("[data-hint]"); if (t && t.dataset.hint) UI.hint(t.dataset.hint); });
 }
@@ -225,14 +232,19 @@ function onKeyDown(e) {
     else if (k === "r") { e.preventDefault(); e.shiftKey ? exportSong({ master: true }) : openExport(); }
     else if (k === "o" || k === "n") { e.preventDefault(); openSongs(); }
     else if (k === "t") { e.preventDefault(); toggleTyping(); }
+    else if (k === "a" && WM.focused === "rack") { e.preventDefault(); S.selChs = new Set(S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id)); WM.render("rack"); }
+    else if (k === "b" && WM.focused === "playlist" && PL.sel) { e.preventDefault(); edit((dd) => { const x = dd.playlist.clips.find((y) => y.id === PL.sel); if (x) { const c = { ...x, id: uid(), start: x.start + x.len }; dd.playlist.clips.push(c); PL.sel = c.id; } }); }
     else if (prKey(e)) e.preventDefault();
     return;
   }
   if (e.altKey && e.key === "F8") { e.preventDefault(); toggleBrowser(); return; }
-  const fk = { F1: openHelp, F2: renamePattern, F4: newPattern, F5: () => WM.toggle("playlist", openPlaylist), F6: () => WM.toggle("rack", openRack), F7: () => WM.toggle("piano", openPiano), F8: () => toggleBrowser(), F9: () => WM.toggle("mixer", openMixer), F10: () => openSettings("audio"), F11: () => WM.toggle("copilot", () => openCopilot()) }[e.key];
+  if (e.shiftKey && e.key === "F4") { e.preventDefault(); WM.toggle("patterns", openPatterns); return; }
+  if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown") && S.selCh) { e.preventDefault(); moveChannel(S.selCh, e.key === "ArrowUp" ? -1 : 1); return; }
+  const fk = { F1: openHelp, F2: renamePattern, F4: newPattern, F5: () => WM.toggle("playlist", openPlaylist), F6: () => WM.toggle("rack", openRack), F7: () => WM.toggle("piano", openPiano), F8: () => WM.toggle("library", () => openLibrary()), F9: () => WM.toggle("mixer", openMixer), F10: () => WM.toggle("settings", () => openSettings("general")), F11: () => WM.toggle("copilot", () => openCopilot()) }[e.key];
   if (fk) { e.preventDefault(); fk(); return; }
   if (e.code === "Space") { e.preventDefault(); if (!e.repeat) togglePlay(); return; }
-  if (e.key === "Escape") { if (Menu.el) Menu.close(); else if (WM.focused) WM.close(WM.focused); return; }
+  if (e.key === "Escape") { if (Menu.el) Menu.close(); else if (WM.focused === "rack" && S.selChs?.size) { S.selChs.clear(); WM.render("rack"); } else if (WM.focused) WM.close(WM.focused); return; }
+  if (WM.focused === "rack" && (e.key === "Delete" || (e.key === "Backspace" && e.ctrlKey))) { e.preventDefault(); deleteChannels(S.selChs?.size ? [...S.selChs] : S.selCh ? [S.selCh] : []); return; }
   if (e.code === "NumpadAdd") { stepPattern(1); return; }
   if (e.code === "NumpadSubtract") { stepPattern(-1); return; }
   if (prKey(e)) { e.preventDefault(); return; }
@@ -297,7 +309,7 @@ function frame() {
       E.G.ins[0].an.getFloatTimeDomainData(mbuf);
       g.fillStyle = "#0B0C10"; g.fillRect(0, 0, W, H);
       g.beginPath(); for (let x = 0; x < W; x++) { const v = mbuf[Math.floor((x / W) * 1024)]; const y = H / 2 - v * H * 0.48; x ? g.lineTo(x, y) : g.moveTo(x, y); }
-      g.strokeStyle = "#FF5A3C"; g.lineWidth = 1.2; g.stroke();
+      g.strokeStyle = TH.accent; g.lineWidth = 1.2; g.stroke();
     }
     drawScopes();
   }
@@ -313,6 +325,8 @@ function sendCatalog() {
   api("PUT", "/api/catalog", { instruments: inst, effects: fx, packs: Browser.packs.map((p) => ({ name: p.name, files: p.files })) }).catch(() => {});
 }
 async function boot() {
+  Theme.load();
+  Tip.init();
   buildToolbar();
   await E.init();
   const st = await api("GET", "/api/state");
@@ -332,8 +346,10 @@ async function boot() {
   document.addEventListener("pointerdown", () => E.resume(), { once: true });
   MIDI.init();
   if (!S.components.full) openComponents();
+  else if (AudioCfg.get().driver === "asio") E.asioStart().catch((er) => toast("ASIO: " + er.message, true));
   requestAnimationFrame(frame);
+  try { const last = +localStorage.getItem("update:last") || 0; if (localStorage.getItem("update:auto") !== "0" && Date.now() - last > 20 * 3600e3) { localStorage.setItem("update:last", String(Date.now())); setTimeout(() => checkUpdates(true), 6000); } } catch (e) {}
   setTimeout(poll, 1000);
-  UI.hint("Welcome to Musi-Co. Space plays, F6 channel rack, F5 playlist, F7 piano roll, F9 mixer. Ctrl+T toggles the typing keyboard.");
+  UI.hint("Welcome to Musi-Co. Space plays · F5 playlist · F6 channel rack · F7 piano roll · F8 plugin library · F9 mixer · F10 settings.");
 }
 window.addEventListener("DOMContentLoaded", () => boot().catch((e) => { console.error(e); document.body.append(h("pre", { class: "fatal" }, "Musi-Co failed to start: " + e.message)); }));

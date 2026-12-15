@@ -36,7 +36,7 @@ class _Lazy:
         return getattr(self.mod, attr)
 
 
-ai, packs, plugins, vst, _rec = _Lazy("ai"), _Lazy("packs"), _Lazy("plugins"), _Lazy("vst"), _Lazy("recorder")
+ai, packs, plugins, vst, _rec, _asio = _Lazy("ai"), _Lazy("packs"), _Lazy("plugins"), _Lazy("vst"), _Lazy("recorder"), _Lazy("asio")
 
 
 def live():
@@ -258,9 +258,73 @@ def rendered():
 # ---------------------------------------------------------------- recording
 @app.get("/api/audio/devices")
 def devices():
-    d = _rec.recorder.devices()
-    d["selected"] = load_settings().get("input_device")
+    d = _asio.devices()
+    st = load_settings()
+    d["selected"] = st.get("input_device")
+    d["asio_output"] = st.get("asio_output")
+    d["asio_block"] = st.get("asio_block", 256)
+    d["bridge"] = _asio.bridge.status()
     return d
+
+
+@app.post("/api/audio/asio")
+def set_asio(body: dict = Body(...)):
+    update_settings(asio_output=body.get("device"), asio_block=int(body.get("block", 256)))
+    return ok()
+
+
+@app.post("/api/audio/monitor")
+def audio_monitor(body: dict = Body(default={})):
+    dev = body.get("device", load_settings().get("input_device"))
+    _asio.monitor.start(dev, float(body.get("seconds", 6)))
+    return ok()
+
+
+@app.get("/api/audio/monitor")
+def audio_monitor_level():
+    return {"level": _asio.monitor.level, "running": _asio.monitor.stream is not None}
+
+
+@app.websocket("/ws/asio")
+async def ws_asio(ws: WebSocket):
+    """The window streams its master output here; the bridge plays it on the ASIO driver."""
+    await ws.accept()
+    try:
+        hello = _asio.parse_hello(await ws.receive_text())
+        try:
+            info = _asio.bridge.start(hello["device"], hello["rate"], hello["block"])
+            await ws.send_text(json.dumps({"ok": True, **info}))
+        except Exception as e:
+            await ws.send_text(json.dumps({"ok": False, "error": str(e)}))
+            return
+        while True:
+            msg = await ws.receive()
+            if msg.get("type") == "websocket.disconnect":
+                break
+            if msg.get("bytes"):
+                _asio.bridge.push(msg["bytes"])
+    except WebSocketDisconnect:
+        pass
+    except Exception as e:
+        print("asio bridge:", e, flush=True)
+    finally:
+        try:
+            _asio.bridge.stop()
+        except Exception:
+            pass
+
+
+# ---------------------------------------------------------------- updates (GitHub releases)
+@app.get("/api/update/check")
+def update_check():
+    from . import update
+    return update.check()
+
+
+@app.post("/api/update/install")
+def update_install():
+    from . import update
+    return {"job": jobs.start("update", update.install)}
 
 
 @app.post("/api/audio/input")
@@ -580,10 +644,12 @@ def settings():
 
 @app.on_event("startup")
 def _startup():
-    try:
-        packs.ensure_packs()
-    except Exception as e:
-        print("packs:", e)
+    def make_packs():
+        try:
+            packs.ensure_packs()
+        except Exception as e:
+            print("packs:", e, flush=True)
+    threading.Thread(target=make_packs, daemon=True).start()
     store()
 
 
@@ -601,7 +667,7 @@ class C:
 def components():
     importlib.invalidate_caches()
     missing = [m for m in AUDIO_MODULES if importlib.util.find_spec(m) is None]
-    return {"full": not missing, "missing": missing, "restart": C.restart, "uv": bool(find_uv())}
+    return {"full": not missing, "missing": missing, "restart": C.restart, "uv": bool(find_uv()), "version": __version__}
 
 
 def _install_components(job):
@@ -610,7 +676,7 @@ def _install_components(job):
         raise RuntimeError("uv.exe was not found next to Musi-Co. Reinstall Musi-Co.")
     log = INSTALL_DIR / "components.log"
     flags = 0x08000000 if sys.platform == "win32" else 0
-    env = dict(os.environ, NO_COLOR="1")
+    env = dict(os.environ, NO_COLOR="1", UV_PROJECT_ENVIRONMENT=sys.prefix)
     with open(log, "w", encoding="utf-8") as lf:
         p = subprocess.Popen([uv, "sync", "--frozen", "--extra", "full", "--color", "never", "--no-progress"], cwd=str(INSTALL_DIR),
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="ignore", env=env, creationflags=flags)

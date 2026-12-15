@@ -5,62 +5,170 @@ const SNAPS = [[4, "Bar"], [1, "Beat"], [0.5, "1/2 beat"], [0.25, "1/4 beat (ste
 const snapTo = (b, q) => (q ? Math.round(b / q) * q : b);
 const floorTo = (b, q) => (q ? Math.floor(b / q) * q : b);
 
+/* ================================================================== ICONS (browser folders, library tiles) */
+const GLYPHS = {
+  note: { d: "M9 18.5a2.5 2.5 0 1 1-2-2.45V5l11-2v11.5a2.5 2.5 0 1 1-2-2.45V7.2L9 8.6z" },
+  star: { d: "M12 2.5l2.9 6 6.6.8-4.9 4.5 1.3 6.5L12 17l-5.9 3.3 1.3-6.5-4.9-4.5 6.6-.8z" },
+  grid: { d: "M3 3h8v8H3zM13 3h8v8h-8zM3 13h8v8H3zM13 13h8v8h-8z" },
+  piano: { d: "M2.5 5h19v14h-19zM6 5h2.2v8H6zM10.9 5h2.2v8h-2.2zM15.8 5H18v8h-2.2z", eo: true },
+  drum: { d: "M3 8.5C3 6.6 7 5 12 5s9 1.6 9 3.5v7C21 17.4 17 19 12 19s-9-1.6-9-3.5zM5 8.5c0 .9 3 2 7 2s7-1.1 7-2-3-2-7-2-7 1.1-7 2z", eo: true },
+  wave: { d: "M2 12h2.5l2-6 3 12 3-14 3 16 2.5-10 1.5 2H22", s: true },
+  bars: { d: "M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4", s: true },
+  plug: { d: "M8 2v5M16 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5", s: true },
+  knob: { d: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18zM12 12l4.5-4.5", s: true },
+  mixer: { d: "M6 3v18M12 3v18M18 3v18M3.5 15h5M9.5 8h5M15.5 12h5", s: true },
+  box: { d: "M3 7l9-4 9 4v10l-9 4-9-4zM3 7l9 4 9-4M12 11v10", s: true },
+  flame: { d: "M12 2c1 4 6 6 6 12a6 6 0 0 1-12 0c0-3 2-5 3-6 0 2 1 3 2 3 0-4-1-6 1-9z" },
+  disc: { d: "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z", eo: true },
+  house: { d: "M3 11l9-8 9 8v10h-6v-6H9v6H3z" },
+  bolt: { d: "M13 2L4 14h7l-1 8 9-12h-7z" },
+  guitar: { d: "M19 2l3 3-2 2-1-1-4.5 4.5a4 4 0 0 1-1 5.5 4.5 4.5 0 0 1-3 4 4 4 0 0 1-6.5-4 4 4 0 0 1 4-3 4 4 0 0 1 5.5-1L18 7.5l-1-1z" },
+  skull: { d: "M12 2a8 8 0 0 0-8 8c0 3 1.5 4.5 3 5.5V19h2v-2h2v2h2v-2h2v2h2v-3.5c1.5-1 3-2.5 3-5.5a8 8 0 0 0-8-8zM8.5 9a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z", eo: true },
+  violin: { d: "M11 1h2v7h-2zM10 8c-3 0-4 2-3 4-2 1-2 5 0 7 2 2 8 2 10 0 2-2 2-6 0-7 1-2 0-4-3-4z" },
+  horn: { d: "M2 9.5h8l9-5.5v16l-9-5.5H2zM5 14.5l1.5 5h3L8 14.5" },
+  flute: { d: "M2 15L18 3l3 3L5 18zM8 12.5l.8.8M11 10.3l.8.8M14 8.1l.8.8", s: true },
+  moon: { d: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z" },
+  coffee: { d: "M4 8h12v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 9.5h2a2.8 2.8 0 0 1 0 5.6h-2M8 2.5c0 1.8 1.6 1.8 1.6 3.6M12 2.5c0 1.8 1.6 1.8 1.6 3.6", s: true },
+  crescent: { d: "M13.5 3.5a8.5 8.5 0 1 0 0 17 6.8 6.8 0 1 1 0-17zM17.2 8.8l1 2 2.2.3-1.6 1.5.4 2.2-2-1-2 1 .4-2.2-1.6-1.5 2.2-.3z" },
+  mic: { d: "M12 2.5a3 3 0 0 1 3 3v6a3 3 0 0 1-6 0v-6a3 3 0 0 1 3-3zM5 11a7 7 0 0 0 14 0M12 18v3.5M8.5 21.5h7", s: true },
+  heart: { d: "M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.6 3.5 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z" },
+  sparkle: { d: "M12 2l2.2 6.3 6.3 2.2-6.3 2.2L12 19l-2.2-6.3L3.5 10.5l6.3-2.2z" },
+  download: { d: "M12 3v12M7 10l5 5 5-5M4 20h16", s: true },
+  headphones: { d: "M4 15v-3a8 8 0 0 1 16 0v3M4 14h3.5v6.5H4zM16.5 14H20v6.5h-3.5z", s: true },
+  globe: { d: "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19zM2.5 12h19M12 2.5c3 3 3 16 0 19M12 2.5c-3 3-3 16 0 19", s: true },
+  leaf: { d: "M5 19C5 9 11 4 20 4c0 9-5 15-15 15zM5 19l8-8", s: true },
+  crown: { d: "M3 18l-1-11 6 5 4-8 4 8 6-5-1 11z" },
+  rocket: { d: "M12 2c4 3 5 7 5 11l-2 4H9l-2-4c0-4 1-8 5-11zM12 8a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM9 17l-3 4.5 4-1.5M15 17l3 4.5-4-1.5", eo: true },
+  gamepad: { d: "M6 8h12a4 4 0 0 1 4 4l-1 5a2.5 2.5 0 0 1-4.5 1L15 16H9l-1.5 2A2.5 2.5 0 0 1 3 17l-1-5a4 4 0 0 1 4-4zM7 10.5v4M5 12.5h4", eo: true },
+  sun: { d: "M12 7a5 5 0 1 0 0 10 5 5 0 1 0 0-10zM12 1.5v2.5M12 20v2.5M1.5 12H4M20 12h2.5M4.6 4.6l1.8 1.8M17.6 17.6l1.8 1.8M4.6 19.4l1.8-1.8M17.6 6.4l1.8-1.8", s: true },
+  palm: { d: "M12 22V11M12 11c-2-4-6-5-9-4 3 0 6 1 9 4zm0 0c2-4 6-5 9-4-3 0-6 1-9 4zm0 0c-1-3-1-6 1-9 1 3 0 6-1 9z", s: true },
+  oud: { d: "M14 2l2 2-3 3c3 2 4 6 2 10-2 4-8 5-11 2s-2-9 2-11c4-2 6-1 7 0zM8.5 13.5a1.6 1.6 0 1 0 .1 0z", eo: true },
+  bell: { d: "M12 2.5a6 6 0 0 1 6 6v5l2 3H4l2-3v-5a6 6 0 0 1 6-6zM10 19.5a2 2 0 0 0 4 0" },
+  mallet: { d: "M3 17h18v3H3zM5 13h14v3H5zM7 9h10v3H7zM14 2.5l1.2 1.2-5.5 5.5-1.2-1.2zM15.5 1a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z" },
+  layers: { d: "M12 2l10 5-10 5L2 7zM2 12l10 5 10-5M2 17l10 5 10-5", s: true },
+  citrus: { d: "M12 2a10 10 0 1 1 0 20 10 10 0 1 1 0-20zM12 4.5v15M4.5 12h15M6.7 6.7l10.6 10.6M17.3 6.7L6.7 17.3", s: true },
+  folder: { d: "" },
+  eye: { d: "M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 1 0 0-6z", eo: true },
+  bag: { d: "M5 8h14l-1 13H6zM9 8V6a3 3 0 0 1 6 0v2", s: true },
+  film: { d: "M3 4h18v16H3zM7 4v16M17 4v16M3 8h4M3 12h4M3 16h4M17 8h4M17 12h4M17 16h4", s: true },
+  pen: { d: "M4 20l1-5L16 4l4 4L9 19zM14 6l4 4", s: true },
+  clock: { d: "M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 1 0 0-19zM12 7v5l3.5 2", s: true },
+  cloud: { d: "M7 19a5 5 0 0 1-.8-9.9A6.5 6.5 0 0 1 18.6 10 4.5 4.5 0 0 1 18 19z" },
+  waves: { d: "M2 8c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1M2 13c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1M2 18c2.5-2 5-2 7.5 0s5 2 7.5 0 3.5-1.5 5-1", s: true },
+};
+const ICON_COLORS = ["#FF5A3C", "#FF8A3D", "#E8B04B", "#F2D94E", "#9BD04A", "#4CC38A", "#2FD3B5", "#4FC3F7", "#5B8CFF", "#8C9BFF", "#C98BFF", "#F27BB0", "#FF3CAC", "#E70013", "#A0A4AE", "#6B5B4B"];
+function glyphSvg(g, color = "#fff", size = 16) {
+  const G = GLYPHS[g] || GLYPHS.note;
+  const el = svg("svg", { viewBox: "0 0 24 24", width: size, height: size });
+  if (G.d) el.append(svg("path", G.s ? { d: G.d, fill: "none", stroke: color, "stroke-width": 2.2, "stroke-linecap": "round", "stroke-linejoin": "round" } : { d: G.d, fill: color, "fill-rule": G.eo ? "evenodd" : "nonzero" }));
+  return el;
+}
+/* a folder-shaped icon with a colored body and a white glyph */
+function folderIcon(color, glyph, cls = "ficon") {
+  const el = svg("svg", { viewBox: "0 0 28 22", class: cls });
+  el.append(svg("path", { d: "M1 4a2 2 0 0 1 2-2h7.2l2.4 2.4H25a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z", fill: shade(color, -55) }));
+  el.append(svg("path", { d: "M1 8a2 2 0 0 1 2-2h22a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2z", fill: color }));
+  el.append(svg("path", { d: "M3 6h22a2 2 0 0 1 2 2v3H1V8a2 2 0 0 1 2-2z", fill: "#fff", opacity: ".16" }));
+  const G = GLYPHS[glyph];
+  if (G && G.d) {
+    const g = svg("g", { transform: "translate(8.6 8.4) scale(0.45)" });
+    g.append(svg("path", G.s ? { d: G.d, fill: "none", stroke: "#fff", "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round" } : { d: G.d, fill: "#fff", "fill-rule": G.eo ? "evenodd" : "nonzero" }));
+    el.append(g);
+  }
+  return el;
+}
+const PACK_ICONS = { trap: ["flame", "#FF5A3C"], "boom bap": ["disc", "#E8B04B"], house: ["house", "#4FC3F7"], arabic: ["drum", "#C98BFF"], fx: ["bolt", "#F2D94E"], drill: ["skull", "#8C9BFF"],
+  rock: ["guitar", "#FF8A3D"], metal: ["flame", "#A0A4AE"], classical: ["violin", "#B98A5A"], orchestra: ["violin", "#B98A5A"], jazz: ["horn", "#E8B04B"], "lo-fi": ["moon", "#9B8CFF"], lofi: ["moon", "#9B8CFF"], tunis: ["crescent", "#E70013"] };
+function defaultIcon(key) {
+  const D = { project: ["star", "#E8B04B"], p_pat: ["grid", "#FF8A3D"], p_ch: ["piano", "#9BD04A"], p_ins: ["mixer", "#E8B04B"], generators: ["piano", "#FF5A3C"], g_vst: ["plug", "#C98BFF"],
+    effects: ["knob", "#8C9BFF"], packs: ["box", "#2FD3B5"], recorded: ["mic", "#FF3B30"], rendered: ["disc", "#4FC3F7"], ai: ["sparkle", "#FF8A3D"], userfolders: ["folder", "#A0A4AE"] };
+  if (D[key]) return { g: D[key][0], c: D[key][1] };
+  if (key.startsWith("g_")) { const k = key.slice(2); const I = INSTRUMENTS[k]; return { g: (I && I.glyph) || "note", c: (I && I.color) || "#FF5A3C" }; }
+  if (key.startsWith("fxc_")) return { g: "knob", c: "#8C9BFF" };
+  if (key.startsWith("pk_")) { const n = key.slice(3).toLowerCase(); for (const [k, v] of Object.entries(PACK_ICONS)) if (n.includes(k)) return { g: v[0], c: v[1] }; return { g: "folder", c: "#7E8694" }; }
+  return { g: "folder", c: "#7E8694" };
+}
+const Icons = {
+  map: (() => { try { return JSON.parse(localStorage.getItem("bicons") || "{}"); } catch (e) { return {}; } })(),
+  get(key) { return { ...defaultIcon(key), ...(this.map[key] || {}) }; },
+  set(key, v) { if (v) this.map[key] = v; else delete this.map[key]; try { localStorage.setItem("bicons", JSON.stringify(this.map)); } catch (e) {} Browser.render(); },
+};
+
 /* ================================================================== BROWSER */
 const Browser = {
   open: { project: true, generators: true, packs: true },
-  packs: [], rendered: { exports: [], recorded: [] },
+  packs: [], rendered: { exports: [], recorded: [] }, folders: {},
   async load() { try { this.packs = await api("GET", "/api/packs"); } catch (e) {} try { this.rendered = await api("GET", "/api/rendered"); } catch (e) {} this.render(); },
   render() {
     const host = $("#browserTree");
     if (!host || !S.d) return;
     const q = ($("#browserSearch").value || "").toLowerCase();
     host.innerHTML = "";
+    this.folders = {};
     const match = (s) => !q || String(s).toLowerCase().includes(q);
-    const folder = (key, label, icon, kids, extra) => {
+    const folder = (key, label, kids, menu) => {
       const items = kids.filter(Boolean);
       if (q && !items.length) return null;
+      this.folders[key] = label;
       const isOpen = q ? true : !!this.open[key];
-      const head = h("div", { class: "bf", onclick: () => { this.open[key] = !this.open[key]; this.render(); } },
-        h("span", { class: "bcaret" + (isOpen ? " open" : "") }, "▸"), h("span", { class: "bicon " + icon }), h("span", { class: "blabel" }, label), extra || null);
+      const ic = Icons.get(key);
+      const head = h("div", { class: "bf", "data-hint": `${label} · right-click for options`, onclick: () => { this.open[key] = !this.open[key]; this.render(); } },
+        h("span", { class: "bcaret" + (isOpen ? " open" : "") }, "▸"), folderIcon(ic.c, ic.g), h("span", { class: "blabel" }, label), h("span", { class: "btag" }, String(items.length)));
+      head.addEventListener("contextmenu", (e) => { e.preventDefault(); Menu.open([{ header: label }, { label: isOpen ? "Collapse" : "Expand", on: () => { this.open[key] = !isOpen; this.render(); } },
+        { label: "Change icon…", on: () => openIconLibrary(key) }, { label: "Reset icon", disabled: !Icons.map[key], on: () => Icons.set(key, null) }, ...(menu || []), "-",
+        { label: "Collapse all", on: () => { this.open = {}; this.render(); } }], e.clientX, e.clientY); });
       return h("div", { class: "bgroup" }, head, isOpen ? h("div", { class: "bkids" }, items) : null);
     };
     const leaf = (label, o = {}) => {
       if (!match(label)) return null;
-      const el = h("div", { class: "bl" + (o.cls ? " " + o.cls : ""), draggable: o.drag ? "true" : "false", "data-hint": o.hint || label, title: o.hint || "" },
-        o.dot ? h("span", { class: "bdot", style: { background: o.dot } }) : h("span", { class: "bicon " + (o.icon || "file") }), h("span", { class: "blabel" }, label), o.tag ? h("span", { class: "btag" }, o.tag) : null);
+      const el = h("div", { class: "bl" + (o.cls ? " " + o.cls : ""), draggable: o.drag ? "true" : "false", "data-hint": o.hint || label },
+        o.dot ? h("span", { class: "bdot", style: { background: o.dot } }) : o.glyph ? glyphSvg(o.glyph, o.gc || "currentColor", 14) : h("span", { class: "bicon " + (o.icon || "preset") }), h("span", { class: "blabel" }, label), o.tag ? h("span", { class: "btag" }, o.tag) : null);
       if (o.on) el.addEventListener("click", o.on);
       if (o.dbl) el.addEventListener("dblclick", o.dbl);
+      if (o.menu) el.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); Menu.open([{ header: label }, ...o.menu()], e.clientX, e.clientY); });
       if (o.drag) el.addEventListener("dragstart", (e) => { e.dataTransfer.setData("text/musico", JSON.stringify(o.drag)); e.dataTransfer.effectAllowed = "copy"; });
       return el;
     };
     const d = S.d;
+    const sampleLeaf = (f) => { const nm = f.split(/[\/\\]/).pop().replace(/\.(wav|mp3|flac|ogg|aiff?)$/i, "");
+      return leaf(nm, { glyph: "wave", gc: "#2FD3B5", drag: { kind: "sample", src: f }, on: () => previewSample(f), dbl: () => addChannel({ type: "sampler", sample: f, name: nm }), hint: "Click to hear · double-click or drag to the channel rack · right-click for options",
+        menu: () => [{ label: "Preview", on: () => previewSample(f) }, { label: "Add as a new channel", on: () => addChannel({ type: "sampler", sample: f, name: nm }) },
+          { label: "Load into the selected sampler", disabled: Song.channel(S.d, S.selCh)?.type !== "sampler", on: () => edit((dd) => { const c = Song.channel(dd, S.selCh); c.sample = f; c.name = nm; }) },
+          { label: "Place in the playlist", on: () => { addAudioClip(f, nm, Math.floor(E.position()), firstFreeTrack()); openPlaylist(); } }] }); };
+    const instFolders = Object.entries(INSTRUMENTS).map(([k, v]) => folder("g_" + k, v.label, Object.keys(v.cls.PRESETS).map((pr) =>
+      leaf(pr, { icon: "preset", on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: k === "sampler" ? "Sampler" : pr }), drag: { kind: "inst", synth: k, preset: pr }, hint: `${v.label} · ${v.about}. Click to add a channel.`,
+        menu: () => [{ label: "Add as a new channel", on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: pr }) },
+          { label: "Load into the selected channel", disabled: !(Song.channel(S.d, S.selCh)?.synth === k), on: () => edit((dd) => { const c = Song.channel(dd, S.selCh); c.preset = pr; c.params = {}; c.name = pr; }) }] }))));
     host.append(
-      folder("project", "Current project", "proj", [
-        folder("p_pat", "Patterns", "fold", d.patterns.map((p) => leaf(p.name, { dot: p.color, on: () => selectPattern(p.id), dbl: () => { selectPattern(p.id); openRack(); }, drag: { kind: "pattern", ref: p.id }, hint: "Click to select · drag into the playlist" }))),
-        folder("p_ch", "Channels", "fold", d.channels.map((c) => leaf(c.name, { dot: c.color, on: () => openChannel(c.id) }))),
-        folder("p_ins", "Mixer", "fold", d.mixer.filter((m, i) => i === 0 || m.fx.length || d.channels.some((c) => c.insert === i)).map((m) => leaf(m.name, { icon: "mix", on: () => { S.selInsert = d.mixer.indexOf(m); openMixer(); } }))),
+      folder("project", "Current project", [
+        folder("p_pat", "Patterns", d.patterns.map((p) => leaf(p.name, { dot: p.color, on: () => selectPattern(p.id), dbl: () => { selectPattern(p.id); openRack(); }, drag: { kind: "pattern", ref: p.id }, hint: "Click to select · drag into the playlist", menu: () => patternItemMenu(p) }))),
+        folder("p_ch", "Channels", d.channels.map((c) => leaf(c.name, { dot: c.color, on: () => openChannel(c.id), menu: () => [{ label: "Open", on: () => openChannel(c.id) }, { label: "Piano roll", on: () => { selectChannel(c.id); openPiano(); } }, "-", { label: "Delete channel", cls: "danger", on: () => deleteChannels([c.id]) }] }))),
+        folder("p_ins", "Mixer", d.mixer.filter((m, i) => i === 0 || m.fx.length || d.channels.some((c) => c.insert === i)).map((m) => leaf(m.name, { glyph: "mixer", gc: "#E8B04B", on: () => { S.selInsert = d.mixer.indexOf(m); openMixer(); } }))),
       ]),
-      folder("generators", "Plugin database · Instruments", "plug", [
-        ...Object.entries(INSTRUMENTS).map(([k, v]) => folder("g_" + k, v.label, "synth", Object.keys(v.cls.PRESETS).map((pr) =>
-          leaf(pr, { icon: "preset", on: () => addChannel({ type: k === "sampler" ? "sampler" : "synth", synth: k, preset: pr, name: k === "sampler" ? "Sampler" : pr }), drag: { kind: "inst", synth: k, preset: pr }, hint: `${v.label} · ${v.about}. Click to add a channel.` })))),
-        folder("g_vst", "VST3 instruments", "fold", S.plugins.filter((p) => p.is_instrument).map((p) => leaf(p.name, { icon: "vst", tag: "VST3", on: () => addChannel({ type: "vst", path: p.path, plugin_name: p.plugin_name, name: p.name }), drag: { kind: "vst", p } }))
-          .concat([leaf("Get free plugins…", { icon: "dl", on: () => openSettings("plugins") })])),
+      folder("generators", "Instruments", [...instFolders,
+        folder("g_vst", "VST3 instruments", S.plugins.filter((p) => p.is_instrument).map((p) => leaf(p.name, { glyph: "plug", gc: "#C98BFF", tag: "VST3", on: () => addChannel({ type: "vst", path: p.path, plugin_name: p.plugin_name, name: p.name }), drag: { kind: "vst", p } }))
+          .concat([leaf("Get free plugins…", { glyph: "download", gc: "#9BD04A", on: () => openSettings("plugins") })]))]),
+      folder("effects", "Effects", [
+        ...Object.entries(EFFECTS).map(([k, v]) => leaf(v.label, { icon: "fx", drag: { kind: "fx", type: k }, on: () => addFx(S.selInsert ?? 1, { type: k }), hint: `${v.about}. Click to add to the selected mixer track, or drag onto a mixer slot.`,
+          menu: () => [{ label: "Add to the selected mixer track", on: () => addFx(S.selInsert ?? 1, { type: k }) }, { label: "Add to the master", on: () => addFx(0, { type: k }) }] })),
+        ...S.plugins.filter((p) => !p.is_instrument).map((p) => leaf(p.name, { glyph: "plug", gc: "#8C9BFF", tag: "VST3", drag: { kind: "vstfx", p }, on: () => addFx(S.selInsert ?? 1, { type: "vst", p }) })),
       ]),
-      folder("effects", "Plugin database · Effects", "plug", [
-        ...Object.entries(EFFECTS).map(([k, v]) => leaf(v.label, { icon: "fx", drag: { kind: "fx", type: k }, on: () => addFx(S.selInsert ?? 1, { type: k }), hint: `${v.about}. Click to add to the selected mixer track, or drag onto a mixer slot.` })),
-        ...S.plugins.filter((p) => !p.is_instrument).map((p) => leaf(p.name, { icon: "vst", tag: "VST3", drag: { kind: "vstfx", p }, on: () => addFx(S.selInsert ?? 1, { type: "vst", p }) })),
-      ]),
-      folder("packs", "Packs", "pack", (this.packs.length ? [] : [leaf("Install components to get the sample packs", { icon: "dl", on: () => openComponents() })]).concat(this.packs.map((pk) => folder("pk_" + pk.name, pk.name, pk.kind === "folder" ? "fold" : "pack",
-        pk.files.map((f) => leaf(f.split(/[\/\\]/).pop().replace(/\.(wav|mp3|flac|ogg|aiff?)$/i, ""), { icon: "wave", drag: { kind: "sample", src: f }, on: () => previewSample(f), dbl: () => addChannel({ type: "sampler", sample: f, name: f.split(/[\/\\]/).pop().replace(/\.\w+$/, "") }), hint: "Click to hear · double-click or drag to the channel rack" }))))
-        .concat([h("button", { class: "bl add", onclick: addSampleFolder }, "+ Add a sample folder")]))),
-      folder("recorded", "Recorded", "rec", this.rendered.recorded.map((f) => leaf(f, { icon: "wave", on: () => previewSample("media:" + f), drag: { kind: "sample", src: "media:" + f } }))),
-      folder("rendered", "Rendered", "ren", this.rendered.exports.map((f) => leaf(f, { icon: "wave", on: () => previewUrl("/files/exports/" + encodeURIComponent(f)) }))
-        .concat([leaf("Open exports folder", { icon: "fold", on: () => api("POST", "/api/open-folder", { path: "" }) })])),
-      folder("ai", "AI", "ai", [leaf("Co-pilot · Generate", { icon: "ai", on: () => openCopilot("gen") }), leaf("Co-pilot · Mix assistant", { icon: "ai", on: () => openCopilot("mix") }),
-        leaf("Co-pilot · Master", { icon: "ai", on: () => openCopilot("master") }), leaf("Model hub", { icon: "ai", on: () => openSettings("models") })]),
+      folder("packs", "Packs", (this.packs.length ? [] : [leaf("Install components to get the sample packs", { glyph: "download", gc: "#9BD04A", on: () => openComponents() })])
+        .concat(this.packs.map((pk) => folder("pk_" + pk.name, pk.name, pk.files.map(sampleLeaf), pk.kind === "folder" ? [{ label: "Remove this folder from Musi-Co", on: () => removeSampleFolder(pk.path) }] : [])))
+        .concat([h("button", { class: "bl add", onclick: addSampleFolder }, "+ Add a sample folder")]), [{ label: "Add a sample folder…", on: addSampleFolder }, { label: "Refresh", on: () => this.load() }]),
+      folder("recorded", "Recorded", this.rendered.recorded.map((f) => leaf(f, { glyph: "wave", gc: "#FF5A3C", on: () => previewSample("media:" + f), drag: { kind: "sample", src: "media:" + f } }))),
+      folder("rendered", "Rendered", this.rendered.exports.map((f) => leaf(f, { glyph: "disc", gc: "#4FC3F7", on: () => previewUrl("/files/exports/" + encodeURIComponent(f)) }))
+        .concat([leaf("Open exports folder", { glyph: "folder", on: () => api("POST", "/api/open-folder", { path: "" }) })])),
+      folder("ai", "AI", [leaf("Co-pilot · Generate", { glyph: "sparkle", gc: "#FF8A3D", on: () => openCopilot("gen") }), leaf("Co-pilot · Mix assistant", { glyph: "sparkle", gc: "#FF8A3D", on: () => openCopilot("mix") }),
+        leaf("Co-pilot · Master", { glyph: "sparkle", gc: "#FF8A3D", on: () => openCopilot("master") }), leaf("Model hub", { glyph: "download", gc: "#FF8A3D", on: () => openSettings("models") })]),
     );
   },
 };
+async function removeSampleFolder(path) {
+  const st = await api("GET", "/api/settings");
+  await api("POST", "/api/sample-folders", { folders: (st.sample_folders || []).filter((f) => f !== path) });
+  Browser.load();
+}
 let previewSrc = null;
 async function previewSample(src) {
   E.resume();
@@ -83,65 +191,161 @@ async function addSampleFolder() {
 
 /* ================================================================== CHANNEL RACK */
 function openRack() {
-  WM.open("rack", { title: () => `Channel rack · ${Song.pattern(S.d).name}`, keep: true, x: 30, y: 40, w: 760, h: 360, color: "#9BD36A", render: renderRack });
+  WM.open("rack", { title: () => `Channel rack · ${Song.pattern(S.d).name}`, keep: true, x: 30, y: 40, w: 800, h: 380, color: "#9BD36A", render: renderRack });
 }
 function patternSteps(p) { return Math.max(16, Math.round(Song.patternBeats(S.d, p) * 4)); }
+const TRASH = "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
 function renderRack(body) {
   const d = S.d, p = Song.pattern(d), nSteps = patternSteps(p);
+  S.selChs = new Set([...(S.selChs || [])].filter((id) => d.channels.some((c) => c.id === id)));
   body.innerHTML = "";
   body.classList.add("rack");
   const tools = WM.wins.rack.tools;
   tools.innerHTML = "";
   tools.append(
-    h("button", { class: "tbtn sm", "data-hint": "Previous pattern (Numpad -)", onclick: () => stepPattern(-1) }, "◀"),
-    h("button", { class: "tbtn sm wide", "data-hint": "Choose pattern", onclick: (e) => patternMenu(e.currentTarget) }, p.name),
-    h("button", { class: "tbtn sm", "data-hint": "Next pattern (Numpad +)", onclick: () => stepPattern(1) }, "▶"),
-    h("button", { class: "tbtn sm", "data-hint": "Add a bar to this pattern", onclick: () => edit((dd) => { const q = Song.pattern(dd); q.bars = Math.ceil(Song.patternBeats(dd, q) / sig(dd)) + 1; }) }, "+ bar"),
-    h("button", { class: "tbtn sm", "data-hint": "Remove the last bar", onclick: () => edit((dd) => { const q = Song.pattern(dd); q.bars = Math.max(1, Math.ceil(Song.patternBeats(dd, q) / sig(dd)) - 1); trimPattern(dd, q); }) }, "− bar"));
+    h("button", { class: "tbtn sm", "data-tip": "Previous pattern|Numpad −", onclick: () => stepPattern(-1) }, "◀"),
+    h("button", { class: "tbtn sm wide", "data-tip": "Choose pattern", onclick: (e) => patternMenu(e.currentTarget) }, h("i", { class: "pswatch", style: { "--c": p.color } }), p.name, "▾"),
+    h("button", { class: "tbtn sm", "data-tip": "Next pattern|Numpad +", onclick: () => stepPattern(1) }, "▶"),
+    h("button", { class: "tbtn sm", "data-tip": "Add a bar to this pattern", onclick: () => edit((dd) => { const q = Song.pattern(dd); q.bars = Math.ceil(Song.patternBeats(dd, q) / sig(dd)) + 1; }) }, "+ bar"),
+    h("button", { class: "tbtn sm", "data-tip": "Remove the last bar", onclick: () => edit((dd) => { const q = Song.pattern(dd); q.bars = Math.max(1, Math.ceil(Song.patternBeats(dd, q) / sig(dd)) - 1); trimPattern(dd, q); }) }, "− bar"));
+  if (S.selChs.size > 1) tools.append(h("span", { class: "rack-sel" }, `${S.selChs.size} selected`,
+    h("button", { class: "tbtn sm", "data-tip": "Delete the selected channels|Del", onclick: () => deleteChannels([...S.selChs]) }, "Delete"),
+    h("button", { class: "tbtn sm", "data-tip": "Clear the selection|Esc", onclick: () => { S.selChs.clear(); WM.render("rack"); } }, "✕")));
   const list = h("div", { class: "rack-rows" });
   for (const ch of d.channels) {
     if (ch.type === "audio") continue;
     const cell = p.data[ch.id] || { steps: [], notes: [] };
-    const sel = S.selCh === ch.id;
-    const name = h("button", { class: "chname" + (sel ? " sel" : ""), style: { "--c": ch.color }, "data-hint": `${ch.name} · click: open · right-click: options`, onclick: () => { selectChannel(ch.id); openChannel(ch.id); }, oncontextmenu: (e) => { e.preventDefault(); channelMenu(ch, e.clientX, e.clientY); } }, ch.name);
-    const ins = h("button", { class: "insnum", "data-hint": `Mixer track ${ch.insert}. Click to change`, onclick: (e) => Menu.at(e.currentTarget, d.mixer.map((m, i) => ({ label: `${i === 0 ? "Master" : i + " · " + m.name}`, checked: ch.insert === i, on: () => edit((dd) => (Song.channel(dd, ch.id).insert = i)) }))) }, ch.insert === 0 ? "M" : String(ch.insert));
+    const sel = S.selCh === ch.id, msel = S.selChs.has(ch.id);
+    const name = h("button", { class: "chname" + (sel ? " sel" : ""), style: { "--c": ch.color }, "data-hint": `${ch.name} · click: open · Ctrl+click: add to selection · right-click: options`,
+      onclick: (e) => { if (e.ctrlKey || e.metaKey) { toggleChSel(ch.id); return; } if (e.shiftKey) { rangeChSel(ch.id); return; } selectChannel(ch.id); openChannel(ch.id); },
+      oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); channelMenu(ch, e.clientX, e.clientY); } }, ch.name);
+    const ins = h("button", { class: "insnum" + (ch.insert ? "" : " none"), "data-tip": `Mixer track ${ch.insert || "Master"}`, onclick: (e) => Menu.at(e.currentTarget, insertMenu(ch)), oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); Menu.open(insertMenu(ch), e.clientX, e.clientY); } }, ch.insert === 0 ? "--" : String(ch.insert));
     let grid;
     if ((cell.notes || []).length) {
       const cv = h("canvas", { class: "miniroll", "data-hint": "Notes from the piano roll. Click to edit." });
       cv.addEventListener("click", () => { selectChannel(ch.id); openPiano(); });
+      cv.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); Menu.open([{ header: ch.name }, { label: "Open the piano roll", on: () => { selectChannel(ch.id); openPiano(); } }, { label: "Clear notes", on: () => edit((dd) => { const c = Song.pattern(dd).data[ch.id]; if (c) c.notes = []; }) }], e.clientX, e.clientY); });
       requestAnimationFrame(() => drawMiniRoll(cv, cell.notes, Song.patternBeats(d, p), ch.color));
       grid = cv;
     } else {
-      grid = h("div", { class: "steps" });
+      grid = h("div", { class: "steps", style: { "--c": ch.color } });
       for (let i = 0; i < nSteps; i++) {
         const on = !!(cell.steps || [])[i];
-        const b = h("button", { class: "step" + (on ? " on" : "") + (Math.floor(i / 4) % 2 ? " alt" : ""), "data-i": i, "aria-label": `${ch.name} step ${i + 1}` });
-        grid.append(b);
+        grid.append(h("button", { class: "step" + (on ? " on" : "") + (Math.floor(i / 4) % 2 ? " alt" : ""), "data-i": i, "aria-label": `${ch.name} step ${i + 1}` }));
       }
-      stepPaint(grid, ch.id);
+      stepPaint(grid, ch);
     }
-    const row = h("div", { class: "rrow" + (sel ? " sel" : ""), "data-ch": ch.id },
-      led(!ch.mute, () => edit((dd) => (Song.channel(dd, ch.id).mute = !ch.mute)), "Mute / unmute"),
-      knob({ size: 22, small: true, label: "Pan", min: -1, max: 1, def: 0, value: ch.pan || 0, bipolar: true, fmt: (v) => (Math.abs(v) < 0.01 ? "C" : v < 0 ? Math.round(-v * 100) + "% L" : Math.round(v * 100) + "% R"), onInput: (v) => editQuiet((dd) => (Song.channel(dd, ch.id).pan = v)), onChange: () => commit() }),
+    const mute = led(!ch.mute, (e) => { if (e.ctrlKey) soloChannel(ch.id); else edit((dd) => (Song.channel(dd, ch.id).mute = !ch.mute)); }, "Mute · right-click: solo", "#7CE35A");
+    mute.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); soloChannel(ch.id); });
+    const row = h("div", { class: "rrow" + (sel ? " sel" : "") + (msel ? " msel" : ""), "data-ch": ch.id },
+      mute,
+      knob({ size: 22, small: true, label: "Pan", min: -1, max: 1, def: 0, value: ch.pan || 0, bipolar: true, fmt: (v) => (Math.abs(v) < 0.01 ? "Center" : v < 0 ? Math.round(-v * 100) + "% L" : Math.round(v * 100) + "% R"), onInput: (v) => editQuiet((dd) => (Song.channel(dd, ch.id).pan = v)), onChange: () => commit() }),
       knob({ size: 22, small: true, label: "Volume", min: 0, max: 1.25, def: 0.78, value: ch.vol ?? 0.78, fmt: (v) => Math.round(v * 100) + "%", onInput: (v) => editQuiet((dd) => (Song.channel(dd, ch.id).vol = v)), onChange: () => commit() }),
       ins, name, grid,
-      h("button", { class: "selled" + (sel ? " on" : ""), "aria-label": "Select channel", "data-hint": "Select (the keyboard plays this channel)", onclick: () => selectChannel(ch.id) }));
+      h("button", { class: "selled" + (msel || sel ? " on" : ""), "aria-label": "Select channel", "data-tip": "Select · drag over several to select them", "data-ch": ch.id }),
+      h("button", { class: "chdel", "aria-label": "Delete channel", "data-tip": "Delete this channel (Ctrl+Z undoes)", onclick: (e) => { e.stopPropagation(); deleteChannels(S.selChs.has(ch.id) && S.selChs.size > 1 ? [...S.selChs] : [ch.id]); } }, glyphPath(TRASH)));
     row.addEventListener("dragover", (e) => e.preventDefault());
-    row.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); const m = dragData(e); if (m && m.kind === "sample") edit((dd) => { const c = Song.channel(dd, ch.id); if (c.type === "sampler") { c.sample = m.src; c.name = m.src.split("/").pop().replace(/\.\w+$/, ""); } }); else if (m) dropIntoRack(m); });
+    row.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); const m = dragData(e); if (m && m.kind === "sample") edit((dd) => { const c = Song.channel(dd, ch.id); if (c.type === "sampler") { c.sample = m.src; c.name = m.src.split("/").pop().replace(/\.\w+$/, ""); } else dropIntoRack(m); }); else if (m) dropIntoRack(m); });
     list.append(row);
   }
-  const add = h("button", { class: "rack-add", "data-hint": "Add a channel (instrument)", onclick: (e) => Menu.at(e.currentTarget, addChannelMenu()) }, "+");
-  body.append(list, h("div", { class: "rack-foot" }, add, h("span", { class: "muted" }, "Left-click a step to add, right-click to remove, drag to paint. Drop samples here.")));
+  const add = h("button", { class: "rack-add", "data-tip": "Add a channel", onclick: (e) => Menu.at(e.currentTarget, addChannelMenu()) }, "+");
+  body.append(list, h("div", { class: "rack-foot" }, add, h("span", { class: "muted" }, "Click a step to add, right-click to remove. Drag on empty space to select channels. F8 opens the plugin library.")));
   body.ondragover = (e) => e.preventDefault();
   body.ondrop = (e) => { e.preventDefault(); const m = dragData(e); if (m) dropIntoRack(m); else if (e.dataTransfer.files.length) importToRack([...e.dataTransfer.files]); };
+  body.oncontextmenu = (e) => { if (e.defaultPrevented) return; e.preventDefault(); Menu.open(rackMenu(), e.clientX, e.clientY); };
+  body.onpointerdown = (e) => rackPointer(e, body, list);
+}
+function glyphPath(d) { const s = svg("svg", { viewBox: "0 0 24 24" }); s.append(svg("path", { d })); return s; }
+function rackMenu() {
+  const n = S.selChs?.size || 0;
+  return [{ header: "Channel rack" }, { label: "Add channel", sub: addChannelMenu() }, { label: "Plugin library…", key: "F8", on: openLibrary },
+    "-", { label: "Select all channels", key: "Ctrl+A", on: () => { S.selChs = new Set(S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id)); WM.render("rack"); } },
+    { label: "Clear selection", disabled: !n, on: () => { S.selChs.clear(); WM.render("rack"); } },
+    { label: `Delete selected channels${n ? " (" + n + ")" : ""}`, disabled: !n, cls: "danger", on: () => deleteChannels([...S.selChs]) },
+    "-", { label: "Clear this pattern", on: () => edit((d) => { Song.pattern(d).data = {}; }) }, { label: "Unmute all", on: () => edit((d) => d.channels.forEach((c) => (c.mute = false))) }];
+}
+/* rubber-band selection and painting over the select LEDs */
+function rackPointer(e, body, list) {
+  if (e.button !== 0) return;
+  const led0 = e.target.closest(".selled");
+  if (led0) {
+    e.preventDefault();
+    const id = led0.dataset.ch;
+    const val = !S.selChs.has(id);
+    if (!e.ctrlKey && !e.shiftKey && val) S.selChs.clear();
+    const apply = (cid) => { if (val) S.selChs.add(cid); else S.selChs.delete(cid); const r = $(`.rrow[data-ch="${cid}"]`, list); if (r) { r.classList.toggle("msel", val); $(".selled", r).classList.toggle("on", val || S.selCh === cid); } };
+    apply(id);
+    if (val && S.selChs.size === 1) selectChannel(id);
+    const mv = (ev) => { const t = document.elementFromPoint(ev.clientX, ev.clientY)?.closest(".selled"); if (t && list.contains(t) && S.selChs.has(t.dataset.ch) !== val) apply(t.dataset.ch); };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); WM.render("rack"); };
+    window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+    return;
+  }
+  if (e.target.closest("button,.knob,canvas,select,input,.steps")) return;
+  e.preventDefault();
+  const br = body.getBoundingClientRect();
+  const x0 = e.clientX - br.left + body.scrollLeft, y0 = e.clientY - br.top + body.scrollTop;
+  const box = h("div", { class: "marquee" });
+  body.append(box);
+  const base = e.ctrlKey || e.shiftKey ? new Set(S.selChs) : new Set();
+  let moved = false;
+  const mv = (ev) => {
+    const x1 = ev.clientX - br.left + body.scrollLeft, y1 = ev.clientY - br.top + body.scrollTop;
+    if (Math.abs(x1 - x0) + Math.abs(y1 - y0) > 4) moved = true;
+    const L = Math.min(x0, x1), T = Math.min(y0, y1), R = Math.max(x0, x1), B = Math.max(y0, y1);
+    Object.assign(box.style, { left: L + "px", top: T + "px", width: R - L + "px", height: B - T + "px" });
+    const sel = new Set(base);
+    for (const r of $$(".rrow", list)) { const rr = r.getBoundingClientRect(); const rt = rr.top - br.top + body.scrollTop, rb = rr.bottom - br.top + body.scrollTop; const hit = rb > T && rt < B; if (hit) sel.add(r.dataset.ch); r.classList.toggle("msel", sel.has(r.dataset.ch)); $(".selled", r).classList.toggle("on", sel.has(r.dataset.ch) || S.selCh === r.dataset.ch); }
+    S.selChs = sel;
+  };
+  const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); box.remove(); if (!moved && !base.size) S.selChs.clear(); WM.render("rack"); };
+  window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+}
+function toggleChSel(id) { S.selChs = S.selChs || new Set(); if (S.selCh && !S.selChs.size) S.selChs.add(S.selCh); if (S.selChs.has(id)) S.selChs.delete(id); else S.selChs.add(id); WM.render("rack"); }
+function rangeChSel(id) {
+  const ids = S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id);
+  const a = ids.indexOf(S.selCh), b = ids.indexOf(id);
+  if (a < 0) return selectChannel(id);
+  S.selChs = new Set(ids.slice(Math.min(a, b), Math.max(a, b) + 1)); WM.render("rack");
+}
+function deleteChannels(ids) {
+  if (!ids.length) return;
+  const names = ids.map((id) => Song.channel(S.d, id)?.name).filter(Boolean);
+  for (const id of ids) WM.close("ch:" + id);
+  edit((d) => {
+    d.channels = d.channels.filter((c) => !ids.includes(c.id));
+    for (const p of d.patterns) for (const id of ids) delete p.data[id];
+    d.playlist.clips = d.playlist.clips.filter((c) => !(c.kind === "audio" && ids.includes(c.ref)));
+  });
+  if (S.selChs) for (const id of ids) S.selChs.delete(id);
+  if (ids.includes(S.selCh)) S.selCh = S.d.channels.find((c) => c.type !== "audio")?.id || null;
+  toast(`Deleted ${names.length > 2 ? names.length + " channels" : names.join(" and ")}. Ctrl+Z to undo.`);
+}
+function soloChannel(id) {
+  const others = S.d.channels.filter((c) => c.id !== id);
+  const soloed = !Song.channel(S.d, id).mute && others.every((c) => c.mute);
+  edit((d) => d.channels.forEach((c) => (c.mute = soloed ? false : c.id !== id)));
+}
+function insertMenu(ch) {
+  const d = S.d;
+  return [{ header: "Route to mixer track" }, { label: "Next free track", on: () => edit((dd) => { const used = new Set(dd.channels.map((c) => c.insert)); let i = 1; while (used.has(i)) i++; while (i >= dd.mixer.length) dd.mixer.push(newInsert(dd.mixer.length)); Song.channel(dd, ch.id).insert = i; dd.mixer[i].name = ch.name.slice(0, 16); }) },
+    "-", ...d.mixer.map((m, i) => ({ label: i === 0 ? "Master (no track)" : `${i} · ${m.name}`, checked: ch.insert === i, on: () => edit((dd) => (Song.channel(dd, ch.id).insert = i)) }))];
 }
 function trimPattern(d, p) { const L = (p.bars || 1) * sig(d); for (const cd of Object.values(p.data)) { cd.steps = (cd.steps || []).slice(0, L * 4); cd.notes = (cd.notes || []).filter((n) => n.s < L); } }
-function stepPaint(grid, chId) {
+function stepPaint(grid, ch) {
+  const chId = ch.id;
   grid.addEventListener("contextmenu", (e) => e.preventDefault());
   grid.addEventListener("pointerdown", (e) => {
     const b = e.target.closest(".step");
     if (!b) return;
-    e.preventDefault();
+    e.preventDefault(); e.stopPropagation();
+    if (e.button === 2 && !b.classList.contains("on")) {
+      // right-click on an empty step: step tools
+      const x = e.clientX, y = e.clientY;
+      const up0 = () => { window.removeEventListener("pointerup", up0); Menu.open(stepMenu(ch), x, y); };
+      window.addEventListener("pointerup", up0);
+      return;
+    }
     const val = e.button === 2 ? false : !b.classList.contains("on");
     const apply = (btn) => {
       const i = +btn.dataset.i;
@@ -155,10 +359,21 @@ function stepPaint(grid, chId) {
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
   });
 }
+function stepMenu(ch) {
+  const n = patternSteps(Song.pattern(S.d));
+  const setSteps = (fn) => edit((d) => { const pc = Song.pattern(d); const cd = pc.data[ch.id] || (pc.data[ch.id] = { steps: [], notes: [] }); const st = Array.from({ length: n }, (_, i) => !!(cd.steps || [])[i]); cd.steps = fn(st); });
+  return [{ header: `${ch.name} · steps` }, { label: "Fill each 2 steps", on: () => setSteps((st) => st.map((_, i) => i % 2 === 0)) }, { label: "Fill each 4 steps", on: () => setSteps((st) => st.map((_, i) => i % 4 === 0)) },
+    { label: "Fill each 8 steps", on: () => setSteps((st) => st.map((_, i) => i % 8 === 0)) }, { label: "Off-beats", on: () => setSteps((st) => st.map((_, i) => i % 4 === 2)) },
+    { label: "Randomize", on: () => setSteps((st) => st.map(() => Math.random() < 0.3)) }, "-",
+    { label: "Shift left", on: () => setSteps((st) => [...st.slice(1), st[0]]) }, { label: "Shift right", on: () => setSteps((st) => [st[st.length - 1], ...st.slice(0, -1)]) },
+    { label: "Reverse", on: () => setSteps((st) => st.reverse()) }, { label: "Invert", on: () => setSteps((st) => st.map((x) => !x)) }, "-",
+    { label: "Clear", on: () => setSteps((st) => st.map(() => false)) }, { label: "Open the piano roll", on: () => { selectChannel(ch.id); openPiano(); } }];
+}
 function drawMiniRoll(cv, notes, beats, color) {
   const w = cv.clientWidth || 300, hh = cv.clientHeight || 26;
   const g = fitCanvas(cv, w, hh);
   g.clearRect(0, 0, w, hh);
+  if (!notes.length) return;
   const lo = Math.min(...notes.map((n) => n.p)), hi = Math.max(...notes.map((n) => n.p));
   const rng = Math.max(12, hi - lo + 1), rh = hh / rng, bw = w / beats;
   g.fillStyle = color;
@@ -174,9 +389,12 @@ async function importToRack(files) {
   for (const f of files) { const fd = new FormData(); fd.append("file", f); try { const r = await api("POST", "/api/media/upload", null, fd); addChannel({ type: "sampler", sample: r.src, name: r.name }); } catch (e) { toast(e.message, true); } }
 }
 function addChannelMenu() {
+  const fams = {};
+  for (const [k, v] of Object.entries(INSTRUMENTS)) if (k !== "sampler") (fams[v.family || "Synths"] = fams[v.family || "Synths"] || []).push([k, v]);
   return [
-    { header: "Built-in instruments" },
-    ...Object.entries(INSTRUMENTS).filter(([k]) => k !== "sampler").map(([k, v]) => ({ label: v.label, sub: Object.keys(v.cls.PRESETS).map((pr) => ({ label: pr, on: () => addChannel({ type: "synth", synth: k, preset: pr, name: pr }) })) })),
+    { label: "Plugin library…", key: "F8", on: openLibrary },
+    ...Object.entries(fams).flatMap(([fam, list]) => [{ header: fam }, ...list.map(([k, v]) => ({ label: v.label, sub: Object.keys(v.cls.PRESETS).map((pr) => ({ label: pr, on: () => addChannel({ type: "synth", synth: k, preset: pr, name: pr }) })) }))]),
+    { header: "Samples" },
     { label: "Sampler (empty)", on: () => addChannel({ type: "sampler", sample: "", name: "Sampler" }) },
     { label: "Sampler from file…", on: async () => importToRack(await pickFile("audio/*", true)) },
     "-",
@@ -193,7 +411,7 @@ function addChannel(o) {
     if (ins >= d.mixer.length) d.mixer.push(newInsert(d.mixer.length));
     const ch = { id: uid(), name: o.name || "Channel", color: (INSTRUMENTS[o.synth]?.color) || COLORS[d.channels.length % COLORS.length], type: o.type, vol: 0.78, pan: 0, mute: false, root: 60, insert: ins, params: {} };
     if (o.type === "sampler") { ch.sample = o.sample || ""; ch.preset = o.preset || ""; }
-    if (o.type === "synth") { ch.synth = o.synth; ch.preset = o.preset || ""; }
+    if (o.type === "synth") { ch.synth = o.synth; ch.preset = o.preset || ""; if (o.params) ch.params = { ...o.params }; }
     if (o.type === "vst") Object.assign(ch, { path: o.path, plugin_name: o.plugin_name || "", state: null });
     d.mixer[ins].name = ch.name.slice(0, 16);
     d.channels.push(ch);
@@ -203,22 +421,37 @@ function addChannel(o) {
   if (!WM.isOpen("rack")) openRack();
   return id;
 }
-const COLORS = ["#FF5A3C", "#2FD3B5", "#E8B04B", "#8C9BFF", "#C98BFF", "#5BC0F8", "#F27BB0", "#9BD36A", "#F2994A", "#56CCF2"];
+const COLORS = ["#FF5A3C", "#2FD3B5", "#E8B04B", "#8C9BFF", "#C98BFF", "#5BC0F8", "#F27BB0", "#9BD36A", "#F2994A", "#56CCF2", "#E70013", "#F2D94E"];
+const COLOR_NAMES = ["Coral", "Teal", "Amber", "Periwinkle", "Violet", "Sky", "Pink", "Lime", "Orange", "Cyan", "Red", "Yellow"];
+function colorMenu(onPick) { return COLORS.map((c, i) => ({ label: COLOR_NAMES[i], color: c, on: () => onPick(c) })).concat([{ label: "Custom…", on: async () => { const v = await ask("Color (hex)", "#"); if (/^#[0-9a-f]{6}$/i.test(v || "")) onPick(v); } }]); }
 function newInsert(i) { return { id: uid(), name: i === 0 ? "Master" : `Insert ${i}`, vol_db: 0, pan: 0, mute: false, solo: false, fx: [], route: 0 }; }
-function selectChannel(id) { S.selCh = id; for (const r of $$(".rrow")) { const on = r.dataset.ch === id; r.classList.toggle("sel", on); $(".selled", r)?.classList.toggle("on", on); $(".chname", r)?.classList.toggle("sel", on); } if (WM.isOpen("piano")) WM.render("piano"); UI.renderTop(); }
+function selectChannel(id) {
+  S.selCh = id;
+  for (const r of $$(".rrow")) { const on = r.dataset.ch === id; r.classList.toggle("sel", on); $(".selled", r)?.classList.toggle("on", on || !!S.selChs?.has(r.dataset.ch)); $(".chname", r)?.classList.toggle("sel", on); }
+  if (WM.isOpen("piano")) WM.render("piano");
+  UI.renderTop();
+}
 function channelMenu(ch, x, y) {
+  const n = S.selChs?.size || 0;
   Menu.open([
     { header: ch.name },
     { label: "Open instrument", on: () => openChannel(ch.id) },
     { label: "Piano roll", key: "F7", on: () => { selectChannel(ch.id); openPiano(); } },
-    { label: "Rename…", on: async () => { const n = await ask("Rename channel", ch.name); if (n) edit((d) => (Song.channel(d, ch.id).name = n)); } },
-    { label: "Color", sub: COLORS.map((c) => ({ label: c, on: () => edit((d) => (Song.channel(d, ch.id).color = c)) })) },
+    { label: "Rename…", key: "F2", on: async () => { const nm = await ask("Rename channel", ch.name); if (nm) edit((d) => (Song.channel(d, ch.id).name = nm)); } },
+    { label: "Color", sub: colorMenu((c) => edit((d) => (Song.channel(d, ch.id).color = c))) },
+    { label: "Mixer track", sub: insertMenu(ch) },
+    { label: "Steps", sub: stepMenu(ch).slice(1) },
+    "-",
     { label: "Clone", on: () => edit((d) => { const c = JSON.parse(JSON.stringify(Song.channel(d, ch.id))); c.id = uid(); c.name += " 2"; d.channels.splice(d.channels.indexOf(Song.channel(d, ch.id)) + 1, 0, c); }) },
-    { label: "Move up", on: () => moveChannel(ch.id, -1) },
-    { label: "Move down", on: () => moveChannel(ch.id, 1) },
+    { label: "Move up", key: "Alt+↑", on: () => moveChannel(ch.id, -1) },
+    { label: "Move down", key: "Alt+↓", on: () => moveChannel(ch.id, 1) },
+    { label: ch.mute ? "Unmute" : "Mute", on: () => edit((d) => (Song.channel(d, ch.id).mute = !ch.mute)) },
+    { label: "Solo", on: () => soloChannel(ch.id) },
     { label: "Clear steps and notes", on: () => edit((d) => { delete Song.pattern(d).data[ch.id]; }) },
     "-",
-    { label: "Delete channel", on: async () => { if (await confirmBox(`Delete ${ch.name}?`)) edit((d) => { d.channels = d.channels.filter((c) => c.id !== ch.id); for (const p of d.patterns) delete p.data[ch.id]; d.playlist.clips = d.playlist.clips.filter((c) => !(c.kind === "audio" && c.ref === ch.id)); }); } },
+    { label: "Select all channels", on: () => { S.selChs = new Set(S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id)); WM.render("rack"); } },
+    n > 1 ? { label: `Delete ${n} selected channels`, cls: "danger", on: () => deleteChannels([...S.selChs]) } : null,
+    { label: "Delete channel", key: "Del", cls: "danger", on: () => deleteChannels([ch.id]) },
   ], x, y);
 }
 function moveChannel(id, dir) { edit((d) => { const i = d.channels.findIndex((c) => c.id === id), j = i + dir; if (j < 0 || j >= d.channels.length) return; [d.channels[i], d.channels[j]] = [d.channels[j], d.channels[i]]; }); }
@@ -227,18 +460,60 @@ function moveChannel(id, dir) { edit((d) => { const i = d.channels.findIndex((c)
 function selectPattern(id) { edit((d) => { d.current_pattern = id; }); S.brush = { kind: "pattern", ref: id }; }
 function stepPattern(dir) { const d = S.d; const i = d.patterns.findIndex((p) => p.id === d.current_pattern); const j = i + dir; if (j >= 0 && j < d.patterns.length) selectPattern(d.patterns[j].id); else if (j >= d.patterns.length) newPattern(); }
 function newPattern() { edit((d) => { const p = { id: uid(), name: `Pattern ${d.patterns.length + 1}`, color: COLORS[d.patterns.length % COLORS.length], data: {} }; d.patterns.push(p); d.current_pattern = p.id; }); S.brush = { kind: "pattern", ref: S.d.current_pattern }; }
+function clonePattern(id) { edit((dd) => { const p = JSON.parse(JSON.stringify(dd.patterns.find((x) => x.id === (id || dd.current_pattern)))); p.id = uid(); p.name += " (2)"; dd.patterns.push(p); dd.current_pattern = p.id; }); }
+async function deletePattern(id) {
+  if (S.d.patterns.length < 2) return;
+  if (!(await confirmBox("Delete this pattern and its playlist clips?"))) return;
+  edit((dd) => { dd.patterns = dd.patterns.filter((p) => p.id !== id); dd.playlist.clips = dd.playlist.clips.filter((c) => !(c.kind === "pattern" && c.ref === id)); if (dd.current_pattern === id) dd.current_pattern = dd.patterns[0].id; });
+}
+function patternItemMenu(p) {
+  return [{ label: "Select", on: () => selectPattern(p.id) }, { label: "Open in the channel rack", on: () => { selectPattern(p.id); openRack(); } },
+    { label: "Rename…", on: async () => { const n = await ask("Rename pattern", p.name); if (n) edit((d) => (d.patterns.find((x) => x.id === p.id).name = n)); } },
+    { label: "Color", sub: colorMenu((c) => edit((d) => (d.patterns.find((x) => x.id === p.id).color = c))) },
+    { label: "Clone", on: () => clonePattern(p.id) }, "-", { label: "Delete", cls: "danger", disabled: S.d.patterns.length < 2, on: () => deletePattern(p.id) }];
+}
 function patternMenu(anchor) {
   const d = S.d;
   Menu.at(anchor, [
-    ...d.patterns.map((p) => ({ label: p.name, checked: p.id === d.current_pattern, on: () => selectPattern(p.id) })),
+    ...d.patterns.map((p) => ({ label: p.name, color: p.color, checked: p.id === d.current_pattern, on: () => selectPattern(p.id) })),
     "-",
     { label: "New pattern", key: "F4", on: newPattern },
     { label: "Rename…", key: "F2", on: renamePattern },
-    { label: "Clone", on: () => edit((dd) => { const p = JSON.parse(JSON.stringify(Song.pattern(dd))); p.id = uid(); p.name += " (2)"; dd.patterns.push(p); dd.current_pattern = p.id; }) },
-    { label: "Delete", disabled: d.patterns.length < 2, on: async () => { if (await confirmBox("Delete this pattern and its playlist clips?")) edit((dd) => { const id = dd.current_pattern; dd.patterns = dd.patterns.filter((p) => p.id !== id); dd.playlist.clips = dd.playlist.clips.filter((c) => !(c.kind === "pattern" && c.ref === id)); dd.current_pattern = dd.patterns[0].id; }); } },
+    { label: "Color", sub: colorMenu((c) => edit((dd) => (Song.pattern(dd).color = c))) },
+    { label: "Clone", on: () => clonePattern() },
+    { label: "Patterns window", key: "Shift+F4", on: openPatterns },
+    { label: "Delete", cls: "danger", disabled: d.patterns.length < 2, on: () => deletePattern(d.current_pattern) },
   ]);
 }
 async function renamePattern() { const p = Song.pattern(S.d); const n = await ask("Rename pattern", p.name); if (n) edit((d) => (Song.pattern(d).name = n)); }
+function openPatterns() { WM.open("patterns", { title: "Patterns", keep: true, x: 60, y: 60, w: 560, h: 340, color: "#FF8A3D", render: renderPatterns }); }
+function renderPatterns(body) {
+  const d = S.d;
+  body.innerHTML = ""; body.classList.add("patwin");
+  for (const p of d.patterns) {
+    const cv = h("canvas");
+    const nCh = Object.values(p.data).filter((c) => (c.steps || []).some(Boolean) || (c.notes || []).length).length;
+    const card = h("div", { class: "patcard" + (p.id === d.current_pattern ? " on" : ""), style: { "--c": p.color }, draggable: "true", "data-hint": "Click: select · double-click: channel rack · drag into the playlist · right-click: options",
+      onclick: () => selectPattern(p.id), ondblclick: () => { selectPattern(p.id); openRack(); } }, h("b", {}, p.name), cv, h("small", {}, `${Song.patternBeats(d, p) / sig(d)} bar${Song.patternBeats(d, p) / sig(d) > 1 ? "s" : ""} · ${nCh} channel${nCh === 1 ? "" : "s"}`));
+    card.addEventListener("contextmenu", (e) => { e.preventDefault(); Menu.open([{ header: p.name }, ...patternItemMenu(p)], e.clientX, e.clientY); });
+    card.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/musico", JSON.stringify({ kind: "pattern", ref: p.id })));
+    body.append(card);
+    requestAnimationFrame(() => drawPatternPreview(cv, p));
+  }
+  body.append(h("button", { class: "patcard new", "data-tip": "New pattern|F4", onclick: newPattern }, "+"));
+}
+function drawPatternPreview(cv, pat) {
+  if (!cv.isConnected) return;
+  const d = S.d, w = cv.clientWidth, hh = cv.clientHeight, g = fitCanvas(cv, w, hh), L = Song.patternBeats(d, pat);
+  g.clearRect(0, 0, w, hh);
+  const rows = Object.entries(pat.data).filter(([, c]) => (c.steps || []).some(Boolean) || (c.notes || []).length);
+  rows.forEach(([cid, c], i) => {
+    const ch = Song.channel(d, cid), y = (i / Math.max(rows.length, 1)) * hh, rh = Math.max(2, hh / Math.max(rows.length, 1) - 1);
+    g.fillStyle = ch?.color || pat.color;
+    (c.steps || []).forEach((on, k) => on && g.fillRect((k / 4 / L) * w, y, Math.max(2, w / L / 4 - 1), rh));
+    for (const n of c.notes || []) g.fillRect((n.s / L) * w, y, Math.max(2, (n.d / L) * w - 1), rh);
+  });
+}
 
 /* ================================================================== PLAYLIST */
 const PL = { ppb: 22, th: 46, hw: 132, rh: 24, sel: null, tool: "draw" };
@@ -306,13 +581,13 @@ function drawPlaylist(resize) {
   PL.spacer.style.width = M.W + "px"; PL.spacer.style.height = M.H + "px";
   const g = fitCanvas(PL.cv, M.vw, M.vh);
   const sx = PL.scroller.scrollLeft, sy = PL.scroller.scrollTop, ppb = PL.ppb, th = PL.th, rh = PL.rh, hw = PL.hw, sg = sig(d);
-  g.fillStyle = "#1A1D23"; g.fillRect(0, 0, M.vw, M.vh);
+  g.fillStyle = TH.cvBg; g.fillRect(0, 0, M.vw, M.vh);
   // grid
   g.save(); g.beginPath(); g.rect(hw, rh, M.vw - hw, M.vh - rh); g.clip();
   const b0 = Math.floor(sx / ppb), b1 = Math.ceil((sx + M.vw) / ppb);
-  d.playlist.tracks.forEach((t, i) => { const y = rh + i * th - sy; if (y > M.vh || y + th < rh) return; g.fillStyle = i % 2 ? "#21252C" : "#1E2228"; g.fillRect(hw, y, M.vw, th); });
-  for (let b = b0; b <= b1; b++) { const x = hw + b * ppb - sx; g.fillStyle = b % sg === 0 ? "#363B45" : "#262A32"; if (ppb > 6 || b % sg === 0) g.fillRect(Math.round(x), rh, 1, M.vh); }
-  for (let i = 0; i <= d.playlist.tracks.length; i++) { g.fillStyle = "#14161B"; g.fillRect(hw, rh + i * th - sy, M.vw, 1); }
+  d.playlist.tracks.forEach((t, i) => { const y = rh + i * th - sy; if (y > M.vh || y + th < rh) return; g.fillStyle = i % 2 ? TH.rowA : TH.rowB; g.fillRect(hw, y, M.vw, th); });
+  for (let b = b0; b <= b1; b++) { const x = hw + b * ppb - sx; g.fillStyle = b % sg === 0 ? TH.gridBar : TH.gridBeat; if (ppb > 6 || b % sg === 0) g.fillRect(Math.round(x), rh, 1, M.vh); }
+  for (let i = 0; i <= d.playlist.tracks.length; i++) { g.fillStyle = TH.gridLine; g.fillRect(hw, rh + i * th - sy, M.vw, 1); }
   // clips
   for (const c of d.playlist.clips) {
     const x = hw + c.start * ppb - sx, y = rh + c.track * th - sy + 1, w = c.len * ppb, hh = th - 2;
@@ -320,29 +595,29 @@ function drawPlaylist(resize) {
     drawClip(g, c, x, y, w, hh);
   }
   // playhead
-  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; g.fillStyle = "#F3F1EC"; g.fillRect(Math.round(px), rh, 2, M.vh); }
+  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; g.fillStyle = TH.text; g.fillRect(Math.round(px), rh, 2, M.vh); }
   g.restore();
   // ruler
-  g.fillStyle = "#2A2E36"; g.fillRect(hw, 0, M.vw, rh);
-  g.fillStyle = "#14161B"; g.fillRect(hw, rh - 1, M.vw, 1);
+  g.fillStyle = TH.ruler; g.fillRect(hw, 0, M.vw, rh);
+  g.fillStyle = TH.gridLine; g.fillRect(hw, rh - 1, M.vw, 1);
   g.font = "11px JetBrains Mono, monospace";
-  for (let b = Math.floor(b0 / sg) * sg; b <= b1; b += sg) { const x = hw + b * ppb - sx; if (x < hw - 2) continue; const bar = b / sg + 1; if (ppb * sg < 40 && bar % 4 !== 1) continue; g.fillStyle = "#A6A9B4"; g.fillText(String(bar), x + 3, 15); g.fillRect(Math.round(x), 16, 1, rh - 16); }
-  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; if (px >= hw) { g.fillStyle = "#FF5A3C"; g.beginPath(); g.moveTo(px - 5, 4); g.lineTo(px + 6, 4); g.lineTo(px + 0.5, 12); g.fill(); } }
+  for (let b = Math.floor(b0 / sg) * sg; b <= b1; b += sg) { const x = hw + b * ppb - sx; if (x < hw - 2) continue; const bar = b / sg + 1; if (ppb * sg < 40 && bar % 4 !== 1) continue; g.fillStyle = TH.muted; g.fillText(String(bar), x + 3, 15); g.fillRect(Math.round(x), 16, 1, rh - 16); }
+  if (d.mode === "song") { const px = hw + E.position() * ppb - sx; if (px >= hw) { g.fillStyle = TH.accent; g.beginPath(); g.moveTo(px - 5, 4); g.lineTo(px + 6, 4); g.lineTo(px + 0.5, 12); g.fill(); } }
   // track headers
   g.save(); g.beginPath(); g.rect(0, rh, hw, M.vh - rh); g.clip();
   d.playlist.tracks.forEach((t, i) => {
     const y = rh + i * th - sy;
     if (y > M.vh || y + th < rh) return;
-    const grd = g.createLinearGradient(0, y, 0, y + th); grd.addColorStop(0, "#343943"); grd.addColorStop(1, "#2B2F37");
+    const grd = g.createLinearGradient(0, y, 0, y + th); grd.addColorStop(0, TH.raise1); grd.addColorStop(1, TH.raise2);
     g.fillStyle = grd; g.fillRect(0, y, hw, th - 1);
-    g.fillStyle = "#14161B"; g.fillRect(0, y + th - 1, hw, 1);
-    g.fillStyle = t.mute ? "#6B6F7A" : "#DADAD6"; g.font = "12px Inter, sans-serif"; g.fillText(t.name, 10, y + 18);
-    g.beginPath(); g.arc(hw - 14, y + th / 2, 5, 0, 7); g.fillStyle = t.mute ? "#3A3E48" : "#2FD3B5"; g.fill();
+    g.fillStyle = TH.gridLine; g.fillRect(0, y + th - 1, hw, 1);
+    g.fillStyle = t.mute ? TH.dim : TH.text; g.font = "12px Inter, sans-serif"; g.fillText(t.name, 10, y + 18);
+    g.beginPath(); g.arc(hw - 14, y + th / 2, 5, 0, 7); g.fillStyle = t.mute ? TH.panel3 : TH.pulse; g.fill();
   });
   g.restore();
-  g.fillStyle = "#2A2E36"; g.fillRect(0, 0, hw, rh);
-  g.fillStyle = "#A6A9B4"; g.font = "11px Inter, sans-serif"; g.fillText(d.mode === "song" ? "SONG" : "PAT mode", 10, 15);
-  g.fillStyle = "#14161B"; g.fillRect(hw - 1, 0, 1, M.vh);
+  g.fillStyle = TH.ruler; g.fillRect(0, 0, hw, rh);
+  g.fillStyle = TH.muted; g.font = "11px Inter, sans-serif"; g.fillText(d.mode === "song" ? "SONG" : "PAT mode", 10, 15);
+  g.fillStyle = TH.gridLine; g.fillRect(hw - 1, 0, 1, M.vh);
 }
 function drawClip(g, c, x, y, w, hh) {
   const d = S.d;
@@ -354,7 +629,7 @@ function drawClip(g, c, x, y, w, hh) {
   const grd = g.createLinearGradient(0, y, 0, y + hh); grd.addColorStop(0, color + "55"); grd.addColorStop(1, color + "30");
   g.fillStyle = grd; roundRect(g, x + 0.5, y, Math.max(3, w - 1), hh, 4); g.fill();
   g.fillStyle = color + "CC"; roundRect(g, x + 0.5, y, Math.max(3, w - 1), 14, [4, 4, 0, 0]); g.fill();
-  g.strokeStyle = sel ? "#F3F1EC" : color; g.lineWidth = sel ? 2 : 1; roundRect(g, x + 0.5, y, Math.max(3, w - 1), hh, 4); g.stroke();
+  g.strokeStyle = sel ? TH.text : color; g.lineWidth = sel ? 2 : 1; roundRect(g, x + 0.5, y, Math.max(3, w - 1), hh, 4); g.stroke();
   g.save(); g.beginPath(); g.rect(x, y, w, hh); g.clip();
   g.fillStyle = "#0E0F13"; g.font = "600 10px Inter, sans-serif"; g.fillText(label, x + 5, y + 10.5);
   const iy = y + 16, ih = hh - 19;
@@ -364,7 +639,7 @@ function drawClip(g, c, x, y, w, hh) {
     for (const [cid, cd] of Object.entries(pat.data)) { const cc = Song.channel(d, cid); (cd.steps || []).forEach((on, i) => on && all.push({ s: i / 4, d: 0.25, p: cc ? (cc.root || 60) + d.channels.indexOf(cc) : 60 })); for (const n of cd.notes || []) all.push(n); }
     if (all.length) {
       const lo = Math.min(...all.map((n) => n.p)), hi = Math.max(...all.map((n) => n.p)), rng = Math.max(8, hi - lo + 1);
-      g.fillStyle = "#F3F1ECCC";
+      g.fillStyle = hexA(TH.text, 0.8);
       for (let base = -(c.off || 0); base < c.len; base += PLn) for (const n of all) {
         const nx = x + (base + n.s) * PL.ppb; if (nx > x + w) continue;
         g.fillRect(nx, iy + ih - ((n.p - lo + 1) / rng) * ih, Math.max(1.5, n.d * PL.ppb - 1), Math.max(1.5, ih / rng));
@@ -374,7 +649,7 @@ function drawClip(g, c, x, y, w, hh) {
     const buf = E.buffers.get(ch.file);
     const pk = buf && buf !== "loading" ? peaksOf(buf) : null;
     if (pk) {
-      g.fillStyle = "#F3F1ECCC";
+      g.fillStyle = hexA(TH.text, 0.8);
       const spb = 60 / Number(d.bpm), mid = iy + ih / 2;
       for (let px = 0; px < w; px++) { const t = (c.off || 0) + (px / PL.ppb) * spb; const v = pk.pk[Math.floor(t * pk.perSec)] || 0; g.fillRect(x + px, mid - (v * ih) / 2, 1, Math.max(1, v * ih)); }
     }
@@ -409,11 +684,12 @@ function plDown(e) {
   if (p.inHead) {
     if (p.track < 0 || p.track >= d.playlist.tracks.length) return;
     if (p.vx > PL.hw - 24) edit((dd) => (dd.playlist.tracks[p.track].mute = !dd.playlist.tracks[p.track].mute));
-    else if (e.button === 2) Menu.open([{ label: "Rename track…", on: async () => { const n = await ask("Rename track", d.playlist.tracks[p.track].name); if (n) edit((dd) => (dd.playlist.tracks[p.track].name = n)); } }, { label: "Delete clips on this track", on: () => edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.track !== p.track))) }], e.clientX, e.clientY);
+    else if (e.button === 2) Menu.open(trackMenu(p.track), e.clientX, e.clientY);
     return;
   }
   if (p.track < 0) return;
-  if (e.button === 2 || PL.tool === "del") { if (p.clip) edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.id !== p.clip.id))); else plEraseDrag(e); return; }
+  if (e.button === 2) { plRight(e, p); return; }
+  if (PL.tool === "del") { if (p.clip) edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.id !== p.clip.id))); else plEraseDrag(e); return; }
   if (PL.tool === "mute") { if (p.clip) edit((dd) => { const c = dd.playlist.clips.find((x) => x.id === p.clip.id); c.mute = !c.mute; }); return; }
   const q = plSnap();
   if (p.clip) {
@@ -461,6 +737,55 @@ function plDown(e) {
     const up = () => { PL.scroller.removeEventListener("pointermove", mv); PL.scroller.removeEventListener("pointerup", up); commit(); };
     PL.scroller.setPointerCapture(e.pointerId); PL.scroller.addEventListener("pointermove", mv); PL.scroller.addEventListener("pointerup", up);
   }
+}
+/* right button: click = menu, drag = erase clips (FL style) */
+function plRight(e, p) {
+  const x0 = e.clientX, y0 = e.clientY;
+  let erasing = false;
+  const mv = (ev) => {
+    if (!erasing && Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 5) { erasing = true; if (p.clip) editQuiet((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.id !== p.clip.id)), true); }
+    if (erasing) { const q = plPos(ev); if (q.clip) { editQuiet((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.id !== q.clip.id)), true); drawPlaylist(); } }
+  };
+  const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); if (erasing) commit(); else if (p.clip) { PL.sel = p.clip.id; drawPlaylist(); Menu.open(clipMenu(p.clip), x0, y0); } else Menu.open(plEmptyMenu(p), x0, y0); };
+  window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
+}
+function clipMenu(c) {
+  const d = S.d, isPat = c.kind === "pattern", pat = isPat ? d.patterns.find((x) => x.id === c.ref) : null, ch = !isPat ? Song.channel(d, c.ref) : null;
+  const upd = (fn) => edit((dd) => { const x = dd.playlist.clips.find((y) => y.id === c.id); if (x) fn(x, dd); });
+  return [{ header: isPat ? pat?.name : ch?.name },
+    { label: isPat ? "Open in the channel rack" : "Open channel", on: () => { if (isPat) { selectPattern(c.ref); openRack(); } else openChannel(c.ref); } },
+    isPat ? { label: "Open in the piano roll", on: () => { selectPattern(c.ref); openPiano(); } } : null,
+    isPat ? { label: "Rename pattern…", on: async () => { const n = await ask("Rename pattern", pat.name); if (n) edit((dd) => (dd.patterns.find((x) => x.id === c.ref).name = n)); } } : null,
+    { label: "Color", sub: colorMenu((col) => edit((dd) => { if (isPat) dd.patterns.find((x) => x.id === c.ref).color = col; else Song.channel(dd, c.ref).color = col; })) },
+    isPat ? { label: "Make unique", on: () => edit((dd) => { const src = dd.patterns.find((x) => x.id === c.ref); const np = JSON.parse(JSON.stringify(src)); np.id = uid(); np.name = src.name + " (u)"; dd.patterns.push(np); dd.playlist.clips.find((x) => x.id === c.id).ref = np.id; }) } : null,
+    "-",
+    { label: "Duplicate after", key: "Ctrl+B", on: () => edit((dd) => { const x = dd.playlist.clips.find((y) => y.id === c.id); dd.playlist.clips.push({ ...x, id: uid(), start: x.start + x.len }); }) },
+    { label: c.mute ? "Unmute" : "Mute", on: () => upd((x) => (x.mute = !x.mute)) },
+    isPat ? { label: "Fit to pattern length", on: () => upd((x, dd) => (x.len = Song.patternBeats(dd, pat))) } : null,
+    { label: "Split at the playhead", disabled: !(E.position() > c.start && E.position() < c.start + c.len), on: () => edit((dd) => { const x = dd.playlist.clips.find((y) => y.id === c.id); const at = snapTo(E.position(), plSnap() || 0.25); const right = { ...x, id: uid(), start: at, len: x.start + x.len - at, off: (x.off || 0) + (x.kind === "audio" ? ((at - x.start) * 60) / Number(dd.bpm) : at - x.start) }; x.len = at - x.start; dd.playlist.clips.push(right); }) },
+    "-",
+    { label: "Delete", key: "Del", cls: "danger", on: () => edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((x) => x.id !== c.id))) },
+    isPat ? { label: "Delete every clip of this pattern", cls: "danger", on: () => edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((x) => !(x.kind === "pattern" && x.ref === c.ref)))) } : null];
+}
+function plEmptyMenu(p) {
+  const d = S.d;
+  return [{ header: `Track ${p.track + 1} · bar ${Math.floor(p.beat / sig(d)) + 1}` },
+    { label: `Place “${Song.pattern(d).name}” here`, on: () => edit((dd) => { dd.playlist.clips.push({ id: uid(), track: p.track, kind: "pattern", ref: dd.current_pattern, start: Math.max(0, floorTo(p.beat, plSnap() || 0.25)), len: Song.patternBeats(dd, Song.pattern(dd)), off: 0 }); dd.mode = "song"; }) },
+    { label: "Place pattern", sub: d.patterns.map((pt) => ({ label: pt.name, color: pt.color, on: () => edit((dd) => { dd.playlist.clips.push({ id: uid(), track: p.track, kind: "pattern", ref: pt.id, start: Math.max(0, floorTo(p.beat, plSnap() || 0.25)), len: Song.patternBeats(dd, pt), off: 0 }); dd.mode = "song"; }) })) },
+    { label: "Import audio here…", on: async () => { for (const f of await pickFile("audio/*", true)) { const fd = new FormData(); fd.append("file", f); try { const r = await api("POST", "/api/media/upload", null, fd); await addAudioClip(r.src, r.name, Math.max(0, floorTo(p.beat, 1)), p.track); } catch (er) { toast(er.message, true); } } } },
+    { label: "Play from here", on: () => { if (d.mode !== "song") edit((dd) => (dd.mode = "song")); E.seek(Math.max(0, floorTo(p.beat, 1))); if (!E.playing) startPlay(); } },
+    "-", { label: "Tool", sub: [["draw", "Draw", "P"], ["paint", "Paint", "B"], ["del", "Delete", "D"], ["mute", "Mute", "T"]].map(([k, l, key]) => ({ label: l, key, checked: PL.tool === k, on: () => { PL.tool = k; WM.render("playlist"); } })) },
+    { label: "Track", sub: trackMenu(p.track).slice(1) }];
+}
+function trackMenu(i) {
+  const d = S.d, t = d.playlist.tracks[i];
+  return [{ header: t.name },
+    { label: "Rename…", on: async () => { const n = await ask("Rename track", t.name); if (n) edit((dd) => (dd.playlist.tracks[i].name = n)); } },
+    { label: t.mute ? "Unmute" : "Mute", on: () => edit((dd) => (dd.playlist.tracks[i].mute = !t.mute)) },
+    { label: "Solo", on: () => edit((dd) => { const solo = dd.playlist.tracks.every((x, j) => (j === i ? !x.mute : x.mute)); dd.playlist.tracks.forEach((x, j) => (x.mute = solo ? false : j !== i)); }) },
+    { label: "Insert a track above", on: () => edit((dd) => { dd.playlist.tracks.splice(i, 0, { name: `Track ${dd.playlist.tracks.length + 1}`, mute: false }); dd.playlist.clips.forEach((c) => { if (c.track >= i) c.track++; }); }) },
+    { label: "Add a track at the end", on: () => edit((dd) => dd.playlist.tracks.push({ name: `Track ${dd.playlist.tracks.length + 1}`, mute: false })) },
+    "-", { label: "Delete clips on this track", cls: "danger", on: () => edit((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.track !== i))) }];
 }
 function plEraseDrag(e) {
   const mv = (ev) => { const p = plPos(ev); if (p.clip) { editQuiet((dd) => (dd.playlist.clips = dd.playlist.clips.filter((c) => c.id !== p.clip.id)), true); drawPlaylist(); } };
@@ -566,46 +891,46 @@ function drawPiano() {
   PR.spacer.style.height = PR.rh + (PR.hi - PR.lo + 1) * PR.kh + PR.vh + "px";
   const g = fitCanvas(PR.cv, vw, vh);
   const sx = PR.scroller.scrollLeft, sy = PR.scroller.scrollTop, kw = PR.kw, kh = PR.kh, rh = PR.rh, ppb = PR.ppb, velTop = vh - PR.vh;
-  const ch = Song.channel(d, S.selCh), color = ch?.color || "#FF5A3C";
-  g.fillStyle = "#1A1D23"; g.fillRect(0, 0, vw, vh);
+  const ch = Song.channel(d, S.selCh), color = ch?.color || TH.accent;
+  g.fillStyle = TH.cvBg; g.fillRect(0, 0, vw, vh);
   g.save(); g.beginPath(); g.rect(kw, rh, vw - kw, velTop - rh); g.clip();
-  for (let p = PR.lo; p <= PR.hi; p++) { const y = rh + (PR.hi - p) * kh - sy; if (y > velTop || y + kh < rh) continue; g.fillStyle = isBlack(p) ? "#1D2026" : "#252930"; g.fillRect(kw, y, vw, kh); g.fillStyle = p % 12 === 0 ? "#343842" : "#1A1D22"; g.fillRect(kw, y + kh - 1, vw, 1); }
+  for (let p = PR.lo; p <= PR.hi; p++) { const y = rh + (PR.hi - p) * kh - sy; if (y > velTop || y + kh < rh) continue; g.fillStyle = isBlack(p) ? TH.prBlack : TH.prWhite; g.fillRect(kw, y, vw, kh); g.fillStyle = p % 12 === 0 ? TH.gridBar : TH.gridLine; g.fillRect(kw, y + kh - 1, vw, 1); }
   const q = S.snap || 0.25;
-  for (let b = Math.floor(sx / ppb / q) * q; b * ppb < sx + vw; b += q) { const x = kw + b * ppb - sx; g.fillStyle = Math.abs(b % sg) < 1e-6 ? "#454A55" : Math.abs(b % 1) < 1e-6 ? "#30343D" : "#252830"; g.fillRect(Math.round(x), rh, 1, velTop); }
-  g.fillStyle = "#0E0F1388"; g.fillRect(kw + PLn * ppb - sx, rh, vw, velTop);
+  for (let b = Math.floor(sx / ppb / q) * q; b * ppb < sx + vw; b += q) { const x = kw + b * ppb - sx; g.fillStyle = Math.abs(b % sg) < 1e-6 ? TH.gridBar : Math.abs(b % 1) < 1e-6 ? TH.gridBeat : TH.rowA; g.fillRect(Math.round(x), rh, 1, velTop); }
+  g.fillStyle = hexA(TH.bg, 0.55); g.fillRect(kw + PLn * ppb - sx, rh, vw, velTop);
   for (const n of notes) {
     const x = kw + n.s * ppb - sx, y = rh + (PR.hi - n.p) * kh - sy, w = n.d * ppb;
     if (x > vw || x + w < kw || y > velTop || y + kh < rh) continue;
     const sel = PR.sel.has(n.id);
-    const grd = g.createLinearGradient(0, y, 0, y + kh); grd.addColorStop(0, sel ? "#FFFFFF" : color); grd.addColorStop(1, sel ? "#E0DED8" : shade(color, -30));
+    const grd = g.createLinearGradient(0, y, 0, y + kh); grd.addColorStop(0, sel ? TH.keyW : color); grd.addColorStop(1, sel ? TH.muted : shade(color, -30));
     g.fillStyle = grd; roundRect(g, x + 0.5, y + 1, Math.max(3, w - 1), kh - 2, 3); g.fill();
     g.strokeStyle = "#0E0F13AA"; g.lineWidth = 1; g.stroke();
     if (w > 28 && kh >= 12) { g.fillStyle = "#0E0F13"; g.font = "9px Inter, sans-serif"; g.fillText(noteName(n.p), x + 4, y + kh - 3.5); }
   }
-  if (d.mode !== "song") { const px = kw + E.position() * ppb - sx; g.fillStyle = "#F3F1EC"; g.fillRect(Math.round(px), rh, 2, velTop); }
-  if (PR.box) { g.strokeStyle = "#F3F1EC"; g.setLineDash([4, 3]); g.strokeRect(PR.box.x0, PR.box.y0, PR.box.x1 - PR.box.x0, PR.box.y1 - PR.box.y0); g.setLineDash([]); }
+  if (d.mode !== "song") { const px = kw + E.position() * ppb - sx; g.fillStyle = TH.text; g.fillRect(Math.round(px), rh, 2, velTop); }
+  if (PR.box) { g.strokeStyle = TH.text; g.setLineDash([4, 3]); g.strokeRect(PR.box.x0, PR.box.y0, PR.box.x1 - PR.box.x0, PR.box.y1 - PR.box.y0); g.setLineDash([]); }
   g.restore();
   // velocity lane
-  g.fillStyle = "#15171C"; g.fillRect(kw, velTop, vw, PR.vh);
-  g.fillStyle = "#2A2E36"; g.fillRect(0, velTop, vw, 1);
+  g.fillStyle = TH.bg; g.fillRect(kw, velTop, vw, PR.vh);
+  g.fillStyle = TH.ruler; g.fillRect(0, velTop, vw, 1);
   g.save(); g.beginPath(); g.rect(kw, velTop, vw - kw, PR.vh); g.clip();
-  for (const n of notes) { const x = kw + n.s * ppb - sx, hh = ((n.v ?? 100) / 127) * (PR.vh - 10); g.fillStyle = PR.sel.has(n.id) ? "#F3F1EC" : color; g.fillRect(x, vh - hh - 2, 3, hh); g.beginPath(); g.arc(x + 1.5, vh - hh - 2, 3, 0, 7); g.fill(); }
+  for (const n of notes) { const x = kw + n.s * ppb - sx, hh = ((n.v ?? 100) / 127) * (PR.vh - 10); g.fillStyle = PR.sel.has(n.id) ? TH.text : color; g.fillRect(x, vh - hh - 2, 3, hh); g.beginPath(); g.arc(x + 1.5, vh - hh - 2, 3, 0, 7); g.fill(); }
   g.restore();
   // ruler
-  g.fillStyle = "#2A2E36"; g.fillRect(kw, 0, vw, rh); g.fillStyle = "#A6A9B4"; g.font = "11px JetBrains Mono, monospace";
+  g.fillStyle = TH.ruler; g.fillRect(kw, 0, vw, rh); g.fillStyle = TH.muted; g.font = "11px JetBrains Mono, monospace";
   for (let b = Math.floor(sx / ppb / sg) * sg; b * ppb < sx + vw; b += sg) { const x = kw + b * ppb - sx; if (x < kw) continue; g.fillText(String(b / sg + 1), x + 3, 15); g.fillRect(Math.round(x), 16, 1, 6); }
   // keys
   g.save(); g.beginPath(); g.rect(0, rh, kw, velTop - rh); g.clip();
   for (let p = PR.lo; p <= PR.hi; p++) {
     const y = rh + (PR.hi - p) * kh - sy; if (y > velTop || y + kh < rh) continue;
     const pressed = S.pressed && S.pressed.has(p);
-    g.fillStyle = pressed ? color : isBlack(p) ? "#16181D" : "#E8E6E0"; g.fillRect(0, y, isBlack(p) ? kw * 0.62 : kw, kh - 1);
-    if (isBlack(p)) { g.fillStyle = "#E8E6E0"; g.fillRect(kw * 0.62, y, kw * 0.38, kh - 1); }
+    g.fillStyle = pressed ? color : isBlack(p) ? TH.keyB : TH.keyW; g.fillRect(0, y, isBlack(p) ? kw * 0.62 : kw, kh - 1);
+    if (isBlack(p)) { g.fillStyle = TH.keyW; g.fillRect(kw * 0.62, y, kw * 0.38, kh - 1); }
     if (p % 12 === 0) { g.fillStyle = "#0E0F13"; g.font = "9px Inter, sans-serif"; g.fillText(noteName(p), kw - 24, y + kh - 3); }
   }
   g.restore();
-  g.fillStyle = "#2A2E36"; g.fillRect(0, 0, kw, rh); g.fillRect(0, velTop, kw, PR.vh);
-  g.fillStyle = "#A6A9B4"; g.font = "10px Inter, sans-serif"; g.fillText("Velocity", 6, velTop + 16);
+  g.fillStyle = TH.ruler; g.fillRect(0, 0, kw, rh); g.fillRect(0, velTop, kw, PR.vh);
+  g.fillStyle = TH.muted; g.font = "10px Inter, sans-serif"; g.fillText("Velocity", 6, velTop + 16);
 }
 function shade(hex, amt) { const n = parseInt(hex.slice(1), 16); const c = (v) => clamp(v + amt, 0, 255); return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`; }
 function prDown(e) {
@@ -617,9 +942,11 @@ function prDown(e) {
   const q = S.snap || 0.25;
   if (e.button === 2 || PR.tool === "del") {
     const del = (pp) => { if (pp.note) editNotes((ns) => ns.filter((n) => n.id !== pp.note.id), true); };
-    del(p);
-    const mv = (ev) => del(prPos(ev));
-    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); commit(); };
+    const right = e.button === 2, x0 = e.clientX, y0 = e.clientY;
+    let moved = !right;
+    if (!right) del(p);
+    const mv = (ev) => { if (!moved && Math.abs(ev.clientX - x0) + Math.abs(ev.clientY - y0) > 5) { moved = true; del(p); } if (moved) del(prPos(ev)); };
+    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); if (moved) commit(); else Menu.open(p.note ? noteMenu(p.note) : prEmptyMenu(p), x0, y0); };
     window.addEventListener("pointermove", mv); window.addEventListener("pointerup", up);
     return;
   }
@@ -679,6 +1006,33 @@ function prVelDrag(e) {
   const up = () => { window.removeEventListener("pointermove", set); window.removeEventListener("pointerup", up); commit(); };
   window.addEventListener("pointermove", set); window.addEventListener("pointerup", up);
 }
+function noteMenu(n) {
+  if (!PR.sel.has(n.id)) { PR.sel = new Set([n.id]); drawPiano(); }
+  const ids = new Set(PR.sel), many = ids.size > 1;
+  const map = (fn) => editNotes((ns) => ns.map((x) => (ids.has(x.id) ? fn(x) : x)));
+  return [{ header: many ? `${ids.size} notes` : `${noteName(n.p)} · velocity ${n.v ?? 100}` },
+    { label: "Velocity…", on: async () => { const v = parseInt(await ask("Velocity (1-127)", String(n.v ?? 100))); if (v >= 1 && v <= 127) map((x) => ({ ...x, v })); } },
+    { label: "Length", sub: [[4, "1 bar"], [2, "1/2"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"]].map(([v, l]) => ({ label: l, on: () => map((x) => ({ ...x, d: v })) })) },
+    { label: "Transpose", sub: [[12, "+1 octave"], [7, "+5th"], [1, "+1 semitone"], [-1, "−1 semitone"], [-7, "−5th"], [-12, "−1 octave"]].map(([v, l]) => ({ label: l, on: () => map((x) => ({ ...x, p: clamp(x.p + v, 0, 127) })) })) },
+    { label: "Duplicate after", on: () => { const sel = prNotes().filter((x) => ids.has(x.id)); const span = Math.max(...sel.map((x) => x.s + x.d)) - Math.min(...sel.map((x) => x.s)); const add = sel.map((x) => ({ ...x, id: uid(), s: x.s + span })); editNotes((ns) => [...ns, ...add]); PR.sel = new Set(add.map((x) => x.id)); } },
+    { label: "Quantize", on: quantizeNotes },
+    { label: "Make legato", on: () => editNotes((ns) => { const sorted = [...ns].sort((a, b) => a.s - b.s); return ns.map((x) => { if (!ids.has(x.id)) return x; const nx = sorted.find((y) => y.s > x.s + 1e-6); return nx ? { ...x, d: nx.s - x.s } : x; }); }) },
+    "-", { label: "Select all", key: "Ctrl+A", on: () => { PR.sel = new Set(prNotes().map((x) => x.id)); drawPiano(); } },
+    { label: "Copy", key: "Ctrl+C", on: () => { S.noteClip = prNotes().filter((x) => ids.has(x.id)).map((x) => ({ ...x })); toast(`${S.noteClip.length} notes copied`); } },
+    { label: "Delete", key: "Del", cls: "danger", on: () => { editNotes((ns) => ns.filter((x) => !ids.has(x.id))); PR.sel.clear(); } }];
+}
+const CHORDS = { "Major": [0, 4, 7], "Minor": [0, 3, 7], "7th": [0, 4, 7, 10], "Major 7th": [0, 4, 7, 11], "Minor 7th": [0, 3, 7, 10], "Sus4": [0, 5, 7], "Power (5th)": [0, 7, 12], "Diminished": [0, 3, 6], "Hijaz (Arabic)": [0, 1, 4, 7] };
+function prEmptyMenu(p) {
+  const q = S.snap || 0.25, at = Math.max(0, floorTo(p.beat, q));
+  return [{ header: `${noteName(p.pitch)} · beat ${(at + 1).toFixed(2)}` },
+    { label: "Add a chord here", sub: Object.entries(CHORDS).map(([nm, iv]) => ({ label: nm, on: () => { const add = iv.map((x) => ({ id: uid(), p: clamp(p.pitch + x, 0, 127), s: at, d: PR.len, v: S.lastVel || 100 })); editNotes((ns) => [...ns, ...add]); PR.sel = new Set(add.map((x) => x.id)); for (const n of add) E.preview(S.selCh, n.p); } })) },
+    { label: "Paste here", key: "Ctrl+V", disabled: !S.noteClip?.length, on: () => { const min = Math.min(...S.noteClip.map((n) => n.s)); const add = S.noteClip.map((n) => ({ ...n, id: uid(), s: n.s - min + at })); editNotes((ns) => [...ns, ...add]); PR.sel = new Set(add.map((n) => n.id)); } },
+    { label: "Select all", key: "Ctrl+A", on: () => { PR.sel = new Set(prNotes().map((x) => x.id)); drawPiano(); } },
+    { label: "Quantize all", on: () => { PR.sel.clear(); quantizeNotes(); } },
+    { label: "New note length", sub: [[4, "1 bar"], [2, "1/2"], [1, "1/4"], [0.5, "1/8"], [0.25, "1/16"], [0.125, "1/32"]].map(([v, l]) => ({ label: l, checked: PR.len === v, on: () => { PR.len = v; WM.render("piano"); } })) },
+    { label: "Tool", sub: [["draw", "Draw", "P"], ["del", "Delete", "D"]].map(([k, l, key]) => ({ label: l, key, checked: PR.tool === k, on: () => { PR.tool = k; WM.render("piano"); } })) },
+    "-", { label: "Clear every note", cls: "danger", on: () => editNotes(() => []) }];
+}
 function quantizeNotes() { const q = S.snap || 0.25; editNotes((ns) => ns.map((n) => (PR.sel.size && !PR.sel.has(n.id) ? n : { ...n, s: Math.max(0, snapTo(n.s, q)) }))); }
 function prKey(e) {
   if (!WM.isOpen("piano") || WM.focused !== "piano") return false;
@@ -697,7 +1051,21 @@ function prKey(e) {
 }
 
 /* ================================================================== MIXER */
-function openMixer() { WM.open("mixer", { title: "Mixer", keep: true, x: 120, y: 120, w: 1040, h: 430, color: "#E8B04B", render: renderMixer }); }
+function openMixer() { WM.open("mixer", { title: "Mixer", keep: true, x: 120, y: 120, w: 1060, h: 440, color: "#E8B04B", render: renderMixer }); }
+function stripMenu(i) {
+  const d = S.d, m = d.mixer[i], used = d.channels.some((c) => c.insert === i);
+  return [{ header: i === 0 ? "Master" : `${i} · ${m.name}` },
+    { label: "Rename…", on: async () => { const n = await ask("Rename mixer track", m.name); if (n) edit((dd) => (dd.mixer[i].name = n)); } },
+    { label: "Color", sub: colorMenu((c) => edit((dd) => (dd.mixer[i].color = c))) },
+    i ? { label: "Route to", sub: d.mixer.map((x, j) => j !== i && { label: j === 0 ? "Master" : `${j} · ${x.name}`, checked: (m.route || 0) === j, on: () => edit((dd) => (dd.mixer[i].route = j)) }) } : null,
+    { label: m.mute ? "Unmute" : "Mute", on: () => edit((dd) => (dd.mixer[i].mute = !m.mute)) },
+    i ? { label: m.solo ? "Unsolo" : "Solo", on: () => edit((dd) => (dd.mixer[i].solo = !m.solo)) } : null,
+    i ? { label: m.armed ? "Disarm recording" : "Arm for recording", on: () => edit((dd) => { dd.mixer.forEach((x) => (x.armed = false)); dd.mixer[i].armed = !m.armed; }) } : null,
+    "-", { label: "Reset volume and pan", on: () => edit((dd) => { dd.mixer[i].vol_db = 0; dd.mixer[i].pan = 0; }) },
+    { label: "Add effect", sub: fxMenu(i, null) },
+    { label: "Remove all effects", disabled: !m.fx.length, on: () => edit((dd) => (dd.mixer[i].fx = [])) },
+    "-", { label: "Delete this track", cls: "danger", disabled: i === 0 || used || i !== d.mixer.length - 1, on: () => edit((dd) => { dd.mixer.pop(); if (S.selInsert >= dd.mixer.length) S.selInsert = dd.mixer.length - 1; }) }];
+}
 function renderMixer(body) {
   const d = S.d;
   body.innerHTML = "";
@@ -708,47 +1076,64 @@ function renderMixer(body) {
     const sel = S.selInsert === i;
     const feeds = d.channels.filter((c) => (c.insert ?? 0) === i).length;
     const meter = h("canvas", { class: "meter", "data-ins": i, width: 14, height: 150 });
-    const s = h("div", { class: "strip" + (sel ? " sel" : "") + (i === 0 ? " master" : "") + (m.mute ? " muted" : ""), onclick: () => { S.selInsert = i; renderMixer(body); } },
+    const s = h("div", { class: "strip" + (sel ? " sel" : "") + (i === 0 ? " master" : "") + (m.mute ? " muted" : "") + (m.armed ? " armed" : ""), style: { "--c": m.color || "transparent" }, onclick: () => { S.selInsert = i; renderMixer(body); } },
+      h("div", { class: "scolor" }),
       h("div", { class: "snum" }, i === 0 ? "M" : String(i)),
       h("div", { class: "sname", title: m.name, ondblclick: async () => { const n = await ask("Rename mixer track", m.name); if (n) edit((dd) => (dd.mixer[i].name = n)); } }, m.name),
-      h("div", { class: "srow" }, led(!m.mute, () => edit((dd) => (dd.mixer[i].mute = !m.mute)), "Mute"), i ? h("button", { class: "solo" + (m.solo ? " on" : ""), "data-hint": "Solo", onclick: (e) => { e.stopPropagation(); edit((dd) => (dd.mixer[i].solo = !m.solo)); } }, "S") : null),
+      h("div", { class: "srow" }, led(!m.mute, () => edit((dd) => (dd.mixer[i].mute = !m.mute)), "Mute"), i ? h("button", { class: "solo" + (m.solo ? " on" : ""), "data-tip": "Solo", onclick: (e) => { e.stopPropagation(); edit((dd) => (dd.mixer[i].solo = !m.solo)); } }, "S") : null),
       knob({ size: 28, label: "Pan", min: -1, max: 1, def: 0, value: m.pan || 0, bipolar: true, fmt: (v) => (Math.abs(v) < 0.01 ? "Center" : v < 0 ? Math.round(-v * 100) + "% left" : Math.round(v * 100) + "% right"), onInput: (v) => editQuiet((dd) => (dd.mixer[i].pan = v)), onChange: commit }),
       h("div", { class: "fwrap" }, meter, fader({ min: -60, max: 6, def: 0, value: m.vol_db || 0, height: 150, label: `${m.name} volume`, onInput: (v) => editQuiet((dd) => (dd.mixer[i].vol_db = v)), onChange: commit })),
       h("div", { class: "sdb" }, (m.vol_db > 0 ? "+" : "") + (m.vol_db || 0).toFixed(1)),
       h("div", { class: "sfx" + (m.fx.length ? " has" : "") }, m.fx.length ? `${m.fx.length} FX` : "–"),
-      i ? h("button", { class: "route", "data-hint": "Send this track to…", onclick: (e) => { e.stopPropagation(); Menu.at(e.currentTarget, d.mixer.map((x, j) => j !== i && { label: j === 0 ? "Master" : `${j} · ${x.name}`, checked: (m.route || 0) === j, on: () => edit((dd) => (dd.mixer[i].route = j)) })); } }, "→ " + ((m.route || 0) === 0 ? "M" : m.route)) : h("div", { class: "route ghost" }, "OUT"),
+      i ? h("button", { class: "route", "data-tip": "Send this track to…", onclick: (e) => { e.stopPropagation(); Menu.at(e.currentTarget, d.mixer.map((x, j) => j !== i && { label: j === 0 ? "Master" : `${j} · ${x.name}`, checked: (m.route || 0) === j, on: () => edit((dd) => (dd.mixer[i].route = j)) })); } }, "→ " + ((m.route || 0) === 0 ? "M" : m.route)) : h("div", { class: "route ghost" }, "OUT"),
       feeds ? h("div", { class: "feeds" }, `${feeds} ch`) : null);
+    s.addEventListener("contextmenu", (e) => { if (e.defaultPrevented) return; e.preventDefault(); S.selInsert = i; Menu.open(stripMenu(i), e.clientX, e.clientY); });
     s.addEventListener("dragover", (e) => e.preventDefault());
     s.addEventListener("drop", (e) => { e.preventDefault(); const dd = dragData(e); if (dd && (dd.kind === "fx" || dd.kind === "vstfx")) addFx(i, dd.kind === "fx" ? { type: dd.type } : { type: "vst", p: dd.p }); });
     strips.append(s);
   });
-  strips.append(h("button", { class: "strip add", "data-hint": "Add a mixer track", onclick: () => edit((dd) => dd.mixer.push(newInsert(dd.mixer.length))) }, "+"));
-  // FX rack for the selected insert
+  strips.append(h("button", { class: "strip add", "data-tip": "Add a mixer track", onclick: () => edit((dd) => dd.mixer.push(newInsert(dd.mixer.length))) }, "+"));
+  // FL-style effect slots for the selected track
   const m = d.mixer[S.selInsert];
   const slots = h("div", { class: "slots" });
-  for (let k = 0; k < Math.max(8, m.fx.length + 1); k++) {
+  for (let k = 0; k < Math.max(10, m.fx.length + 1); k++) {
     const f = m.fx[k];
-    if (!f) { slots.append(h("button", { class: "slot empty", "data-hint": "Add an effect", onclick: (e) => Menu.at(e.currentTarget, fxMenu(S.selInsert, k)) }, h("span", {}, `Slot ${k + 1}`), h("span", { class: "muted" }, "+"))); continue; }
-    const name = f.type === "vst" ? f.name : EFFECTS[f.type]?.label || f.type;
-    slots.append(h("div", { class: "slot" + (f.enabled === false ? " off" : ""), oncontextmenu: (e) => { e.preventDefault(); slotMenu(S.selInsert, f, e.clientX, e.clientY); } },
-      led(f.enabled !== false, () => edit((dd) => { const x = dd.mixer[S.selInsert].fx.find((y) => y.id === f.id); x.enabled = x.enabled === false; }), "Enable / bypass"),
-      h("button", { class: "slotname", "data-hint": "Open · right-click for options", onclick: () => openFx(S.selInsert, f.id) }, name),
-      h("button", { class: "wbtn", "aria-label": "Effect options", onclick: (e) => slotMenu(S.selInsert, f, e.clientX, e.clientY) }, "▾")));
+    let slot;
+    if (!f) slot = h("div", { class: "slot empty", "data-hint": "Click to add an effect, or drop one here", onclick: (e) => Menu.at(e.currentTarget, fxMenu(S.selInsert, k)), oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); Menu.open(fxMenu(S.selInsert, k), e.clientX, e.clientY); } },
+      h("span", { class: "snumb" }, k + 1), h("span", {}, "Slot " + (k + 1)), h("span", { class: "sarrow" }, "▾"));
+    else {
+      const name = f.type === "vst" ? f.name : EFFECTS[f.type]?.label || f.type;
+      slot = h("div", { class: "slot" + (f.enabled === false ? " off" : ""), oncontextmenu: (e) => { e.preventDefault(); e.stopPropagation(); slotMenu(S.selInsert, f, e.clientX, e.clientY); } },
+        h("span", { class: "snumb" }, k + 1),
+        led(f.enabled !== false, () => edit((dd) => { const x = dd.mixer[S.selInsert].fx.find((y) => y.id === f.id); x.enabled = x.enabled === false; }), "Enable / bypass"),
+        h("button", { class: "slotname", "data-hint": "Open · right-click for options", onclick: () => openFx(S.selInsert, f.id) }, name),
+        f.type !== "vst" ? knob({ size: 20, small: true, label: "Mix", min: 0, max: 1, def: 1, value: f.mix ?? 1, fmt: (v) => Math.round(v * 100) + "% wet", onInput: (v) => editQuiet((dd) => (dd.mixer[S.selInsert].fx.find((y) => y.id === f.id).mix = v)), onChange: commit }) : null,
+        h("button", { class: "wbtn", "aria-label": "Effect options", onclick: (e) => slotMenu(S.selInsert, f, e.clientX, e.clientY) }, "▾"));
+    }
+    slot.addEventListener("dragover", (e) => { e.preventDefault(); slot.classList.add("drop"); });
+    slot.addEventListener("dragleave", () => slot.classList.remove("drop"));
+    slot.addEventListener("drop", (e) => { e.preventDefault(); e.stopPropagation(); slot.classList.remove("drop"); const dd = dragData(e); if (dd && (dd.kind === "fx" || dd.kind === "vstfx")) addFx(S.selInsert, dd.kind === "fx" ? { type: dd.type } : { type: "vst", p: dd.p }, k); });
+    slots.append(slot);
   }
   const panel = h("div", { class: "fxpanel" }, h("div", { class: "fxhead" }, h("b", {}, S.selInsert === 0 ? "Master" : `${S.selInsert} · ${m.name}`),
-    h("button", { class: "tbtn sm" + (m.armed ? " on rec" : ""), "data-hint": "Record your microphone into this mixer track (arm, then press Record and Play)", onclick: () => edit((dd) => { dd.mixer.forEach((x) => (x.armed = false)); dd.mixer[S.selInsert].armed = !m.armed; }) }, "🎙 Arm")),
+    h("button", { class: "tbtn sm" + (m.armed ? " on rec" : ""), "data-tip": "Record your microphone into this mixer track (arm, then press Record and Play)", onclick: () => edit((dd) => { dd.mixer.forEach((x) => (x.armed = false)); dd.mixer[S.selInsert].armed = !m.armed; }) }, "🎙 Arm")),
     slots, m.fx.some((f) => f.type === "vst") ? h("small", { class: "muted" }, "Tracks with VST effects are processed by the engine a moment after each change.") : null);
   body.append(strips, panel);
 }
 function fxMenu(insert, index) {
-  return [{ header: "Built-in" }, ...Object.entries(EFFECTS).map(([k, v]) => ({ label: v.label, on: () => addFx(insert, { type: k }, index) })),
+  return [{ label: "Plugin library…", key: "F8", on: () => openLibrary("effects") }, { header: "Built-in" }, ...Object.entries(EFFECTS).map(([k, v]) => ({ label: v.label, on: () => addFx(insert, { type: k }, index) })),
     "-", { header: "VST3" }, ...S.plugins.filter((p) => !p.is_instrument).map((p) => ({ label: p.name, on: () => addFx(insert, { type: "vst", p }, index) })),
     { label: "Get free plugins…", on: () => openSettings("plugins") }];
 }
 function slotMenu(insert, f, x, y) {
-  Menu.open([{ label: "Open", on: () => openFx(insert, f.id) }, { label: "Replace", sub: fxMenu(insert, null).map((it) => it.on ? { ...it, on: () => { removeFx(insert, f.id); it.on(); } } : it) },
-    { label: "Move up", on: () => moveFx(insert, f.id, -1) }, { label: "Move down", on: () => moveFx(insert, f.id, 1) }, "-", { label: "Remove", on: () => removeFx(insert, f.id) }], x, y);
+  const idx = S.d.mixer[insert].fx.findIndex((z) => z.id === f.id);
+  Menu.open([{ header: f.type === "vst" ? f.name : EFFECTS[f.type]?.label }, { label: "Open", on: () => openFx(insert, f.id) },
+    { label: f.enabled === false ? "Enable" : "Bypass", on: () => edit((dd) => { const z = dd.mixer[insert].fx.find((y) => y.id === f.id); z.enabled = z.enabled === false; }) },
+    { label: "Replace", sub: fxMenu(insert, idx).map((it) => it && it.on ? { ...it, on: () => { removeFx(insert, f.id); it.on(); } } : it) },
+    { label: "Move up", on: () => moveFx(insert, f.id, -1) }, { label: "Move down", on: () => moveFx(insert, f.id, 1) },
+    { label: "Copy to the master", on: () => edit((dd) => dd.mixer[0].fx.push({ ...JSON.parse(JSON.stringify(f)), id: uid() })) }, "-", { label: "Remove", cls: "danger", on: () => removeFx(insert, f.id) }], x, y);
 }
+
 function addFx(insert, o, index) {
   let id;
   edit((d) => {
@@ -804,14 +1189,15 @@ function openChannel(id) {
   selectChannel(id);
   if (ch.type === "audio") { toast(`${ch.name} is an audio clip. Edit it in the playlist; its level is on mixer track ${ch.insert}.`); return; }
   WM.open("ch:" + id, { title: () => { const c = Song.channel(S.d, id); return c ? `${c.name} · ${c.type === "vst" ? "VST3" : INSTRUMENTS[c.type === "sampler" ? "sampler" : c.synth]?.label}` : ""; },
-    x: 280, y: 70, w: 720, h: 520, color: ch.color, render: (b) => renderChannel(b, id), onClose: () => { if (S.scopes) delete S.scopes["ch:" + id]; } });
+    x: 280, y: 60, w: 760, h: INSTRUMENTS[ch.synth]?.skin ? 600 : 540, color: ch.color, render: (b) => renderChannel(b, id), onClose: () => { if (S.scopes) { delete S.scopes["ch:" + id]; delete S.scopes["viz:" + id]; } } });
 }
 function renderChannel(body, id) {
   const d = S.d, ch = Song.channel(d, id);
   if (!ch) { WM.close("ch:" + id); return; }
   body.innerHTML = "";
-  body.classList.add("chwin");
   const type = ch.type === "sampler" ? "sampler" : ch.synth;
+  const I = INSTRUMENTS[type];
+  body.className = "wbody chwin" + (I?.skin ? " skin skin-" + I.skin : "");
   const head = h("div", { class: "chhead" },
     knob({ size: 30, label: "Volume", min: 0, max: 1.25, def: 0.78, value: ch.vol ?? 0.78, fmt: (v) => Math.round(v * 100) + "%", showValue: true, onInput: (v) => editQuiet((dd) => (Song.channel(dd, id).vol = v)), onChange: commit }),
     knob({ size: 30, label: "Pan", min: -1, max: 1, def: 0, value: ch.pan || 0, bipolar: true, showValue: true, fmt: (v) => (Math.abs(v) < 0.01 ? "C" : (v < 0 ? "L" : "R") + Math.round(Math.abs(v) * 100)), onInput: (v) => editQuiet((dd) => (Song.channel(dd, id).pan = v)), onChange: commit }),
@@ -833,11 +1219,15 @@ function renderChannel(body, id) {
   const cycle = (dir) => { const all = presets; const i = all.indexOf(ch.preset); applyPreset(all[(i + dir + all.length) % all.length]); };
   const bar = h("div", { class: "presetbar" }, h("span", { class: "k-label" }, "Preset"), h("button", { class: "tbtn sm", "aria-label": "Previous preset", onclick: () => cycle(-1) }, "◀"), presetSel, h("button", { class: "tbtn sm", "aria-label": "Next preset", onclick: () => cycle(1) }, "▶"),
     h("button", { class: "tbtn sm", "data-hint": "Save these settings as your own preset", onclick: async () => { const n = await ask("Save preset as", ch.name); if (n) { saveUserPreset(type, n, resolveParams(type, ch.preset, ch.params)); WM.render("ch:" + id); toast("Preset saved."); } } }, "Save"));
+  if (I.skin) body.append(h("div", { class: "nameplate" }, glyphSvg(I.glyph || "note", "currentColor", 26), h("div", { class: "col", style: { gap: "1px" } }, h("b", {}, I.label), h("small", {}, I.about)), h("span", { class: "spacer" }), h("span", { class: "fam" }, I.family || "")));
   body.append(bar);
-  const top = h("div", { class: "vizrow" }, scope);
-  if (type === "sampler") top.append(sampleView(ch, id));
+  const viz = instViz(type, id);
+  const top = h("div", { class: "vizrow" + (viz ? " skinned" : "") }, viz || scope);
+  if (viz) top.append(scope);
+  else if (type === "sampler") top.append(sampleView(ch, id));
   else top.append(envView(resolveParams(type, ch.preset, ch.params)));
   body.append(top);
+  if (type === "citra") { body.append(citraPanel(ch, id), pianoKeys(id)); return; }
   const values = resolveParams(type, ch.preset, ch.params);
   body.append(paramPanel(cls.DEFS, values, (k, v, done) => {
     const f = (dd) => { const c = Song.channel(dd, id); c.params = { ...(c.params || {}), [k]: v }; };
@@ -971,10 +1361,11 @@ function drawScopes() {
   if (!S.scopes) return;
   for (const [id, sc] of Object.entries(S.scopes)) {
     if (!sc.cv.isConnected) { delete S.scopes[id]; continue; }
-    const an = sc.an && sc.an();
     const w = sc.cv.clientWidth, hh = sc.cv.clientHeight;
     if (!w || !hh) continue;
     const g = fitCanvas(sc.cv, w, hh);
+    if (sc.draw) { try { sc.draw(g, w, hh); } catch (e) { console.error(e); delete S.scopes[id]; } continue; }
+    const an = sc.an && sc.an();
     const bg = g.createLinearGradient(0, 0, 0, hh); bg.addColorStop(0, "#14171D"); bg.addColorStop(1, "#0E1014");
     g.fillStyle = bg; g.fillRect(0, 0, w, hh);
     g.strokeStyle = "#1F232B"; g.lineWidth = 1;
