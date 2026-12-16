@@ -105,7 +105,7 @@ function sourcePicker(providers) {
   const kind = S.genKind = S.genKind || "music";
   const opts = [];
   if (kind === "music") opts.push(["local", "This computer (ACE-Step, free, offline)"]);
-  for (const p of providers) if (p.kinds.includes(kind)) opts.push([p.id, `${p.name} online` + ((p.paid_kinds || []).includes(kind) ? " (paid plan)" : p.has_key ? "" : " (needs your free key)")]);
+  for (const p of providers) if (p.kinds.includes(kind)) opts.push([p.id, `${p.name} online` + ((p.note || {})[kind] ? ` (${p.note[kind]})` : (p.paid_kinds || []).includes(kind) ? " (paid plan)" : p.has_key ? "" : " (needs your free key)")]);
   if (!opts.some(([v]) => v === S.genSrc)) S.genSrc = opts[0][0];
   const sel = h("select", { "aria-label": "Where to generate" }, ...opts.map(([v, l]) => h("option", { value: v, selected: v === S.genSrc }, l)));
   sel.addEventListener("change", () => { S.genSrc = sel.value; WM.render("copilot"); });
@@ -121,7 +121,7 @@ function keyCard(p) {
         try { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: inp.value }); toast("Key saved on this computer"); WM.render("copilot"); } catch (e) { toast(e.message, true); }
       } }, "Save"),
       p.has_key ? h("button", { class: "btn sm", onclick: async () => { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: "" }); toast("Key removed"); WM.render("copilot"); } }, "Remove") : null,
-      h("button", { class: "btn sm", onclick: () => api("POST", "/api/open-url", { url: p.key_url }) }, "Get a free key")),
+      h("button", { class: "btn sm", onclick: () => api("POST", "/api/open-url", { url: p.key_url }) }, p.key_label || "Get a free key")),
     h("small", { class: "muted" }, "The key stays on this computer and is sent only to " + p.name + "."));
 }
 function cloudView(p, wrap) {
@@ -132,7 +132,7 @@ function cloudView(p, wrap) {
   const g = S.gen = S.gen || { prompt: "Dark trap beat, oud melody, heavy 808, room for vocals", inst: true, lyrics: "", dur: 60, key: "", lang: "en" };
   const v = S.voiceGen = S.voiceGen || { text: "", voice: "", style: "" };
   const models = (kind === "music" ? p.music_models : p.voice_models) || [];
-  const model = h("select", { "aria-label": "Model" }, ...models.map((m) => h("option", { value: m, selected: (S.cloudModel || {})[p.id + kind] === m }, m)));
+  const model = h("select", { "aria-label": "Model" }, ...models.map((m) => h("option", { value: m, selected: (S.cloudModel || {})[p.id + kind] === m }, (p.model_names || {})[m] || m)));
   model.addEventListener("change", () => { S.cloudModel = { ...(S.cloudModel || {}), [p.id + kind]: model.value }; });
   const lang = h("select", { "aria-label": "Language" }, ...[["en", "English"], ["ar", "Arabic"], ["fr", "French"], ["es", "Spanish"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]].map(([x, l]) => h("option", { value: x, selected: g.lang === x }, l)));
   const send = (body, label) => trackJob(api("POST", "/api/ai/cloud/generate", { provider: p.id, kind, model: model.value, language: lang.value, start_beat: 0, ...body }), label, () => pull(true),

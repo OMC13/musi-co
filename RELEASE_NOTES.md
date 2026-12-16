@@ -1,3 +1,14 @@
+## Musi-Co 0.7.4
+
+### New
+- **Models in Settings › Models**: see how much space your AI models use and how much is free, open the ACE-Step models folder or the other models folder, **Check** a model (every file compared with Hugging Face by size and checksum, or the weight files alone when offline), **Repair** (downloads only the broken or missing files again) and **Delete**. The Hugging Face download cache that older versions left behind can be cleared. The Co-pilot has a **Manage models** button that opens it.
+- **OpenRouter (music)**: Google's Lyria 3 Pro through OpenRouter's free model. A free OpenRouter account with no card works: 20 songs a minute and 50 a day, or 1,000 a day once you have bought $10 of credit. The paid Lyria 3 Pro and Lyria 3 Clip are there too.
+- **FLORA (music and voice)**: paste your FLORA API key to use Lyria 3.5, Stable Audio 3, ElevenLabs Music v1 and v2.5, and Eleven v4, ElevenLabs and Gemini voices. FLORA charges per use from your workspace (list prices shown next to each model, from about $0.01 a voice line to about $0.36 a song); it has no free API tier. Songs go in a FLORA project called Musi-Co, off its canvas.
+
+### Better
+- **Downloads that don't get stuck**: model downloads run on their own, show speed and time left, notice when nothing has arrived for two minutes and start again, and try up to six times on a dropped connection or a busy server. **Stop** keeps what arrived, and Download goes on where it stopped.
+- **Errors from online services in plain words**, without links: deAPI's free $5 needs a verified card, ElevenLabs music needs a paid plan (voices work on the free one), an ElevenLabs key missing a permission says which to turn on, a refused key, a free limit with when to try again, and a FLORA plan without API access. Each says you can pick another service or this computer.
+
 ## Musi-Co 0.7.3
 
 ### New
