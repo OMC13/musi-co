@@ -345,19 +345,8 @@ function openExport() {
 }
 
 /* ================================================================== SONGS */
-async function openSongs() {
-  const list = await api("GET", "/api/projects");
-  WM.open("songs", { icon: "folder", title: "Songs", x: 260, y: 80, w: 620, h: 480, render: (b) => {
-    b.innerHTML = ""; b.classList.add("col", "pad");
-    const name = h("input", { value: "New song", "aria-label": "Song name" });
-    const tempo = h("input", { type: "number", value: 130, min: 20, max: 999, style: { width: "80px" }, "aria-label": "Tempo" });
-    b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "New song")), name, tempo, h("button", { class: "btn primary", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/new", { name: name.value, bpm: +tempo.value }); WM.close("songs"); await pull(true); WM.closeTransient(); } }, "Create")));
-    b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, "Song file"), h("small", {}, "A .musico file holds the song and all its sounds.")),
-      h("button", { class: "btn", onclick: () => openSongFile() }, "Open a .musico file…"), h("button", { class: "btn", onclick: saveSongFile }, "Save this song as .musico…")));
-    for (const p of list) b.append(h("div", { class: "item" }, h("div", { class: "grow" }, h("b", {}, p.name), h("small", {}, `${p.bpm} BPM · ${p.channels} channels · ${new Date(p.modified * 1000).toLocaleString()}`)),
-      p.id === S.d.id ? h("span", { class: "badge" }, "Open") : h("button", { class: "btn", onclick: async () => { if (!(await confirmUnsaved())) return; E.stop(); await flush(); await api("POST", "/api/project/open", { id: p.id }); WM.close("songs"); WM.closeTransient(); await pull(true); } }, "Open")));
-  } });
-}
+/* the songs live in the project library (js/projlib.js) */
+function openSongs() { return ProjLib.open(); }
 
 /* ================================================================== SETTINGS */
 const SET_ICONS = {
