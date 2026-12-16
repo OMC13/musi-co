@@ -931,6 +931,30 @@ def models():
     return ai.models_list()
 
 
+@app.get("/api/models/overview")
+def models_overview():
+    return ai.models_overview()
+
+
+def _reveal(path: Path):
+    """Open a folder in the computer's file explorer."""
+    if sys.platform == "win32":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+@app.post("/api/models/open")
+def models_open(body: dict = Body(default={})):
+    d = ai.model_folder(body.get("repo"), body.get("where"))
+    try:
+        _reveal(d)
+    except Exception as e:
+        raise RuntimeError(f"Could not open the folder: {e}. It is {d}")
+    return ok(path=str(d))
+
+
 @app.get("/api/models/search")
 def models_search(q: str):
     return ai.model_search(q)
@@ -938,13 +962,32 @@ def models_search(q: str):
 
 @app.post("/api/models/download")
 def models_download(body: dict = Body(...)):
-    return {"job": jobs.start("model-download", ai.model_download, body["repo"], body.get("allow"))}
+    repo = body["repo"]
+    if repo != ai.ACE_MAIN_REPO:
+        ai._safe_repo(repo)
+    if ai._downloading(repo):
+        raise RuntimeError("It is already downloading. Its progress is in the box at the bottom right.")
+    return {"job": jobs.start("model-download", ai.model_download, repo, body.get("allow"))}
+
+
+@app.post("/api/models/verify")
+def models_verify(body: dict = Body(...)):
+    return {"job": jobs.start("model-check", ai.model_verify, body["repo"], body.get("allow"))}
+
+
+@app.post("/api/models/repair")
+def models_repair(body: dict = Body(...)):
+    return {"job": jobs.start("model-repair", ai.model_repair, body["repo"], body.get("allow"))}
 
 
 @app.post("/api/models/delete")
 def models_delete(body: dict = Body(...)):
-    ai.model_delete(body["repo"])
-    return ok()
+    return ok(**ai.model_delete(body["repo"]))
+
+
+@app.post("/api/models/clear-cache")
+def models_clear_cache():
+    return ok(**ai.clear_shared_cache())
 
 
 @app.get("/api/mcp/config")

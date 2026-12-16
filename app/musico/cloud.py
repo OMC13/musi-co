@@ -5,6 +5,7 @@ Keys stay in settings.json on this computer and are only sent to that service.
 Free tiers change; the notes below say what each service listed when this was written (December 2026).
 """
 import base64
+import re
 import io
 import struct
 import time
@@ -21,15 +22,15 @@ PROVIDERS = {
         "music_models": ["AceStep_1_5_XL_Turbo_INT8", "AceStep_1_5_Turbo", "AceStep_1_5_XL_Base_INT8"],
         "voice_models": ["Kokoro"], "voices": ["af_sky", "af_bella", "am_adam", "bf_emma", "bm_george"],
         "free": "ACE-Step 1.5 (also the bigger XL model) on their GPUs, so your laptop does nothing. "
-                "$5 of free credit when you sign up, then about $0.002 a song. "
+                "$5 of free credit once you verify a card on deAPI's Billing page, then about $0.002 a song. "
                 "Free accounts: 1 song a minute and 15 a day; 300 voice lines a day.",
     },
     "elevenlabs": {
         "name": "ElevenLabs", "kinds": ["music", "voice"], "key_url": "https://elevenlabs.io/app/settings/api-keys",
         "music_models": ["music_v1"], "voice_models": ["eleven_multilingual_v2", "eleven_flash_v2_5"],
         "voices": ["JBFqnCBsd6RMkjVDRZzb"],
-        "free": "Free plan: about 10,000 characters of speech a month and a few minutes of music through the API. "
-                "Using the music commercially needs a paid plan.",
+        "free": "Free plan: about 10,000 characters of speech a month. Music through the API needs a paid ElevenLabs plan.",
+        "paid_kinds": ["music"],
     },
     "gemini": {
         "name": "Google Gemini (voice)", "kinds": ["voice"], "key_url": "https://aistudio.google.com/apikey",
@@ -80,17 +81,68 @@ def providers() -> list[dict]:
     return out
 
 
+_URL = re.compile(r"(\s(see|at|visit|go to|on))?\s*(https?://|www\.)\S+", re.I)
+_SWITCH = " You can pick another service under “Make it on”, or Local (this computer) for music."
+
+
+def _said(r: httpx.Response) -> tuple[str, str]:
+    """The service's own code and message, from whichever shape its error JSON has."""
+    try:
+        j = r.json()
+    except Exception:
+        return "", ""
+    code, msg = "", ""
+    if isinstance(j, dict):
+        e = j.get("error") if isinstance(j.get("error"), dict) else j
+        d = j.get("detail") if isinstance(j.get("detail"), dict) else {}
+        code = str(e.get("code") or e.get("status") or d.get("status") or d.get("code") or "")
+        msg = str(e.get("message") or d.get("message") or j.get("message") or (j.get("detail") if isinstance(j.get("detail"), str) else "") or "")
+    return code, msg
+
+
+def _short(text: str) -> str:
+    text = _URL.sub("", text or "").replace("—", ",").strip(" .,:;-")
+    return (text[:140].rsplit(" ", 1)[0] + "…") if len(text) > 140 else text
+
+
 def _fail(r: httpx.Response, name: str) -> RuntimeError:
-    body = (r.text or "")[:300].strip()
-    if r.status_code in (401, 403):
-        return RuntimeError(f"{name} refused the API key (HTTP {r.status_code}). Check it in the Co-pilot (Generate). {body}")
-    if r.status_code == 402:
-        return RuntimeError(f"{name}: the free credit is used up (HTTP 402). {body}")
-    if r.status_code == 429:
+    """Turn a service's error into one plain sentence. Links from the answer are never shown."""
+    st = r.status_code
+    code, msg = _said(r)
+    words = f"{code} {msg} {r.text[:500] if not msg else ''}".lower()
+    money = ("insufficient_balance", "balance", "credit", "quota_exceeded", "payment", "billing", "verify your card",
+             "subscription", "upgrade your plan", "out of tokens")
+    if "paid_plan_required" in words or "not available for free users" in words:
+        what = "music" if "music" in words else "this"
+        return RuntimeError(f"{name} {what} needs a paid {name} plan: the free plan doesn't include it."
+                            + (" ElevenLabs voices still work on the free plan." if name == "ElevenLabs" and what == "music" else "")
+                            + _SWITCH)
+    if "missing_permissions" in words or "missing the permission" in words:
+        m = re.search(r"missing the permissions? ([a-z_]+)", words)
+        perm = m.group(1) if m else "needed"
+        return RuntimeError(f"Your {name} API key is missing the “{perm}” permission. Turn it on for this key in the "
+                            f"API key settings on the {name} website (or make a new key with it), then try again.")
+    if "location is not supported" in words or "user location" in words:
+        return RuntimeError(f"{name} does not offer its API in your country, so it can't be used from here." + _SWITCH)
+    if st == 402 or any(w in words for w in money):
+        if name == "deAPI" and "card" in words:
+            why = "deAPI gives its free $5 only after you verify a card in the Billing page of your deAPI account."
+        else:
+            why = f"{name} says your account has no credit left, or needs billing set up on its website."
+        return RuntimeError(f"Your {name} account has no credit for this, so nothing was made. {why}" + _SWITCH)
+    if st in (401, 403) or "api key not valid" in words or "invalid_api_key" in words or "invalid api key" in words \
+            or "unauthorized" in words or "permission_denied" in words:
+        return RuntimeError(f"{name} refused the API key. Check that it is copied whole in the Co-pilot (Generate), "
+                            "or make a new key on its website." + _SWITCH)
+    if st == 429 or "resource_exhausted" in words or "rate limit" in words or "too many requests" in words:
         wait = r.headers.get("Retry-After")
-        return RuntimeError(f"{name}: the free limit is reached for now" + (f", try again in {wait} s" if wait else "")
-                            + f". {body}")
-    return RuntimeError(f"{name} answered HTTP {r.status_code}. {body}")
+        return RuntimeError(f"{name}'s free limit is reached for now" + (f". Try again in {wait} s" if wait else ". Try again later")
+                            + "." + _SWITCH)
+    if st >= 500:
+        return RuntimeError(f"{name} has a problem on its side right now (HTTP {st}). Try again in a few minutes." + _SWITCH)
+    said = _short(msg)
+    return RuntimeError(f"{name} did not accept the request (HTTP {st})" + (f": {said}." if said else ".")
+                        + " Try a shorter text or other settings.")
 
 
 def _check(job, what="Stopped. Nothing was added."):
