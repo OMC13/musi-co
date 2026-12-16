@@ -242,6 +242,7 @@ const E = {
     const modeChanged = this.d && (this.d.mode !== d.mode || this.d.current_pattern !== d.current_pattern);
     this.d = d;
     this.G.sync(d);
+    if (window.VstLink) VstLink.sync(d);
     this.loadAudio(d);
     this.scheduleRenders();
     if (this.playing && modeChanged) this.play(0);
@@ -325,6 +326,7 @@ const E = {
     for (const s of this.sources) { try { s.stop(t + 0.01); } catch (e) {} }
     this.sources.clear();
     this.G.allOff(t);
+    if (window.VstLink) VstLink.panicAll();
   },
   seek(b) { if (this.playing) this.play(b); else this.pos = b; },
 
@@ -341,8 +343,12 @@ const E = {
       const base = k * L, x0 = Math.max(0, c0 - base), x1 = Math.min(L, c1 - base);
       if (x1 <= x0) continue;
       for (const e of Song.events(d, x0, x1)) {
-        if (this.vstChan(e.ch)) continue;
         const t = this.timeAt(base + e.b);
+        if (this.vstChan(e.ch)) {
+          // VST instruments play live in their own process, notes timed to the sample of its stream
+          VstLink.note(e.ch, Math.max(t, this.ctx.currentTime), e.p, e.v, (e.d * 60) / this.bpm());
+          continue;
+        }
         this.G.noteOn(e.ch, Math.max(t, this.ctx.currentTime), e.p, e.v, (e.d * 60) / this.bpm());
       }
       if (this.metronome) for (let b = Math.ceil(x0); b < x1; b++) this.click(this.timeAt(base + b), b % sig(d) === 0);
@@ -358,7 +364,7 @@ const E = {
       const buf = ch && this.buffers.get(ch.file);
       if (buf && buf !== "loading") out.push({ buf, node: this.G.chans[ch.id]?.gain, start: r.start, len: r.len, off: r.off });
     }
-    for (const [cid, v] of Object.entries(this.vstBufs)) if (v.buf && v.mode === this.modeKey() && this.G.chans[cid]) out.push({ buf: v.buf, node: this.G.chans[cid].gain, start: 0, len: L, off: 0 });
+    for (const [cid, v] of Object.entries(this.vstBufs)) if (v.buf && v.mode === this.modeKey() && this.G.chans[cid] && !VstLink.live(cid)) out.push({ buf: v.buf, node: this.G.chans[cid].gain, start: 0, len: L, off: 0 });
     for (const [i, v] of Object.entries(this.freezes)) { const I = this.G.ins[i]; if (v.buf && v.mode === this.modeKey() && I && I.frozenIn) out.push({ buf: v.buf, node: I.frozenIn, start: 0, len: L, off: 0 }); }
     return out;
   },
@@ -400,28 +406,16 @@ const E = {
     this.resume();
     const ch = Song.channel(this.d, chId);
     if (!ch) return;
-    if (ch.type === "vst") return this.liveSend({ key: ch.id, type: "on", p, v }, ch);
+    if (ch.type === "vst") return VstLink.key(ch, true, p, v);
     this.G.noteOn(chId, this.ctx.currentTime, p, v, null);
   },
   keyOff(chId, p) {
     const ch = Song.channel(this.d, chId);
     if (!ch) return;
-    if (ch.type === "vst") return this.liveSend({ key: ch.id, type: "off", p }, ch);
+    if (ch.type === "vst") return VstLink.key(ch, false, p, 0);
     this.G.noteOff(chId, this.ctx.currentTime, p);
   },
   preview(chId, p = null) { const ch = Song.channel(this.d, chId); if (!ch) return; const pitch = p ?? (ch.root || 60); this.keyOn(chId, pitch, 100); setTimeout(() => this.keyOff(chId, pitch), 250); },
-  liveSend(msg, ch) {
-    if (!this.liveOpen?.[ch.id]) {
-      this.liveOpen = this.liveOpen || {}; this.liveFail = this.liveFail || {};
-      if (Date.now() - (this.liveFail[ch.id] || 0) < 8000) return;
-      this.liveOpen[ch.id] = true;
-      api("POST", "/api/vst/live/open", { key: ch.id, path: ch.path, plugin_name: ch.plugin_name, state: ch.state })
-        .catch((e) => { delete this.liveOpen[ch.id]; this.liveFail[ch.id] = Date.now(); toast(`${ch.name}: ${e.message}`, true); });
-    }
-    if (!this.liveWs || this.liveWs.readyState > 1) { this.liveWs = new WebSocket(`ws://${location.host}/ws/live`); this.liveQ = []; this.liveWs.onopen = () => { for (const m of this.liveQ) this.liveWs.send(m); this.liveQ = []; }; }
-    const s = JSON.stringify(msg);
-    if (this.liveWs.readyState === 1) this.liveWs.send(s); else this.liveQ.push(s);
-  },
 
   /* ---------- VST instruments and VST effect chains are rendered by the engine process */
   modeKey() { const d = this.d; return d.mode === "song" ? "song" : "pat:" + d.current_pattern; },
@@ -430,9 +424,13 @@ const E = {
     clearTimeout(this.renderTimer);
     this.renderTimer = setTimeout(() => this.renderVst(), 500);
   },
-  async renderVst() {
+  /* VST instruments render offline only for export, or while their live process isn't running */
+  async renderVst(all = false) {
     const d = this.d, L = this.loopLen(), secs = (L * 60) / this.bpm();
     for (const ch of d.channels.filter((c) => c.type === "vst")) {
+      // (a track with a VST effect plays a processed copy, so its VST instruments are still rendered for it)
+      const frozenIns = d.mixer[ch.insert ?? 0]?.fx.some((f) => f.type === "vst" && f.enabled !== false);
+      if (!all && VstLink.has(ch.id) && !frozenIns) continue;
       const ev = Song.events(d, 0, L, ch.id).map((e) => ({ t: (e.b * 60) / this.bpm(), p: e.p, v: e.v, d: (e.d * 60) / this.bpm() }));
       const sigS = JSON.stringify([ev, ch.path, ch.plugin_name, ch.state, ch.state_rev, secs]);
       const cur = this.vstBufs[ch.id];
@@ -518,5 +516,5 @@ const E = {
     if (stemIns) out.stemInserts = stemIns;
     return out;
   },
-  async ensureRendered() { await this.renderVst(); },
+  async ensureRendered() { await this.renderVst(true); },
 };

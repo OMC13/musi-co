@@ -146,6 +146,7 @@ Insert tracks with pan, volume, mute, solo, routing and recording, and **10 FL-s
 <p align="center"><img src="docs/mixer.png" width="100%" alt="Mixer with effect slots"></p>
 
 ### 🔌 VST3 and audio
+- **Plugins open inside Musi-Co**: a VST's own interface shows in its channel window, like in FL Studio (or floats above Musi-Co with **Float**). The piano roll, the playlist and the keyboard play it live through its mixer track, and what you change in its window is kept as you go.
 - **One-click open-source plugins**: Surge XT, Vaporizer2, Dexed, OB-Xf, Odin 2, Cardinal, sfizz, Ninjas 2, Dragonfly Reverb, ChowMatrix, BYOD, Wolf Shaper, LSP, Airwindows, CHOW Tape.
 - **Free plugins** from their official sites: Vital, Spitfire LABS, Decent Sampler, TAL-NoiseMaker, Tyrell N6, OTT, Supermassive, TDR Nova, Kilohearts Essentials, Youlean, Melda Free Bundle, Ample Guitar. Any other VST3 is found after **Rescan**.
 - **Audio settings**: output device, volume, level meter and a left/right speaker test; microphone with gain, live level meter, monitoring and mic check; sample rate and latency; **ASIO** output (ASIO4ALL, FL Studio ASIO or your interface's driver) with a buffer size; and a list of every audio device by driver (MME, DirectSound, WASAPI, ASIO).

@@ -550,3 +550,54 @@ class LofiProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor("lofi", LofiProcessor);
+
+/* VST instrument stream: plays the sound that the plugin's own process makes, asking for it ahead of time.
+   The plugin process renders on request ("need"), so its sound and the notes sent to it stay on one clock:
+   frame N of this stream is the Nth frame this node plays. It tells the page which stream frame plays at which
+   context frame, so notes can be scheduled to the sample. */
+class VstInProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.cap = 1 << 15;
+    this.L = new Float32Array(this.cap); this.R = new Float32Array(this.cap);
+    this.r = 0; this.w = 0; this.fill = 0; this.pending = 0;
+    this.target = 1024; this.chunk = 512; this.played = 0; this.under = 0; this.q = 0; this.link = null; this.got = false;
+    this.port.onmessage = (e) => {
+      const m = e.data;
+      if (m.port) { this.link = m.port; this.link.onmessage = (ev) => this.recv(ev.data); }
+      if (m.reset) { this.r = this.w = this.fill = this.pending = 0; this.played = 0; this.got = false; this.under = 0; }
+      if (m.target) this.target = Math.max(512, Math.min(8192, m.target | 0));
+    };
+  }
+  recv(d) {
+    let n;
+    if (d.z) {
+      n = d.z;
+      for (let i = 0; i < n; i++) { this.L[this.w] = 0; this.R[this.w] = 0; this.w = (this.w + 1) & (this.cap - 1); }
+    } else if (d.buf) {
+      const b = d.buf; n = b.length >> 1;
+      for (let i = 0; i < n; i++) { this.L[this.w] = b[2 * i]; this.R[this.w] = b[2 * i + 1]; this.w = (this.w + 1) & (this.cap - 1); }
+    } else return;
+    this.pending = Math.max(0, this.pending - n);
+    this.fill = Math.min(this.cap, this.fill + n);
+    this.got = true;
+  }
+  process(inputs, outputs) {
+    const out = outputs[0], n = out[0].length, oL = out[0], oR = out[1] || out[0];
+    if (!this.link) return true;
+    if (this.fill >= n) {
+      for (let i = 0; i < n; i++) { oL[i] = this.L[this.r]; oR[i] = this.R[this.r]; this.r = (this.r + 1) & (this.cap - 1); }
+      this.fill -= n; this.played += n;
+    } else if (this.got) {
+      // the plugin was late: play silence and ask for more room next time (the stream waits, it isn't skipped)
+      if (++this.under % 4 === 0 && this.target < 8192) this.target = Math.min(8192, this.target + 512);
+    }
+    while (this.fill + this.pending < this.target && this.fill + this.pending + this.chunk < this.cap) {
+      this.link.postMessage({ need: this.chunk });
+      this.pending += this.chunk;
+    }
+    if (++this.q % 8 === 0) this.port.postMessage({ played: this.played, frame: currentFrame + n, fill: this.fill, target: this.target, under: this.under });
+    return true;
+  }
+}
+registerProcessor("vstin", VstInProcessor);

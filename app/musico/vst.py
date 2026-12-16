@@ -43,23 +43,16 @@ def read_audio(path: str) -> np.ndarray:
 
 def render_instrument(folder: Path, key: str, path: str, plugin_name: str, sid: str | None,
                       events: list, length_sec: float) -> dict:
-    """events: [{t: seconds, p: pitch, v: 0-127, d: seconds}]"""
+    """events: [{t: seconds, p: pitch, v: 0-127, d: seconds}]. Rendered by the channel's own plugin process,
+    with the settings it has now (also the ones changed in its window a moment ago)."""
     sp = state_path(folder, sid)
     h = hashlib.sha1(json.dumps([path, plugin_name, _mt(sp), events, round(length_sec, 3)]).encode()).hexdigest()[:16]
     out = folder / "renders" / f"vst_{key}_{h}.wav"
     if not out.exists():
-        msgs = []
-        for e in events:
-            msgs.append(([0x90, int(e["p"]), max(1, min(127, int(e.get("v", 100))))], float(e["t"])))
-            msgs.append(([0x80, int(e["p"]), 0], float(e["t"]) + max(0.01, float(e["d"]))))
-        msgs.sort(key=lambda m: m[1])
-        with lock:
-            inst = plugins.get_instance("i_" + key, path, plugin_name)
-            plugins.apply_state(inst, sp)
-            y = inst(msgs, duration=length_sec, sample_rate=SR, num_channels=2, reset=True)
-        if y.shape[0] == 1:
-            y = np.vstack([y, y])
-        write_wav(out, y)
+        live.ensure(key, path, plugin_name, folder / "states" / (sid or f"{key}.bin"))
+        tmp = out.with_suffix(".part.wav")
+        live.call(key, {"cmd": "render", "events": events, "length": length_sec, "sr": SR, "out": str(tmp)}, 900)
+        tmp.replace(out)
         for old in out.parent.glob(f"vst_{key}_*.wav"):
             if old != out:
                 old.unlink(missing_ok=True)
@@ -109,18 +102,24 @@ def builtin_to_pedalboard(fx: dict, bpm: float) -> list:
 
 def process_chain(folder: Path, key: str, wav_path: str, chain: list, bpm: float) -> dict:
     y = read_audio(wav_path)
-    with lock:
-        for fx in chain:
-            if not fx.get("enabled", True):
-                continue
-            if fx.get("type") == "vst":
-                inst = plugins.get_instance("f_" + fx["id"], fx["path"], fx.get("plugin_name", ""))
-                plugins.apply_state(inst, state_path(folder, fx.get("state")))
-                y = inst(y, SR, reset=True)
-            else:
+    import uuid
+    for fx in chain:
+        if not fx.get("enabled", True):
+            continue
+        if fx.get("type") == "vst":
+            # the effect's own plugin process does it (the same copy that shows its window)
+            tin = folder / "renders" / f"_fx_{fx['id']}_in.wav"
+            tout = folder / "renders" / f"_fx_{fx['id']}_out.wav"
+            write_wav(tin, y)
+            live.ensure(fx["id"], fx["path"], fx.get("plugin_name", ""), folder / "states" / (fx.get("state") or f"{fx['id']}.bin"))
+            live.call(fx["id"], {"cmd": "process", "in": str(tin), "out": str(tout)}, 900)
+            y = read_audio(str(tout))
+            tin.unlink(missing_ok=True)
+            tout.unlink(missing_ok=True)
+        else:
+            with lock:
                 for pl in builtin_to_pedalboard(fx, bpm):
                     y = pl(y, SR, reset=True)
-    import uuid
     out = folder / "renders" / f"frz_{key}_{uuid.uuid4().hex[:8]}.wav"
     write_wav(out, y)
     for old in out.parent.glob(f"frz_{key}_*.wav"):
@@ -130,63 +129,60 @@ def process_chain(folder: Path, key: str, wav_path: str, chain: list, bpm: float
 
 
 def params(folder: Path, key: str, path: str, plugin_name: str, sid: str | None) -> list[dict]:
-    with lock:
-        inst = plugins.get_instance(key, path, plugin_name)
-        plugins.apply_state(inst, state_path(folder, sid))
-        out = []
-        for name, prm in list(inst.parameters.items())[:256]:
-            try:
-                raw = float(prm.raw_value)
-            except Exception:
-                continue
-            out.append({"name": name, "label": getattr(prm, "name", name), "raw": raw,
-                        "text": str(getattr(prm, "string_value", "")) or f"{raw:.2f}",
-                        "steps": getattr(prm, "num_steps", 0) or 0})
-        return out
+    live.ensure(key, path, plugin_name, folder / "states" / (sid or f"{key}.bin"))
+    return live.call(key, {"cmd": "params"})["params"]
 
 
 def set_param(folder: Path, key: str, path: str, plugin_name: str, sid: str | None, name: str, raw: float) -> dict:
-    sid = sid or f"{key}.bin"
-    with lock:
-        inst = plugins.get_instance(key, path, plugin_name)
-        plugins.apply_state(inst, state_path(folder, sid if (folder / "states" / sid).exists() else None))
-        inst.parameters[name].raw_value = float(raw)
-        (folder / "states").mkdir(exist_ok=True)
-        (folder / "states" / sid).write_bytes(inst.raw_state)
-        txt = str(getattr(inst.parameters[name], "string_value", ""))
-    live.send(key, {"cmd": "param", "name": name, "raw": raw})
-    return {"state": sid, "text": txt}
+    live.ensure(key, path, plugin_name, folder / "states" / (sid or f"{key}.bin"))
+    r = live.call(key, {"cmd": "set", "name": name, "raw": float(raw)})
+    return {"state": r["state"], "text": r.get("text", "")}
 
 
-# ---------------------------------------------------------------- live host (keyboard + plugin window)
+# ---------------------------------------------------------------- plugin processes (one per plugin slot)
+ICON = Path(__file__).resolve().parent / "assets" / "musico.ico"
+
+
 class LiveHosts:
+    """Starts and talks to the plugin processes (musico.vst_host). Each slot (a channel or an effect) gets one
+    process that holds the only loaded copy of its plugin: it plays live, shows the window, renders and saves."""
+
     def __init__(self):
         self.procs: dict[str, subprocess.Popen] = {}
         self.lock = threading.Lock()
-        self.on_state = None  # callback(key, sid)
+        self.on_state = None  # callback(key, sid): settings changed while no page was listening
+        self.parent = 0       # the Musi-Co window, so plugin windows can open inside it
         self.last_error = ""
+        self._id = 0
 
     def ensure(self, key: str, path: str, plugin_name: str, state_file: Path, wait: float = 60) -> subprocess.Popen:
-        """Start (or reuse) the live process for a plugin and wait until it has really loaded.
+        """Start (or reuse) the process for a plugin slot and wait until the plugin has really loaded.
         Raises RuntimeError with the reason when the plugin can't be opened, so the window can say why."""
         with self.lock:
             p = self.procs.get(key)
-            if p and p.poll() is None and getattr(p, "_path", "") == path:
-                return p
-            if p and p.poll() is None:
-                self._kill(p)
-            if not Path(path).exists():
-                raise RuntimeError(f"The plugin file is missing: {path}. Reinstall it, then press Rescan in Settings > Plugins.")
-            p = subprocess.Popen([plugins._python(), "-m", "musico.vst_host", path, plugin_name or "-", str(state_file)],
-                                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                 bufsize=1, cwd=str(Path(__file__).resolve().parent.parent), creationflags=plugins._NO_WINDOW)
-            p._path = path
-            p._ready = threading.Event()
-            p._error = ""
-            p._err_tail = []
-            self.procs[key] = p
-            threading.Thread(target=self._reader, args=(key, p, state_file), daemon=True).start()
-            threading.Thread(target=self._stderr, args=(p,), daemon=True).start()
+            if p and p.poll() is None and p._path == path and p._name == (plugin_name or "") and p._state == str(state_file):
+                pass
+            else:
+                if not Path(path).exists():
+                    raise RuntimeError(f"The plugin file is missing: {path}. Reinstall it, then press Rescan in Settings > Plugins.")
+                if p and p.poll() is None:
+                    self._kill(p)
+                cfg = {"path": path, "name": plugin_name or "-", "state": str(state_file), "parent": self.parent,
+                       "title": Path(path).stem, "icon": str(ICON)}
+                env = {**os.environ, "MUSICO_VST_CFG": json.dumps(cfg)}
+                p = subprocess.Popen([plugins._python(), "-m", "musico.vst_host", "--env"], env=env,
+                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8",
+                                     errors="replace", bufsize=1, cwd=str(Path(__file__).resolve().parent.parent), creationflags=plugins._NO_WINDOW)
+                p._path, p._name, p._state = path, plugin_name or "", str(state_file)
+                p._ready = threading.Event()
+                p._error = ""
+                p._err_tail = []
+                p._replies = {}
+                p._info = {}
+                p._editor = {"state": "closed"}
+                self.procs[key] = p
+                threading.Thread(target=self._reader, args=(key, p), daemon=True).start()
+                threading.Thread(target=self._stderr, args=(p,), daemon=True).start()
         if not p._ready.wait(wait):
             raise RuntimeError("The plugin is taking a long time to open. Try again in a moment.")
         if p._error or p.poll() is not None:
@@ -197,13 +193,19 @@ class LiveHosts:
             raise RuntimeError(f"{Path(path).stem} could not be opened: {why}")
         return p
 
+    def info(self, key: str) -> dict:
+        p = self.procs.get(key)
+        if not p or p.poll() is not None:
+            return {}
+        return {**p._info, "editor": p._editor}
+
     def _stderr(self, p):
         for line in p.stderr:
             if line.strip():
                 p._err_tail.append(line.strip())
                 del p._err_tail[:-6]
 
-    def _reader(self, key, p, state_file):
+    def _reader(self, key, p):
         for line in p.stdout:
             try:
                 msg = json.loads(line)
@@ -211,15 +213,50 @@ class LiveHosts:
                 continue
             ev = msg.get("event")
             if ev == "ready":
+                p._info = {"port": msg.get("port"), "token": msg.get("token"), "instrument": msg.get("instrument")}
                 p._ready.set()
+            elif ev == "reply":
+                slot = p._replies.get(msg.get("id"))
+                if slot:
+                    slot[1] = msg
+                    slot[0].set()
             elif ev == "error":
                 if not p._ready.is_set():
                     p._error = msg.get("message", "")
                     p._ready.set()
                 self.last_error = msg.get("message", "")
-            elif ev == "state_saved" and self.on_state:
-                self.on_state(key, state_file.name)
+            elif ev == "editor":
+                p._editor = {k: v for k, v in msg.items() if k != "event"}
+            elif ev == "state" and self.on_state and not msg.get("clients"):
+                # with the page connected, the page records the new settings itself (no clash with its edits)
+                self.on_state(key, msg.get("sid"))
         p._ready.set()  # the process ended
+        for slot in list(p._replies.values()):
+            slot[0].set()
+
+    def call(self, key: str, msg: dict, timeout: float = 60) -> dict:
+        """Ask the slot's process to do something and wait for its answer."""
+        p = self.procs.get(key)
+        if not p or p.poll() is not None:
+            raise RuntimeError("The plugin is not open.")
+        with self.lock:
+            self._id += 1
+            i = self._id
+        slot = p._replies[i] = [threading.Event(), None]
+        try:
+            if not self.send(key, {**msg, "id": i}):
+                raise RuntimeError("The plugin closed.")
+            if not slot[0].wait(timeout):
+                raise RuntimeError("The plugin did not answer in time.")
+        finally:
+            p._replies.pop(i, None)
+        r = slot[1]
+        if r is None:
+            why = " ".join(p._err_tail[-2:])[-300:]
+            raise RuntimeError("The plugin closed" + (f": {why}" if why else "."))
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error") or "The plugin could not do that.")
+        return r
 
     def send(self, key: str, msg: dict) -> bool:
         p = self.procs.get(key)
@@ -236,9 +273,16 @@ class LiveHosts:
         try:
             p.stdin.write('{"cmd":"quit"}\n')
             p.stdin.flush()
-            p.wait(2)
+            p.wait(3)
         except Exception:
             p.kill()
+        try:
+            p.stdin.close()
+        except Exception:
+            pass
+
+    def keys(self) -> list[str]:
+        return [k for k, p in self.procs.items() if p.poll() is None]
 
     def stop(self, key: str | None = None):
         with self.lock:
