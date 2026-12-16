@@ -133,6 +133,22 @@
       ds.sort((a, b) => a - b);
       return { acc: ok / n, n, worst: worst && worst[1] >= Math.max(2, n * 0.08) ? worst[0].split("+") : null, d90: ds[Math.floor(ds.length * 0.9)] };
     },
+    /* how sure a decision has to be to trust it early: tried on your own takes (each left out in turn), past the
+       surest mistake. Sounds that are alike at the start (a hat and an open hat) never get that sure, so they wait. */
+    sureConf(M) {
+      const have = M.have.filter((c) => M.vecs[c].length >= 3);
+      if (have.length < 2) return 1.01;
+      let worst = 0;
+      for (const c of have) for (const x of M.vecs[c]) { const r = VL.knn(x, M, x); if (r.cls !== c) worst = Math.max(worst, r.conf); }
+      return Math.min(0.9, Math.max(0.6, worst + 0.04));
+    },
+    /* the early look: a decision from the first few ms of a hit, used only when it is clearly sure */
+    decideEarly(f, M, opt = {}) {
+      if (!M || !M.sd || M.okConf == null || M.okConf > 1) return null;
+      const r = VL.decide(f, M, opt);
+      if (r.how !== "trained" || r.reject || !r.hits.length || r.conf < M.okConf || (M.rej != null && r.d > M.rej * 0.7)) return null;
+      return r;
+    },
     /* everything the listener needs from your training, worked out once.
        train: { id: [take, …] }, ids: the trigger ids in order, ms: the response time. */
     buildModel(train, ids, ms = 12) {
@@ -159,6 +175,7 @@
           if (!best || !best.t || t.acc > best.t.acc + 0.005) best = { w, t };
         }
         M.w = best.w; M.test = best.t;
+        M.okConf = VL.sureConf(M);
         // how far a hit may be from your sounds and still count: well past how much your own takes differ
         if (M.test) M.rej = Math.max(1.2, M.test.d90 * 2.2);
       }
@@ -283,65 +300,96 @@
     },
 
     /* ================================================================ melody: from pitch readings to notes on and off
-       Readings come every 2.5 ms (fr.dt says how often). A clear, steady voice starts its note at once (two readings);
-       a less clear one waits a little longer. Stickiness (0 to 1) only slows changes from one note to the next:
-       higher ignores more wobble and vibrato and keeps a note through short dips. */
+       Readings come every 2.5 ms (fr.dt says how often). A new note starts as soon as the pitch is clear for a few
+       readings. A change from one note to the next happens the moment the voice has settled on the new note: the last
+       few readings agree with each other (so a slide between two notes, or a wobble, doesn't play the notes in between)
+       and sit clearly past the middle between the two notes (so vibrato doesn't). A new attack on a note ("da da da",
+       a short break) plays it again. Stickiness (0 to 1): higher ignores more wobble and wide vibrato, lower follows
+       faster runs. */
     trackerOpts(steady = 0.5, octave = 0, allowed = null) {
       const s = Math.max(0, Math.min(1, steady));
-      return { minConf: 0.74 + 0.1 * s, sureConf: 0.9, onMs: 10 + 8 * s, offMs: 28 + 40 * s, changeMs: 18 + 70 * s,
-        margin: 0.12 + 0.3 * s, minNote: 45 + 130 * s, medMs: 12 + 12 * s, octave, allowed };
+      return { minConf: 0.7 + 0.12 * s, sureConf: 0.88, onMs: 7.5 + 7.5 * s, offMs: 24 + 36 * s, settleMs: 4 + 9 * s,
+        spread: 0.4 - 0.12 * s, margin: 0.15 + 0.25 * s, minNote: 25 + 65 * s, dip: 0.55 - 0.1 * s, octMs: 50 + 50 * s, octave, allowed };
     },
     Tracker: class {
       constructor(o = {}) { this.o = Object.assign(VL.trackerOpts(0.5), o); this.reset(); }
-      reset() { this.note = null; this.sung = null; this.raw = null; this.cand = null; this.next = null; this.unv = 0; this.hist = []; this.since = 0; this.hold = 0; }
-      /* no new note for a moment (a drum hit just fired, and its burst is not a sung note) */
-      holdOff(ms) { this.hold = Math.max(this.hold, ms); this.cand = null; }
+      reset() {
+        this.note = null; this.sung = null; this.raw = null; this.cand = null; this.unv = 0; this.since = 0; this.hold = 0;
+        this.recent = []; this.oct = 0; this.pk = 0; this.dipMin = null; this.re = false; this.holdMax = 0; this.holdMin = null;
+      }
+      /* no new note for a moment (a drum hit just fired, and its burst is not a sung note). The wait goes on while the
+         hit's sound keeps fading (a kick's low tail can sound like a hummed note), up to a quarter second. */
+      holdOff(ms) { this.hold = Math.max(this.hold, ms); this.holdMax = 250; this.holdMin = null; this.cand = null; }
+      start(ev, m, rms, t, conf) { // a fresh note (or the same note played again): the old one ends at the same moment
+        const o = this.o, p = VL.snap(m, o.allowed);
+        if (this.note !== null) ev.push({ type: "off", p: this.note, t });
+        this.sung = p; this.note = p + 12 * o.octave; this.since = 0; this.recent = []; this.oct = 0; this.re = false;
+        this.pk = rms; this.dipMin = null; this.cand = null;
+        ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(rms), t, conf });
+      }
       feed(fr) {
-        const o = this.o, ev = [], dt = fr.dt || 5;
+        const o = this.o, ev = [], dt = fr.dt || 2.5;
         if (this.hold > 0) this.hold -= dt;
+        if (this.holdMax > 0) {
+          this.holdMax -= dt; const r = fr.rms || 0;
+          if (this.holdMin === null || r < this.holdMin) this.holdMin = r;
+          if (this.hold <= 0) { if (r < 1.5 * this.holdMin + 1e-4 && this.holdMax > 0) this.hold = dt; else this.holdMax = 0; }
+        }
         const voiced = fr.f > 60 && fr.f < 1400 && fr.conf >= o.minConf;
         if (!voiced) {
-          // silence ends a note quickly; a moment of unclear pitch inside a note does not, and doesn't undo a change in progress
+          // silence ends a note quickly; a moment of unclear pitch inside a note does not
           const gone = fr.f === 0 && fr.conf === 0;
-          this.cand = null; if (gone || this.note === null) { this.next = null; this.hist = []; }
-          if (this.note !== null && (this.unv += gone ? 2 * dt : dt) >= o.offMs) { ev.push({ type: "off", p: this.note, t: fr.t }); this.note = null; this.sung = null; this.raw = null; }
+          this.cand = null; this.recent = [];
+          if (this.note !== null) {
+            this.unv += gone ? 2 * dt : dt;
+            if (this.unv >= 7.5) this.re = true; // a break in the voice: what comes next is a new attack
+            if (this.unv >= o.offMs) { ev.push({ type: "off", p: this.note, t: fr.t }); this.note = null; this.sung = null; this.raw = null; this.re = false; }
+          }
           return ev;
         }
         this.unv = 0;
         let m = VL.midi(fr.f);
-        // a reading an octave away from the note being held is almost always a mistake of the pitch reader
-        if (this.sung !== null && Math.abs(Math.abs(m - this.sung) - 12) < 0.7) m += m > this.sung ? -12 : 12;
-        const medN = Math.max(1, Math.round(o.medMs / dt) | 1);
-        this.hist.push(m); if (this.hist.length > medN) this.hist.shift();
-        const med = [...this.hist].sort((a, b) => a - b)[this.hist.length >> 1];
-        this.raw = med;
-        const sung = VL.snap(med, o.allowed);
-        if (this.note === null) {
+        // a single reading an octave away from the note being held is almost always a mistake of the pitch reader;
+        // an octave leap that holds is real
+        if (this.sung !== null && Math.abs(Math.abs(m - this.sung) - 12) < 0.7) { if ((this.oct += dt) < o.octMs) m += m > this.sung ? -12 : 12; }
+        else this.oct = 0;
+        this.raw = m;
+        const rms = fr.rms || 0;
+        if (this.note === null || this.re) {
           if (this.hold > 0) return ev;
-          if (this.cand && Math.abs(m - this.cand.m) < 0.6) { this.cand.n++; this.cand.ms += dt; this.cand.m += (m - this.cand.m) * 0.4; this.cand.rms = Math.max(this.cand.rms, fr.rms); this.cand.sure = this.cand.sure && fr.conf >= o.sureConf; }
-          else this.cand = { m, n: 1, ms: dt, rms: fr.rms, t: fr.t, sure: fr.conf >= o.sureConf };
-          // clear and steady: play now. Otherwise listen a little longer.
-          if ((this.cand.sure && this.cand.n >= 2) || this.cand.ms >= o.onMs) {
-            const p = VL.snap(this.cand.m, o.allowed);
-            this.sung = p; this.note = p + 12 * o.octave; this.since = 0; this.hist = [this.cand.m];
-            ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(this.cand.rms), t: this.cand.t }); this.cand = null;
+          const c = this.cand;
+          if (c && Math.abs(m - c.m) < 0.6) { c.n++; c.ms += dt; c.m += (m - c.m) * 0.35; c.rms = Math.max(c.rms, rms); c.sure = c.sure && fr.conf >= o.sureConf; c.xs.push(m); if (c.xs.length > 4) c.xs.shift(); }
+          else this.cand = { m, n: 1, ms: dt, rms, t: fr.t, sure: fr.conf >= o.sureConf, xs: [m] };
+          const k = this.cand;
+          // clear and steady: play now. Otherwise listen a little longer. A voice still sliding into the note waits.
+          if ((k.sure && k.n >= 3) || k.ms >= o.onMs) {
+            let lo = Infinity, hi = -Infinity; for (const x of k.xs) { if (x < lo) lo = x; if (x > hi) hi = x; }
+            if (hi - lo <= o.spread || k.ms >= 3 * o.onMs) this.start(ev, k.xs[k.xs.length - 1] * 0.6 + k.m * 0.4, k.rms, this.note === null ? k.t : fr.t, fr.conf);
           }
           return ev;
         }
         this.since += dt;
-        // stay on a note until the voice is clearly past the middle between two notes, on one new note, for a while
-        const away = Math.abs(med - this.sung) > 0.5 + o.margin && sung !== this.sung;
-        // vibrato and wobble make single readings fall back now and then: they slow the change down instead of cancelling it
-        if (!away) { if (this.next && (this.next.ms -= 2 * dt) <= 0) this.next = null; return ev; }
-        if (this.next && this.next.p === sung) this.next.ms += dt;
-        else if (this.next && Math.abs(sung - this.next.p) === 1 && this.next.ms > 2 * dt) this.next.ms -= dt;
-        else this.next = { p: sung, ms: dt };
-        const need = o.changeMs * (Math.abs(sung - this.sung) === 12 ? 2 : 1);
-        if (this.next.ms >= need && this.since >= o.minNote) {
-          const p = sung + 12 * o.octave;
-          ev.push({ type: "off", p: this.note, t: fr.t }, { type: "on", p, v: VL.melodyVelocity(fr.rms), t: fr.t, legato: true });
-          this.note = p; this.sung = sung; this.next = null; this.since = 0;
-        }
+        if (this.hold > 0) { this.recent = []; return ev; } // a drum hit's sound is not a change of note
+        // a new attack inside a note: the voice dips (a consonant) and comes back
+        this.pk = Math.max(rms, this.pk * Math.pow(0.5, dt / 300));
+        if (rms < o.dip * this.pk) this.dipMin = this.dipMin === null ? rms : Math.min(this.dipMin, rms);
+        else if (this.dipMin !== null && rms > 1.7 * this.dipMin && rms > 0.62 * this.pk && this.since >= o.minNote * 0.6) { this.dipMin = null; this.re = true; this.cand = { m, n: 1, ms: dt, rms, t: fr.t, sure: fr.conf >= o.sureConf, xs: [m] }; return ev; }
+        else if (rms > 0.7 * this.pk) this.dipMin = null;
+        // the last few readings: when they are all clear, that's enough to trust them; less clear ones (an echo, the
+        // voice in the middle of a slide) have to agree for twice as long
+        const K = Math.max(2, Math.round(o.settleMs / dt) + 1);
+        this.recent.push([m, fr.conf]); if (this.recent.length > 2 * K) this.recent.shift();
+        if (this.recent.length < K || this.since < o.minNote) return ev;
+        const win = (n) => { const xs = this.recent.slice(-n); let lo = Infinity, hi = -Infinity, c = 1; for (const [x, q] of xs) { if (x < lo) lo = x; if (x > hi) hi = x; if (q < c) c = q; } return { ok: hi - lo <= o.spread, c, xs }; };
+        let w = win(K);
+        if (!w.ok) return ev; // still moving: a slide, or a wobble
+        if (w.c < o.sureConf - 0.02) { if (this.recent.length < 2 * K) return ev; w = win(2 * K); if (!w.ok) return ev; }
+        const ms_ = w.xs.map((x) => x[0]).sort((a, b) => a - b), med = ms_[ms_.length >> 1], p = VL.snap(med, o.allowed);
+        if (p === this.sung || Math.abs(med - this.sung) < 0.5 + o.margin) return ev;
+        // the voice has settled on another note
+        ev.push({ type: "off", p: this.note, t: fr.t });
+        this.note = p + 12 * o.octave; this.sung = p; this.since = 0; this.oct = 0; this.pk = rms; this.dipMin = null;
+        ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(rms), t: fr.t, legato: true, conf: fr.conf });
         return ev;
       }
     },

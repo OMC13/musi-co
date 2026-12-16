@@ -1,3 +1,14 @@
+## Musi-Co 0.7.4
+
+### Voice Live: faster and more accurate
+- **Fast melodies**: notes as short as about 30 ms now come through, so quick runs of 16th notes at 160 to 180 BPM are followed note by note. Before, a note had to last about 110 ms, so quick notes were skipped or arrived late. In our tests with sung-style melodies (vibrato, slides, breath), notes found went from 67% to 100%.
+- **Less delay on notes**: a new note now starts about 34 ms after you sing it instead of about 90 ms. The pitch is read with a shorter window that follows your voice, and notes are decided in the audio thread, not the page, so a busy screen no longer delays them.
+- **Repeated notes**: singing the same note twice ("da-da") plays it twice.
+- **Octave jumps**: a real jump of an octave is followed once you hold it; a short slip to the octave above (common on an "a" vowel) is ignored.
+- **Drums sooner**: a clear kick or snare plays as soon as it is sure, before the response time is up (about 6 ms instead of 12 or 20). Sounds that start alike, such as a closed and an open hi-hat, still wait for the full response time. In Precise mode every test hit was right.
+- **Beatbox and hum together**: right after a drum, its low tail is no longer taken for a note.
+- **Stickiness** now changes how sure a new note must be and how long it must last. The middle suits most singing; raise it in an echoey room.
+
 ## Musi-Co 0.7.3
 
 ### New

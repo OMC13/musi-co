@@ -40,6 +40,8 @@ if (typeof window !== "undefined") {
     let M = VL.buildModel(VLT, trigIds(), ms);
     // takes from before 0.7.2 have no Precise measures: use Balanced until they are retrained
     if (ms === 20 && M.missing.length) M = VL.buildModel(VLT, trigIds(), 12);
+    // the shorter looks tried first, so clear sounds play sooner (only with enough takes measured at that time)
+    M.early = [6, 12].filter((e) => e < M.ms).map((e) => ({ ms: e, M: VL.buildModel(VLT, trigIds(), e) })).filter((x) => x.M.sd && !x.M.missing.length && x.M.okConf <= 0.9);
     M.key = key; M.wantMs = ms;
     vl.model = M;
     return M;
@@ -85,7 +87,8 @@ if (typeof window !== "undefined") {
       vl.padSig = []; vl.outs = [];
     }
     try { Mic.gain.connect(vl.node); } catch (e) {}
-    vl.on = true; vl.trk = new VL.Tracker(VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()));
+    // the notes are worked out in the audio thread; this is what it last said (the note playing, the pitch heard)
+    vl.on = true; vl.trk = { note: null, raw: null }; vl.node.port.postMessage({ trk: VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()), trkReset: true });
     vlMode(); syncPads();
     clearInterval(vl.padTimer); vl.padTimer = setInterval(syncPads, 1500); // samples that were still loading, sounds changed elsewhere
     if (VLS.monitor) Mic.setMonitor(true, Mic.cfg().monVol);
@@ -109,7 +112,7 @@ if (typeof window !== "undefined") {
     const M = model();
     vl.node.port.postMessage({ mode: listenMode(), sens: VLS.sens, gate: VLS.gate, ms: M.ms, training: !!vl.training, minPeak: M.minPeak,
       model: M, pitchOn: !!VLS.pitch, both: !!VLS.both, instant: !!VLS.instant });
-    if (vl.trk) Object.assign(vl.trk.o, VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()));
+    vl.node.port.postMessage({ trk: VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()) });
   }
   /* the drum samples go to the listener, which plays them the moment it hears your sound, into the pad's own channel
      (its volume, effects and mixer track still apply). Instruments and plugins are played from here instead. */
@@ -138,7 +141,8 @@ if (typeof window !== "undefined") {
   }
   function vlMsg(m) {
     if (m.type === "hit") onHit(m);
-    else if (m.type === "pitch") onPitch(m);
+    else if (m.type === "note") onNotes(m.ev);
+    else if (m.type === "pitch") for (const fr of m.frames || [m]) onPitch(fr);
   }
 
   /* ---- triggers */
@@ -155,8 +159,6 @@ if (typeof window !== "undefined") {
     if (!r) return;
     vl.hitConf = r.conf ?? 0.5;
     if (!r.hits.length) { vl.lastHit = { cls: r.cls, how: r.how, v }; return; } // a breath, a noise, or a hummed note for the melody
-    // a drum hit is not a sung note: don't let its burst start one
-    if (vl.trk && VLS.pitch) vl.trk.holdOff(70);
     vl.lastHit = { cls: r.hits.join("+"), how: r.how, v, conf: r.conf };
     const played = m.played || [];
     for (const id of r.hits) {
@@ -177,14 +179,20 @@ if (typeof window !== "undefined") {
     if (!vl.trail.length || now - vl.trail[vl.trail.length - 1].at > 8) vl.trail.push({ at: now, m: fr.f > 0 && fr.conf > 0.6 ? VL.midi(fr.f) : null, rms: fr.rms });
     while (vl.trail.length && now - vl.trail[0].at > 4000) vl.trail.shift();
     if (!vl.trk) return;
-    for (const ev of vl.trk.feed(fr)) {
-      if (ev.type === "on") noteOn(ev); else noteOff(ev);
-    }
-    if (vl.trk.note !== null && vl.trk.raw != null) {
-      const pc = ((Math.round(vl.trk.raw) % 12) + 12) % 12, dt = (fr.dt || 5) / 1000;
+    if (fr.note !== undefined) { vl.trk.note = fr.note; vl.trk.raw = fr.raw; }
+    if (fr.note != null && fr.raw != null) {
+      const pc = ((Math.round(fr.raw) % 12) + 12) % 12, dt = (fr.dt || 2.5) / 1000;
       vl.keyHist[pc] += dt; vl.learnHist[pc] += dt;
       // keep the key detection about the last minute or so
       if (vl.keyHist.reduce((a, b) => a + b, 0) > 40) for (let i = 0; i < 12; i++) vl.keyHist[i] *= 0.5;
+    }
+  }
+  /* notes from the audio thread: play them the moment they arrive */
+  function onNotes(evs) {
+    if (!vl.on || !VLS.pitch) return;
+    for (const ev of evs) {
+      if (ev.type === "on") { noteOff(); noteOn(ev); if (vl.trk) vl.trk.note = ev.p; }
+      else { noteOff(ev); if (vl.trk && vl.trk.note === ev.p) vl.trk.note = null; }
     }
   }
   function noteOn(ev) {
@@ -203,7 +211,11 @@ if (typeof window !== "undefined") {
     }
     vl.playing = [];
   }
-  function allOff() { noteOff(); if (vl.trk) vl.trk.reset(); }
+  function allOff() {
+    noteOff();
+    if (vl.trk) { vl.trk.note = null; vl.trk.raw = null; }
+    if (vl.node) vl.node.port.postMessage({ trkReset: true });
+  }
   function writeNote(n, end) {
     const q = VLS.q || 0;
     const L = Song.loopBeats(S.d); if (end < n.start) end += L;
@@ -409,7 +421,7 @@ if (typeof window !== "undefined") {
     const right = h("div", { class: "vl-card vl-expr" },
       h("div", { class: "vl-card-head" }, h("b", {}, "Voice")),
       slider("Input level", VLS.gate, (v) => { VLS.gate = v; vlSave(); vlMode(); }, "Higher hears quieter humming; lower ignores room noise. It also follows your room's own noise by itself."),
-      slider("Stickiness", VLS.steady, (v) => { VLS.steady = v; vlSave(); vlMode(); }, "Higher stays on one note through wobble and vibrato; lower follows fast runs more closely. New notes start at once either way."),
+      slider("Stickiness", VLS.steady, (v) => { VLS.steady = v; vlSave(); vlMode(); }, "Higher stays on one note through wobble, vibrato and room echo; lower follows very fast runs more closely. The middle suits most singing."),
       rings);
     const status = h("canvas", { class: "vl-status" });
     S.scopes["vl:status"] = { cv: status, draw: drawStatus };
@@ -522,8 +534,9 @@ if (typeof window !== "undefined") {
     const tr = Mic.stream?.getAudioTracks?.()[0], set = tr?.getSettings?.() || {};
     const input = typeof set.latency === "number" && set.latency > 0 ? set.latency : 0.01;
     const output = (E.ctx?.baseLatency || 0) + (E.ctx?.outputLatency || 0.01);
-    // a drum: measured for the response time, then played right there. A note: two clear readings over a short window.
-    const listenTrig = respMs() / 1000 + 0.0015 + (VLS.instant ? 0 : 0.004), listenPitch = 0.009 + 0.005;
+    // a drum: measured for the response time (a clear kick or snare can play sooner), then played right there.
+    // A note: a short pitch window, then a few steady readings (more with higher Stickiness).
+    const listenTrig = respMs() / 1000 + 0.0015 + (VLS.instant ? 0 : 0.004), listenPitch = 0.006 + 0.0075 * (1 + VLS.steady);
     const listen = VLS.pitch && !VLS.trig ? listenPitch : VLS.trig && !VLS.pitch ? listenTrig : Math.max(listenTrig, listenPitch);
     const chId = VLS.pitch ? melodyCh() : null, vst = chId && Song.channel(S.d, chId)?.type === "vst" ? 0.02 : 0;
     return { input, output, listen, vst, ms: Math.round((input + output + listen + vst) * 1000) };
@@ -536,7 +549,7 @@ if (typeof window !== "undefined") {
         h("li", {}, "Use wired headphones. Bluetooth headphones alone add 150 ms or more."),
         h("li", {}, "Plug the mic and the headphones into the same audio interface, with its newest driver. A USB interface is usually much faster than the computer's built-in sound."),
         h("li", {}, "In Settings › Audio, keep Latency on Lowest. In Windows sound settings, turn off audio enhancements for the mic and the speakers, and set both to 48 kHz."),
-        h("li", {}, "For drums, keep Instant play on (Triggers page) and use samples: they play straight from the listener. Response Fast (6 ms) is quickest; train a few more takes with it."),
+        h("li", {}, "For drums, keep Instant play on (Triggers page) and use samples: they play straight from the listener. A clear kick or snare plays before the response time is up; Response Fast (6 ms) is quickest, so train a few more takes with it."),
         h("li", {}, "Notes start as soon as your pitch is clear. Built-in instruments and samples answer fastest; VST plugins go through a separate engine that adds a little delay."),
         h("li", {}, "Turn off Hear my mic if you hear yourself twice.")));
     choose(`Delay ≈ ${d.ms} ms`, body, [{ label: "OK", value: 1, cls: "primary" }]);

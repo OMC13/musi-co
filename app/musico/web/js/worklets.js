@@ -102,17 +102,20 @@ registerProcessor("tap", TapProcessor);
    - beatbox hits: measures each hit 6, 12 or 20 ms after it starts (energy over 13 bands, the shape of the sound,
      how it starts and fades, how tonal it is), decides which of your sounds it is (vlcore.js, loaded into this thread
      first) and plays that pad's sample right here, in the same moment, so nothing waits for the page,
-   - the sung or hummed pitch every 2.5 ms (YIN, de Cheveigné & Kawahara 2002).
+   - the sung or hummed pitch every 2.5 ms (YIN, de Cheveigné & Kawahara 2002), turned into notes right here (VL.Tracker),
+     so a note change reaches the page as one small message the moment it happens.
    Both ignore the room: they follow the background noise and only react to what stands out from it.
    The page draws, records, and plays anything that isn't a sample (instruments, plugins). */
 const VL_EDGES = [40, 90, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 14000, 20000];
 const VL_PADS = 8;
+const OCT_FIX = true, OCT_MIN = 0.03, OCT_RATIO = 0.6;
 class VoiceLiveProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.mode = "off"; this.sens = 0.5; this.gate = 0.5; this.ms = 12; this.training = false; this.minPeak = 0;
     this.model = null; this.pitchOn = false; this.both = true; this.instant = true;
     this.pads = new Array(VL_PADS).fill(null); this.voices = [];
+    this.trk = null; this.pf = []; // the melody tracker, and pitch readings waiting to be sent to the page for drawing
     const sr = sampleRate;
     // beatbox
     this.ring = new Float32Array(16384); this.total = 0;
@@ -126,7 +129,7 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
     this.dw = Math.round(this.dsr * 0.018); this.tauMax = Math.round(this.dsr / 65); this.dring = new Float32Array(2048); this.dn = 0; this.dc = 0;
     this.hop = Math.round(this.dsr * 0.0025); this.hopMs = (this.hop / this.dsr) * 1000; this.since = 0;
     this.d = new Float32Array(this.tauMax + 2); this.frame = new Float32Array(this.dw + this.tauMax + 2);
-    this.pnoise = 0.001;
+    this.pnoise = 0.001; this.lastTau = 0; this.wPer = 2; this.dwMin = Math.round(this.dsr * 0.006); this.dw0 = Math.round(this.dsr * 0.012);
     this.port.onmessage = (e) => {
       const m = e.data || {};
       if (m.mode) this.mode = m.mode;
@@ -142,6 +145,8 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (m.pad) this.pads[m.pad.i] = m.pad.L ? m.pad : null; // { i, id, L, R, rate, gain, sens, cut, off }
       if (m.clearPads) { this.pads.fill(null); this.voices = []; }
       if (m.play) this.play(m.play.i, m.play.v, 0);
+      if (m.trk) { if (this.trk) Object.assign(this.trk.o, m.trk); else this.trk = new VL.Tracker(m.trk); }
+      if (m.trkReset && this.trk) this.trk.reset();
     };
   }
   static lowpass(fc) { // biquad, Butterworth
@@ -279,7 +284,25 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (!this.armed) { this.hitPeak = Math.max(this.hitPeak, this.fast); if (this.fast < 0.55 * this.hitPeak || n - this.last > 0.6 * sr) this.armed = true; }
       if (this.armed && !this.pending && n > 0.08 * sr && n - this.last > refr && this.fast > floor && this.fast > ratio * (this.slow + 1e-4)) {
         this.armed = false; this.last = n; this.hitPeak = this.fast;
-        this.pending = { o: n, t: currentTime + i / sr, after };
+        this.pending = { o: n, t: currentTime + i / sr, after, stage: 0 };
+      }
+      // a clear sound (a kick, a snare) is often certain after a few ms: play it then, and leave the longer look for
+      // sounds that start alike (a hat and an open hat)
+      const early = this.model?.early;
+      if (this.pending && !this.training && early && this.pending.stage < early.length) {
+        const p = this.pending, st = early[p.stage], aft = Math.round((st.ms / 1000) * sr);
+        if (aft < p.after && n - p.o >= aft) {
+          p.stage++;
+          const f = this.features(p.o, aft), r = VL.decideEarly(f, st.M, { pitch: this.pitchOn, both: this.both });
+          if (r) {
+            this.pending = null;
+            if (this.trk && this.mode === "both") this.trk.holdOff(70);
+            const played = [];
+            if (this.instant) for (const id of r.hits) { const k = this.model.ids.indexOf(id); if (k >= 0 && this.pads[k]) { this.play(k, VL.velocity(f.peak), i); played.push(id); } }
+            this.port.postMessage({ type: "hit", t: p.t, f, r, played, at: currentTime, early: st.ms });
+            continue;
+          }
+        } else if (aft >= p.after) p.stage = early.length;
       }
       if (this.pending && n - this.pending.o >= this.pending.after) {
         const p = this.pending;
@@ -294,6 +317,8 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
         let r = null; const played = [];
         if (this.model) {
           r = VL.decide(f, this.model, { pitch: this.pitchOn, both: this.both });
+          // a drum hit is not a sung note: don't let its burst start one
+          if (r.hits.length && this.trk && this.mode === "both") this.trk.holdOff(70);
           if (this.instant) for (const id of r.hits) {
             const k = this.model.ids.indexOf(id);
             if (k >= 0 && this.pads[k]) { this.play(k, VL.velocity(f.peak), i); played.push(id); }
@@ -315,7 +340,9 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
     }
   }
   yin(t) {
-    const W = this.dw, T = this.tauMax, F = this.frame, dr = this.dring, DL = dr.length, start = this.dn - (W + T), dt = this.hopMs;
+    // the window follows the voice: about two periods of the last note heard (6 to 18 ms), so a new note shows sooner
+    const lt = this.lastTau, W = lt ? Math.max(this.dwMin, Math.min(this.dw, Math.round(lt * this.wPer))) : this.dw0;
+    const T = this.tauMax, F = this.frame, dr = this.dring, DL = dr.length, start = this.dn - (W + T), dt = this.hopMs;
     for (let i = 0; i < W + T; i++) F[i] = dr[(start + i) % DL];
     // loudness of the newest part only, so a note is heard the moment it starts
     let e = 0; for (let i = T; i < W + T; i++) e += F[i] * F[i];
@@ -323,8 +350,8 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
     // noise gate: a fixed level from the slider, and always clearly above the room's own noise
     const gate = Math.max(0.03 * Math.pow(0.06, this.gate), this.pnoise * (5 - 2.5 * this.gate));
     if (rms < gate) {
-      this.pnoise += (rms - this.pnoise) * (rms < this.pnoise ? 0.1 : 0.002);
-      this.port.postMessage({ type: "pitch", t, f: 0, conf: 0, rms, gate, dt }); return;
+      this.pnoise += (rms - this.pnoise) * (rms < this.pnoise ? 0.1 : 0.002); this.lastTau = 0;
+      this.reading({ t, f: 0, conf: 0, rms, gate, dt }); return;
     }
     // compare the newest W samples with the ones before them (looking back), so the reading is about now
     const d = this.d; d[0] = 1; let run = 0, best = -1, bv = 1;
@@ -337,10 +364,28 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (d[tau] < 0.12) { while (tau + 1 < T && d[tau + 1] < d[tau]) tau++; best = tau; bv = d[tau]; break; }
       if (d[tau] < bv) { bv = d[tau]; best = tau; }
     }
-    if (best < 1 || bv > 0.3) { this.port.postMessage({ type: "pitch", t, f: 0, conf: 1 - bv, rms, gate, dt }); return; }
+    if (best < 1 || bv > 0.3) { this.lastTau = 0; this.reading({ t, f: 0, conf: 1 - bv, rms, gate, dt }); return; }
+    // an octave too high: a strong second harmonic (a vowel like "a" on some notes) can dip almost as low at half the
+    // period. If twice the period fits clearly better, that is the note.
+    if (OCT_FIX && best * 2 + 1 < T && bv > OCT_MIN) {
+      let b2 = best * 2; for (const k of [b2 - 1, b2 + 1]) if (d[k] < d[b2]) b2 = k;
+      if (d[b2] < bv * OCT_RATIO) { best = b2; bv = d[b2]; }
+    }
     const a = d[best - 1], b = d[best], cc = d[best + 1] ?? b, den = a - 2 * b + cc;
     const tau = best + (den ? (0.5 * (a - cc)) / den : 0);
-    this.port.postMessage({ type: "pitch", t, f: this.dsr / tau, conf: 1 - bv, rms, gate, dt });
+    this.lastTau = tau;
+    this.reading({ t, f: this.dsr / tau, conf: 1 - bv, rms, gate, dt });
+  }
+  /* one pitch reading: notes on and off go to the page at once; the readings themselves (for the wheel and the key)
+     go in small batches, so the page isn't flooded 400 times a second */
+  reading(fr) {
+    if (this.trk) {
+      const ev = this.trk.feed(fr);
+      if (ev.length) this.port.postMessage({ type: "note", ev });
+      fr.raw = this.trk.raw; fr.note = this.trk.note;
+    }
+    this.pf.push(fr);
+    if (this.pf.length >= 6) { this.port.postMessage({ type: "pitch", frames: this.pf }); this.pf = []; }
   }
   process(inputs, outputs) {
     const inp = inputs[0];
