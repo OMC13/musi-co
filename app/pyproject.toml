@@ -10,6 +10,7 @@ dependencies = [
     "uvicorn>=0.30",
     "python-multipart>=0.0.9",
     "httpx>=0.27",
+    "websockets>=13",  # live sound and notes to and from the plugin processes (and uvicorn's WebSockets)
     "pywebview>=5.3; sys_platform == 'win32'",
 ]
 
@@ -23,6 +24,7 @@ full = [
     "matchering>=2.0.6",
     "huggingface_hub>=0.25",
     "mcp>=1.2",
+    "websockets>=13",
 ]
 
 [project.scripts]

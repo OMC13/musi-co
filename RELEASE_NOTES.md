@@ -1,5 +1,10 @@
 ## Musi-Co 0.7.4
 
+### VST plugins: inside Musi-Co, played by the piano roll
+- **The plugin's own window opens inside Musi-Co**: open a VST channel (or a VST effect) and its real interface shows in the channel window, like in FL Studio, not in a separate Python window. **Float** lets it float on its own above Musi-Co (with the Musi-Co icon, no extra taskbar button), **Put it back inside** docks it again. **Parameters** still shows every control as a knob.
+- **The piano roll, the playlist and the keyboard play the plugin live**: notes are sent to the plugin timed to the sample, and its sound goes through the channel's mixer track, effects and meters like the built-in instruments. Before, the piano roll used an offline render that ignored what you changed in the plugin's window until you closed it.
+- **What you change in the plugin's window is kept as you go**, checked every 1.5 seconds, and saved with the song.
+
 ### Voice Live: faster and more accurate
 - **Fast melodies**: notes as short as about 30 ms now come through, so quick runs of 16th notes at 160 to 180 BPM are followed note by note. Before, a note had to last about 110 ms, so quick notes were skipped or arrived late. In our tests with sung-style melodies (vibrato, slides, breath), notes found went from 67% to 100%.
 - **Less delay on notes**: a new note now starts about 34 ms after you sing it instead of about 90 ms. The pitch is read with a shorter window that follows your voice, and notes are decided in the audio thread, not the page, so a busy screen no longer delays them.
@@ -17,6 +22,13 @@
 ### Better
 - **Downloads that don't get stuck**: model downloads run on their own, show speed and time left, notice when nothing has arrived for two minutes and start again, and try up to six times on a dropped connection or a busy server. **Stop** keeps what arrived, and Download goes on where it stopped.
 - **Errors from online services in plain words**, without links: deAPI's free $5 needs a verified card, ElevenLabs music needs a paid plan (voices work on the free one), an ElevenLabs key missing a permission says which to turn on, a refused key, a free limit with when to try again, and a FLORA plan without API access. Each says you can pick another service or this computer.
+- **Each plugin is loaded once**, in its own process, instead of up to three times (live, parameters and render). That process plays, shows the window, renders for export and processes frozen effects.
+- **An idle plugin uses no CPU**: after 2 seconds of silence with no notes, Musi-Co stops running it until the next note.
+- If a plugin crashes, only its process ends; Musi-Co starts it again and plays from a render in the meantime.
+
+### Fixed
+- **VST channels made no sound from the keyboard**: the engine had no WebSocket library, so notes never reached the plugin. Musi-Co now installs it (on start it offers to update the audio components once).
+- **Every VST opened the same generic window**: each one now shows its own interface.
 
 ## Musi-Co 0.7.3
 

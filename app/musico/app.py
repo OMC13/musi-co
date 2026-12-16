@@ -52,7 +52,7 @@ def set_window_icon(win):
         except Exception:
             hwnd = ctypes.windll.user32.FindWindowW(None, "Musi-Co")
         if not hwnd:
-            return
+            return 0
         u = ctypes.windll.user32
         u.LoadImageW.restype = ctypes.c_void_p
         u.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
@@ -60,8 +60,10 @@ def set_window_icon(win):
         small = u.LoadImageW(None, str(ICON), 1, 16, 16, 0x10)
         u.SendMessageW(ctypes.c_void_p(hwnd), 0x80, ctypes.c_void_p(1), ctypes.c_void_p(big))
         u.SendMessageW(ctypes.c_void_p(hwnd), 0x80, ctypes.c_void_p(0), ctypes.c_void_p(small))
+        return hwnd
     except Exception as e:
         print("icon:", e)
+    return 0
 
 
 def song_file_arg() -> str | None:
@@ -126,7 +128,9 @@ def main():
         def on_shown():
             print("window shown", flush=True)
             shown.append(1)
-            set_window_icon(win)
+            hwnd = set_window_icon(win)
+            if hwnd:
+                srv.S.hwnd = hwnd  # plugin windows open inside this window
         win.events.shown += on_shown
 
         from . import server as srv

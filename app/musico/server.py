@@ -19,7 +19,7 @@ import subprocess
 from . import __version__, jobs, project as P, songfile
 from .paths import DOWNLOADS, INSTALL_DIR, LOOPER, PLUGINS, SR, WEB_DIR, find_uv, load_settings, update_settings
 
-AUDIO_MODULES = ("numpy", "pedalboard", "soundfile", "sounddevice", "pyloudnorm", "matchering", "huggingface_hub", "mcp")
+AUDIO_MODULES = ("numpy", "pedalboard", "soundfile", "sounddevice", "pyloudnorm", "matchering", "huggingface_hub", "mcp", "websockets")
 
 
 class _Lazy:
@@ -42,7 +42,19 @@ ai, packs, plugins, vst, _rec, _asio = _Lazy("ai"), _Lazy("packs"), _Lazy("plugi
 def live():
     lv = vst.live
     lv.on_state = _state_saved
+    lv.parent = main_hwnd()
     return lv
+
+
+def main_hwnd() -> int:
+    """The Musi-Co window's handle on Windows (plugin windows open inside it); 0 elsewhere."""
+    if not S.hwnd and sys.platform == "win32":
+        try:
+            import ctypes
+            S.hwnd = int(ctypes.windll.user32.FindWindowW(None, "Musi-Co") or 0)
+        except Exception:
+            pass
+    return S.hwnd or 0
 
 
 def recording() -> bool:
@@ -61,6 +73,7 @@ class S:
     renders: dict[str, dict] = {}   # render requests for the window (from MCP)
     plugin_scan = False              # the start-up plugin check is still running
     start_file: str | None = None    # a .musico file Musi-Co was opened with
+    hwnd: int = 0                    # the Musi-Co window (Windows)
 
 
 def store() -> P.Store:
@@ -694,26 +707,43 @@ def _state_saved(key, sid):
         S.store.edit(fn)
 
 
-@app.post("/api/vst/editor")
-def vst_editor(body: dict = Body(...)):
+def _open_slot(body: dict):
     key = body["key"]
     sid = body.get("state") or f"{key}.bin"
-    live().ensure(key, body["path"], body.get("plugin_name", ""), folder() / "states" / sid)
-    live().send(key, {"cmd": "editor"})
-    return ok(message="Plugin window opened. Changes are saved when you close it.")
+    return key, live().ensure(key, body["path"], body.get("plugin_name", ""), folder() / "states" / sid)
+
+
+@app.post("/api/vst/editor")
+def vst_editor(body: dict = Body(...)):
+    """Show the plugin's own window: inside the Musi-Co window (do=open/embed), floating above it (do=float), or close it."""
+    key, _ = _open_slot(body)
+    live().send(key, {"cmd": "editor", "do": body.get("do", "open")})
+    return ok(**live().info(key))
 
 
 @app.post("/api/vst/live/open")
 def vst_live_open(body: dict = Body(...)):
-    key = body["key"]
-    sid = body.get("state") or f"{key}.bin"
-    live().ensure(key, body["path"], body.get("plugin_name", ""), folder() / "states" / sid)
+    """Load the plugin in its own process (once) and tell the page how to reach it for sound and notes."""
+    key, _ = _open_slot(body)
+    return ok(**live().info(key))
+
+
+@app.post("/api/vst/note")
+def vst_note(body: dict = Body(...)):
+    """A key press when the page can't stream the plugin: the plugin process plays it on the sound card."""
+    live().send(body["key"], {"cmd": "on" if body.get("type") == "on" else "off", "p": int(body.get("p", 60)), "v": int(body.get("v", 100))})
     return ok()
 
 
 @app.post("/api/vst/live/stop")
 def vst_live_stop(body: dict = Body(default={})):
-    live().stop(body.get("key"))
+    key = body.get("key")
+    if key or not body.get("keep"):
+        live().stop(key)
+    else:
+        for k in live().keys():
+            if k not in set(body.get("keep") or []):
+                live().stop(k)
     return ok()
 
 

@@ -1231,7 +1231,7 @@ function openChannel(id) {
   selectChannel(id);
   if (ch.type === "audio") { toast(`${ch.name} is an audio clip. Edit it in the playlist; its level is on mixer track ${ch.insert}.`); return; }
   WM.open("ch:" + id, { icon: (() => { const c = Song.channel(S.d, id); return c?.type === "vst" ? "plug" : INSTRUMENTS[c?.type === "sampler" ? "sampler" : c?.synth]?.glyph || "note"; })(), title: () => { const c = Song.channel(S.d, id); return c ? `${c.name} · ${c.type === "vst" ? "VST3" : INSTRUMENTS[c.type === "sampler" ? "sampler" : c.synth]?.label}` : ""; },
-    x: 280, y: 60, w: 760, h: INSTRUMENTS[ch.synth]?.skin ? 600 : 540, color: ch.color, render: (b) => renderChannel(b, id), onClose: () => { if (S.scopes) { delete S.scopes["ch:" + id]; delete S.scopes["viz:" + id]; } } });
+    x: 280, y: 60, w: 760, h: INSTRUMENTS[ch.synth]?.skin ? 600 : 540, color: ch.color, render: (b) => renderChannel(b, id), onClose: () => { if (S.scopes) { delete S.scopes["ch:" + id]; delete S.scopes["viz:" + id]; } if (ch.type === "vst") VstLink.editor(id, "close"); } });
 }
 function renderChannel(body, id) {
   const d = S.d, ch = Song.channel(d, id);
@@ -1250,7 +1250,7 @@ function renderChannel(body, id) {
   body.append(head);
   const scope = h("canvas", { class: "scope", "data-hint": "Oscilloscope and spectrum of this channel" });
   (S.scopes = S.scopes || {})["ch:" + id] = { cv: scope, an: () => E.G.chans[id]?.an, color: ch.color };
-  if (ch.type === "vst") { body.append(scope); renderVstPanel(body, ch, id); body.append(pianoKeys(id)); return; }
+  if (ch.type === "vst") { renderVstSlot(body, ch, id, null); body.append(pianoKeys(id)); return; }
   const cls = INSTRUMENTS[type].cls;
   const presets = Object.keys(cls.PRESETS);
   const user = userPresets(type);
@@ -1393,15 +1393,37 @@ function pianoKeys(chId, lo = 48, hi = 84, fns) {
 function markKeys() { for (const k of $$(".pkeys [data-p]")) k.classList.toggle("down", !!S.pressed?.has(+k.dataset.p)); }
 
 /* ---- VST channel / VST effect panels */
-function renderVstPanel(body, item, key, isFx) {
-  const bar = h("div", { class: "presetbar" },
-    h("b", {}, item.name || item.path.split(/[\\/]/).pop()),
-    h("span", { class: "muted ell" }, item.path),
+/* The plugin's own window, shown inside this Musi-Co window (like FL Studio), with its parameters as a second tab. */
+function renderVstSlot(body, item, key, isFx) {
+  S.vstTab = S.vstTab || {};
+  const tab = S.vstTab[key] || "plugin";
+  const l = tab === "plugin" ? VstLink.openFor(item, key, !isFx) : VstLink.ensure(item, key, !isFx);
+  const ed = l ? l.editor : { state: "closed" };
+  const set = (t) => { S.vstTab[key] = t; if (t === "params" && ed.state === "embedded") VstLink.editor(key, "close"); WM.render(isFx ? `fx:${isFx.insert}:${key}` : "ch:" + key); };
+  const tabs = h("div", { class: "vsttabs" },
+    h("button", { class: "btn" + (tab === "plugin" ? " on" : ""), "data-hint": "The plugin's own controls", onclick: () => set("plugin") }, "Plugin"),
+    h("button", { class: "btn" + (tab === "params" ? " on" : ""), "data-hint": "Every parameter as a knob", onclick: () => set("params") }, "Parameters"),
+    h("span", { class: "muted ell" }, item.name || item.path.split(/[\\/]/).pop()),
     h("div", { class: "spacer" }),
-    h("button", { class: "btn primary", "data-hint": "Open the plugin's own window. Close it to save your changes.", onclick: () => api("POST", "/api/vst/editor", { key, path: item.path, plugin_name: item.plugin_name, state: item.state }).then((r) => toast(r.message)).catch((e) => toast(e.message, true)) }, "Show plugin window"));
+    tab === "plugin" && ed.state === "floating" ? h("button", { class: "btn", "data-hint": "Show the plugin inside this window again", onclick: () => VstLink.editor(key, "embed") }, "Put it back inside") : null,
+    tab === "plugin" && ed.state === "embedded" ? h("button", { class: "btn", "data-hint": "Let the plugin's window float on its own above Musi-Co", onclick: () => VstLink.editor(key, "float") }, "Float") : null);
+  body.append(tabs);
+  if (tab === "params") { renderVstPanel(body, item, key, isFx); return; }
+  const dpr = window.devicePixelRatio || 1;
+  const view = h("div", { class: "vstview" + (ed.state === "embedded" ? " live" : ""), "data-vst": key,
+    style: ed.state === "embedded" && ed.w ? { width: Math.ceil(ed.w / dpr) + "px", height: Math.ceil(ed.h / dpr) + "px" } : {} });
+  let msg = "Opening the plugin…";
+  if (!l || l.dead) msg = (l && l.error) || "The plugin could not be started. Check it in Settings › Plugins.";
+  else if (ed.state === "embedded") msg = "Another window covers the plugin. Click here to bring it to the front.";
+  else if (ed.state === "floating") msg = "The plugin's window floats above Musi-Co.";
+  view.append(h("div", { class: "vsthint" }, msg));
+  if (!l || l.dead) view.append(h("button", { class: "btn", style: { marginLeft: "8px" }, onclick: () => { VstLink.failed = {}; VstLink.crashes = {}; if (l) VstLink.drop(key, false); WM.render(isFx ? `fx:${isFx.insert}:${key}` : "ch:" + key); } }, "Try again"));
+  body.append(view);
+}
+function renderVstPanel(body, item, key, isFx) {
   const search = h("input", { type: "search", placeholder: "Filter parameters…", class: "psearch", "aria-label": "Filter parameters" });
   const grid = h("div", { class: "vstgrid" }, h("p", { class: "muted" }, "Loading parameters…"));
-  body.append(bar, h("div", { class: "row" }, search, h("small", { class: "muted" }, isFx ? "" : "Play with the computer keyboard (Ctrl+T) or the keys below. The sound plays through the engine.")), grid);
+  body.append(h("div", { class: "row" }, search, h("small", { class: "muted" }, isFx ? "" : "Play with the computer keyboard (Ctrl+T) or the keys below.")), grid);
   let all = [];
   const show = () => {
     grid.innerHTML = "";
@@ -1430,7 +1452,7 @@ function openFx(insert, fxId) {
   if (!f) return;
   const wid = `fx:${insert}:${fxId}`;
   WM.open(wid, { icon: f.type === "vst" ? "plug" : (FX_INFO[f.type] || [0, "knob"])[1], title: () => { const x = S.d.mixer[insert]?.fx.find((y) => y.id === fxId); return x ? `${x.type === "vst" ? x.name : EFFECTS[x.type].label} · ${insert === 0 ? "Master" : "Insert " + insert}` : ""; },
-    x: 360, y: 120, w: 560, h: f.type === "vst" ? 460 : 380, color: "#C98BFF", render: (b) => renderFx(b, insert, fxId), onClose: () => { if (S.scopes) delete S.scopes[wid]; } });
+    x: 360, y: 120, w: 560, h: f.type === "vst" ? 460 : 380, color: "#C98BFF", render: (b) => renderFx(b, insert, fxId), onClose: () => { if (S.scopes) delete S.scopes[wid]; if (f.type === "vst") VstLink.editor(fxId, "close"); } });
 }
 function renderFx(body, insert, fxId) {
   const wid = `fx:${insert}:${fxId}`;
@@ -1441,7 +1463,7 @@ function renderFx(body, insert, fxId) {
   body.append(h("div", { class: "presetbar" }, led(f.enabled !== false, () => edit((d) => { const x = d.mixer[insert].fx.find((y) => y.id === fxId); x.enabled = x.enabled === false; }), "Enable / bypass"),
     h("b", {}, f.type === "vst" ? f.name : EFFECTS[f.type].label), h("span", { class: "muted" }, f.type === "vst" ? "VST3 effect" : EFFECTS[f.type].about), h("div", { class: "spacer" }),
     h("button", { class: "btn", onclick: () => removeFx(insert, fxId) }, "Remove")));
-  if (f.type === "vst") { renderVstPanel(body, f, fxId, { insert }); return; }
+  if (f.type === "vst") { renderVstSlot(body, f, fxId, { insert }); return; }
   const viz = h("canvas", { class: "fxviz" });
   (S.scopes = S.scopes || {})[wid] = { cv: viz, an: () => E.G.ins[insert]?.an, fx: () => E.G.fxObj(insert, fxId), type: f.type, color: "#C98BFF" };
   body.append(viz);
