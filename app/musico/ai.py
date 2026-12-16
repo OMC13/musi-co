@@ -1,6 +1,10 @@
 """AI side of Musi-Co: mix assistant, mastering, the ACE-Step engine and the Hugging Face model hub."""
+import atexit
+import fnmatch
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,7 +18,7 @@ import numpy as np
 import pyloudnorm as pyln
 
 from .jobs import Cancelled
-from .paths import DOWNLOADS, ENGINES, LOGS, MODELS, SR, find_uv, load_settings
+from .paths import DATA, DOWNLOADS, ENGINES, LOGS, MODELS, SR, find_uv, load_settings
 
 meter = pyln.Meter(SR)
 
@@ -412,12 +416,153 @@ def _fmt_eta(s: float) -> str:
     return f"about {int(s // 60) + 1} min left" if s >= 60 else "less than a minute left"
 
 
-def _download_models(job, lo: float, hi: float):
+# ================================================================ downloads
+# A download runs as its own process (musico/hf_fetch.py), so Stop ends it at once and a try that stops moving
+# is closed and started again. Hugging Face keeps what already arrived, so each try goes on where the last stopped.
+HF_FETCH_LOG = LOGS / "downloads.log"
+FETCH_STALL = 120      # seconds without a new byte on disk before a try is closed and started again
+FETCH_TRIES = 6
+FETCH_WAIT = 10        # seconds before the 2nd try; it grows with each try, up to a minute
+_fetching: dict[str, subprocess.Popen] = {}   # repo -> its download process
+
+
+def _python_cli() -> str:
+    return sys.executable.replace("pythonw.exe", "python.exe")
+
+
+def _fetch_env() -> dict:
+    env = dict(os.environ)
+    root = str(Path(__file__).resolve().parent.parent)
+    env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env.update({"PYTHONUNBUFFERED": "1", "HF_HUB_DISABLE_PROGRESS_BARS": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+                "HF_HUB_DOWNLOAD_TIMEOUT": "60", "HF_HUB_ETAG_TIMEOUT": "30",
+                # no hidden multi-GB chunk cache next to the model: the model folder is the only copy
+                "HF_XET_CHUNK_CACHE_SIZE_BYTES": "0"})
+    return env
+
+
+def _end(p: subprocess.Popen):
+    _kill_tree(p.pid)
+    try:
+        p.wait(10)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+
+
+@atexit.register
+def _stop_downloads():
+    for p in list(_fetching.values()):
+        _end(p)
+
+
+def _tail_file(path: Path, chars: int = 800) -> str:
+    try:
+        return path.read_text("utf-8", errors="ignore")[-chars:]
+    except Exception:
+        return ""
+
+
+def _fetch_error(err: str) -> tuple[str, bool]:
+    """Plain words for a failed try, and whether another try can help."""
+    e = (err or "").lower()
+    if "no space left" in e or "errno 28" in e or "enospc" in e or "disk full" in e:
+        return "the disk is full.", False
+    if "repositorynotfound" in e or ("404" in e and "not found" in e):
+        return "this model was not found on Hugging Face (the name may be wrong, or the model is private).", False
+    if "gatedrepo" in e or " 401" in e or " 403" in e or "unauthorized" in e:
+        return "this model asks you to sign in and accept its terms on the Hugging Face website first.", False
+    if "429" in e or "too many requests" in e:
+        return "Hugging Face asked Musi-Co to slow down.", True
+    if "timeout" in e or "timed out" in e:
+        return "the connection timed out.", True
+    if any(w in e for w in ("connect", "getaddrinfo", "name or service", "network", "offline", "localentrynotfound",
+                            "remotedisconnected", "incompleteread", "ssl")):
+        return "the internet connection dropped or is off.", True
+    if "winerror 32" in e or "being used by another process" in e or "permission" in e:
+        return "a file was in use by another program (often an antivirus scan).", True
+    last = [l for l in (err or "").splitlines() if l.strip()]
+    return ((last[-1] if last else "it stopped without saying why")[:200].rstrip(".") + "."), True
+
+
+def _fetch(job, repo: str, dest: Path, allow, lo: float, hi: float, total: int, label: str):
+    """Download repo into dest: a real bar, Stop, and new tries on its own when it stalls or the connection drops."""
+    if repo in _fetching:
+        raise RuntimeError(f"{label[:1].upper() + label[1:]} is already downloading.")
+    job.allow_cancel()
+    dest.mkdir(parents=True, exist_ok=True)
+    HF_FETCH_LOG.parent.mkdir(parents=True, exist_ok=True)
+    DOWNLOADS.mkdir(parents=True, exist_ok=True)
+    res = DOWNLOADS / f"fetch_{repo.replace('/', '__')}.json"
+    stop_msg = f"Download of {label} stopped. What arrived is kept: press Download to go on where it stopped."
+    hist: list[tuple[float, int]] = []
+    for tries in range(1, FETCH_TRIES + 1):
+        res.unlink(missing_ok=True)
+        arg = json.dumps({"repo": repo, "dest": str(dest), "allow": allow, "result": str(res)})
+        with open(HF_FETCH_LOG, "a", encoding="utf-8") as log:
+            log.write(f"\n== {time.ctime()} {repo}, try {tries}\n")
+            log.flush()
+            p = subprocess.Popen([_python_cli(), "-m", "musico.hf_fetch", arg], env=_fetch_env(), stdout=log,
+                                 stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+        _fetching[repo] = p
+        last, moved_at, stalled = -1, time.time(), False
+        try:
+            while p.poll() is None:
+                if job.cancelled:
+                    _end(p)
+                    raise Cancelled(stop_msg)
+                size, now = _dir_size(dest), time.time()
+                if size != last:
+                    last, moved_at = size, now
+                elif now - moved_at > FETCH_STALL:
+                    stalled = True
+                    _end(p)
+                    break
+                hist.append((now, size))
+                hist = [x for x in hist if now - x[0] <= 15]
+                speed = (hist[-1][1] - hist[0][1]) / max(1e-6, hist[-1][0] - hist[0][0]) if len(hist) > 1 else 0
+                msg = f"Downloading {label}: {size / 1e9:.1f}" + (f" / {total / 1e9:.1f} GB" if total else " GB")
+                if speed > 1e5:
+                    msg += f" · {speed / 1e6:.1f} MB/s"
+                    if total:
+                        msg += " · " + _fmt_eta(max(0, total - size) / speed)
+                elif now - moved_at > 20:
+                    msg += f" · waiting for the server ({int(now - moved_at)} s)"
+                if tries > 1:
+                    msg += f" · try {tries} of {FETCH_TRIES}"
+                job.update(lo + (hi - lo) * min(1.0, size / total) * 0.99 if total else None, msg)
+                time.sleep(1)
+        finally:
+            _fetching.pop(repo, None)
+        try:
+            out = json.loads(res.read_text())
+        except Exception:
+            out = {}
+        res.unlink(missing_ok=True)
+        if out.get("done"):
+            return
+        if stalled:
+            why, again = f"nothing new arrived for {FETCH_STALL // 60} minutes.", True
+        else:
+            why, again = _fetch_error(out.get("error") or _tail_file(HF_FETCH_LOG))
+        if not again or tries == FETCH_TRIES:
+            raise RuntimeError(f"Downloading {label} failed: {why} What arrived is kept, so pressing Download again "
+                               "goes on where it stopped.")
+        wait = min(60, FETCH_WAIT * tries)
+        for left in range(wait, 0, -1):
+            if job.cancelled:
+                raise Cancelled(stop_msg)
+            job.update(None, f"Download paused: {why} Trying again in {left} s (try {tries + 1} of {FETCH_TRIES}).")
+            time.sleep(1)
+
+
+def _download_models(job, lo: float, hi: float, force: bool = False):
     _adopt_hub_copy()
-    if ace_models_ready():
+    if ace_models_ready() and not force:
         (ACE_CKPT / ".musico_done").write_text(time.ctime())
         return
-    from huggingface_hub import snapshot_download
     ACE_CKPT.mkdir(parents=True, exist_ok=True)
     job.update(lo, "Asking Hugging Face for the model size")
     try:
@@ -430,35 +575,10 @@ def _download_models(job, lo: float, hi: float):
     if need > 0 and free < need + 1e9:
         raise RuntimeError(f"Not enough disk space for the AI models: they need about {need / 1e9:.1f} GB more, "
                            f"and the drive of {ACE_DIR} has {free / 1e9:.1f} GB free.")
-    err: list[Exception] = []
-
-    def run():
-        try:
-            snapshot_download(repo_id=ACE_MAIN_REPO, local_dir=str(ACE_CKPT))
-        except Exception as e:
-            err.append(e)
-
-    th = threading.Thread(target=run, daemon=True)
-    th.start()
-    hist: list[tuple[float, int]] = []
-    while th.is_alive():
-        size = _dir_size(ACE_CKPT)
-        now = time.time()
-        hist.append((now, size))
-        hist = [x for x in hist if now - x[0] <= 15]
-        speed = (hist[-1][1] - hist[0][1]) / max(1e-6, hist[-1][0] - hist[0][0]) if len(hist) > 1 else 0
-        frac = min(1.0, size / total) if total else 0.0
-        msg = f"Downloading the AI models (once): {size / 1e9:.1f}" + (f" / {total / 1e9:.1f} GB" if total else " GB")
-        if speed > 1e5:
-            msg += f" · {speed / 1e6:.1f} MB/s"
-            if total:
-                msg += " · " + _fmt_eta(max(0, total - size) / speed)
-        job.update(lo + (hi - lo) * frac * 0.99, msg)
-        th.join(1.0)
-    if err:
-        raise RuntimeError(f"Downloading the AI models failed: {err[0]}. Press the button again: the download goes on where it stopped.")
+    _fetch(job, ACE_MAIN_REPO, ACE_CKPT, None, lo, hi, total, "the AI models (once)")
     if not ace_models_ready():
-        raise RuntimeError("The AI models downloaded, but some parts are missing. Press Download again to finish them.")
+        raise RuntimeError("The AI models downloaded, but some parts are missing. Press Download again to finish them, "
+                           "or Check in the Model hub to find the broken files.")
     (ACE_CKPT / ".musico_done").write_text(time.ctime())
     job.update(hi, "AI models downloaded")
 
@@ -1026,79 +1146,290 @@ CURATED = [
 ]
 
 
+_REPO_RE = re.compile(r"^[A-Za-z0-9][\w.-]*/[\w.-]+$")
+
+
+def _safe_repo(repo: str) -> str:
+    repo = (repo or "").strip()
+    if not _REPO_RE.match(repo) or ".." in repo:
+        raise ValueError(f"Not a Hugging Face model name: {repo!r} (it looks like owner/model).")
+    return repo
+
+
 def model_dir(repo: str) -> Path:
     if repo == ACE_MAIN_REPO:
         return ACE_CKPT
-    return MODELS / repo.replace("/", "__")
+    return MODELS / _safe_repo(repo).replace("/", "__")
 
 
 def _dir_size(p: Path) -> int:
-    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file()) if p.exists() else 0
+    total = 0
+    if p.exists():
+        for f in p.rglob("*"):
+            try:
+                if f.is_file():
+                    total += f.stat().st_size
+            except OSError:  # a part that was just renamed or removed by the download
+                pass
+    return total
+
+
+def _partial_bytes(d: Path) -> int:
+    """Bytes of files that started downloading but did not finish (Hugging Face keeps them to go on later)."""
+    dl = d / ".cache" / "huggingface" / "download"
+    return sum(f.stat().st_size for f in dl.rglob("*.incomplete") if f.is_file()) if dl.exists() else 0
+
+
+def _curated_allow(repo: str):
+    return next((m.get("allow") for m in CURATED if m["repo"] == repo), None)
+
+
+def _downloading(repo: str) -> bool:
+    return repo in _fetching or (repo == ACE_MAIN_REPO and _ace_busy in ("models", "install"))
+
+
+def _last_check(d: Path) -> dict | None:
+    try:
+        return json.loads((d / ".musico_check.json").read_text())
+    except Exception:
+        return None
+
+
+def _entry(m: dict, d: Path) -> dict:
+    ok = ace_models_ready() if m["repo"] == ACE_MAIN_REPO else (d / ".musico_done").exists()
+    size = _dir_size(d)
+    status = "downloading" if _downloading(m["repo"]) else "installed" if ok else "partial" if size else "missing"
+    return {**m, "installed": ok, "status": status, "size_bytes": size, "partial_bytes": _partial_bytes(d),
+            "folder": str(d), "check": _last_check(d) if ok else None}
 
 
 def models_list() -> list[dict]:
     out = []
     seen = set()
     for m in CURATED:
-        d = model_dir(m["repo"])
-        ok = ace_models_ready() if m["repo"] == ACE_MAIN_REPO else (d / ".musico_done").exists()
-        out.append({**m, "installed": ok, "size_bytes": _dir_size(d) if ok else 0})
+        out.append(_entry(m, model_dir(m["repo"])))
         seen.add(m["repo"])
-    for d in MODELS.iterdir():
-        if d.is_dir() and (d / ".musico_done").exists():
+    if MODELS.exists():
+        for d in sorted(MODELS.iterdir()):
             repo = d.name.replace("__", "/")
-            if repo not in seen:
-                out.append({"repo": repo, "name": repo.split("/")[-1], "role": "Downloaded", "cat": "Other",
-                            "vram": "", "license": "", "installed": True, "size_bytes": _dir_size(d)})
+            if d.is_dir() and repo not in seen and _REPO_RE.match(repo):
+                out.append(_entry({"repo": repo, "name": repo.split("/")[-1], "role": "Downloaded", "cat": "Other",
+                                   "vram": "", "license": ""}, d))
     return out
+
+
+def _shared_cache() -> Path:
+    """Hugging Face's chunk cache. Older Musi-Co downloads filled it; other apps may use it too."""
+    home = os.environ.get("HF_HOME") or str(Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "huggingface")
+    return Path(home) / "xet"
+
+
+def models_overview() -> dict:
+    models = models_list()
+    root = DATA if DATA.exists() else Path.home()
+    venv = ACE_DIR / ".venv"
+    return {"models": models, "total_bytes": sum(m["size_bytes"] for m in models),
+            "disk_free": shutil.disk_usage(root).free,
+            "engine_bytes": _dir_size(venv) if venv.exists() else 0,
+            "folders": {"models": str(MODELS), "engine_models": str(ACE_CKPT), "engine": str(ACE_DIR)},
+            "shared_cache": {"path": str(_shared_cache()), "bytes": _dir_size(_shared_cache())},
+            "downloading": [m["repo"] for m in models if m["status"] == "downloading"]}
+
+
+def model_folder(repo: str | None = None, where: str | None = None) -> Path:
+    """The folder to open in the file explorer."""
+    if repo:
+        d = model_dir(repo)
+    else:
+        d = {"engine": ACE_DIR, "engine_models": ACE_CKPT}.get(where or "", MODELS)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def model_info(repo: str, allow=None) -> dict:
     from huggingface_hub import HfApi
     info = HfApi().model_info(repo, files_metadata=True)
-    import fnmatch
     files = [s for s in (info.siblings or []) if not allow or any(fnmatch.fnmatch(s.rfilename, a) for a in allow)]
     lic = (info.card_data or {}).get("license") if info.card_data else None
     return {"repo": repo, "size_bytes": sum((s.size or 0) for s in files), "files": len(files),
             "license": lic, "downloads": info.downloads, "pipeline": info.pipeline_tag}
 
 
+def _hub_files(repo: str, allow=None) -> list[dict]:
+    """Every file of the model on Hugging Face, with its size and (for big files) its SHA-256."""
+    from huggingface_hub import HfApi
+    info = HfApi().model_info(repo, files_metadata=True)
+    out = []
+    for s in info.siblings or []:
+        if allow and not any(fnmatch.fnmatch(s.rfilename, a) for a in allow):
+            continue
+        lfs = getattr(s, "lfs", None)
+        sha = (lfs.get("sha256") if isinstance(lfs, dict) else getattr(lfs, "sha256", None)) if lfs else None
+        out.append({"name": s.rfilename, "size": int(s.size or 0), "sha256": sha})
+    return out
+
+
 def model_download(job, repo: str, allow=None) -> dict:
     if repo == ACE_MAIN_REPO:
         ace_prepare_models(job)
         return {"repo": repo, "folder": str(ACE_CKPT)}
-    from huggingface_hub import snapshot_download
-    allow = allow or next((m.get("allow") for m in CURATED if m["repo"] == repo), None)
+    repo = _safe_repo(repo)
+    allow = allow or _curated_allow(repo)
     d = model_dir(repo)
-    d.mkdir(parents=True, exist_ok=True)
+    job.update(0.0, "Asking Hugging Face for the model size")
     try:
         total = model_info(repo, allow)["size_bytes"]
     except Exception:
         total = 0
-    err = []
-
-    def run():
-        try:
-            snapshot_download(repo_id=repo, local_dir=str(d), allow_patterns=allow)
-        except Exception as e:
-            err.append(e)
-
-    th = threading.Thread(target=run, daemon=True)
-    th.start()
-    while th.is_alive():
-        size = _dir_size(d)
-        job.update(size / total if total else 0.0, f"{size / 1e9:.2f} / {total / 1e9:.2f} GB" if total else f"{size / 1e6:.0f} MB")
-        th.join(1.0)
-    if err:
-        raise err[0]
+    free = shutil.disk_usage(MODELS if MODELS.exists() else DATA if DATA.exists() else Path.home()).free
+    if total and free < total - _dir_size(d) + 5e8:
+        raise RuntimeError(f"Not enough disk space: {repo} needs about {(total - _dir_size(d)) / 1e9:.1f} GB more, "
+                           f"and the drive has {free / 1e9:.1f} GB free.")
+    (d / ".musico_done").unlink(missing_ok=True)
+    _fetch(job, repo, d, allow, 0.0, 1.0, total, repo.split("/")[-1])
     (d / ".musico_done").write_text(time.ctime())
+    (d / ".musico_check.json").unlink(missing_ok=True)
     return {"repo": repo, "folder": str(d)}
 
 
-def model_delete(repo: str):
+def _safetensors_ok(p: Path) -> bool:
+    """A .safetensors file is whole when its header reads and its data reaches the end it promises."""
+    try:
+        with open(p, "rb") as f:
+            n = int.from_bytes(f.read(8), "little")
+            if n <= 0 or n > 200 * 2**20:
+                return False
+            head = json.loads(f.read(n))
+        end = max((v["data_offsets"][1] for k, v in head.items() if k != "__metadata__"), default=0)
+        return p.stat().st_size >= 8 + n + end
+    except Exception:
+        return False
+
+
+def _sha256(job, p: Path, done: int, total: int, label: str) -> str:
+    h = hashlib.sha256()
+    t = 0.0
+    with open(p, "rb") as f:
+        while True:
+            if job.cancelled:
+                raise Cancelled("Check stopped. Nothing was changed.")
+            ch = f.read(8 << 20)
+            if not ch:
+                break
+            h.update(ch)
+            done += len(ch)
+            if time.time() - t > 0.5:
+                t = time.time()
+                job.update(min(0.99, done / max(1, total)), f"Checking {label}: {p.name} · {done / 1e9:.1f} / {total / 1e9:.1f} GB")
+    return h.hexdigest()
+
+
+def model_verify(job, repo: str, allow=None) -> dict:
+    """Compare every file with Hugging Face (size and SHA-256). Without internet, check that weights are whole."""
+    if repo != ACE_MAIN_REPO:
+        repo = _safe_repo(repo)
+    if _downloading(repo):
+        raise RuntimeError("It is downloading now. Check it when the download is finished.")
+    job.allow_cancel()
+    allow = allow or _curated_allow(repo)
+    d = model_dir(repo)
+    label = repo.split("/")[-1]
+    if not d.exists() or not any(d.iterdir()):
+        raise RuntimeError(f"{label} is not downloaded.")
+    job.update(0.0, "Asking Hugging Face for the list of files")
+    try:
+        files = _hub_files(repo, allow)
+    except Exception:
+        files = None
+    missing, bad, checked = [], [], 0
+    if files is None:
+        mode = "offline"
+        weights = [f for f in d.rglob("*.safetensors") if ".cache" not in f.parts]
+        for i, f in enumerate(weights):
+            job.update(i / max(1, len(weights)), f"Checking {label} without internet: {f.name}")
+            if _safetensors_ok(f):
+                checked += 1
+            else:
+                bad.append(str(f.relative_to(d)).replace("\\", "/"))
+        if repo == ACE_MAIN_REPO and not ace_models_ready():
+            missing.append("one of: " + ", ".join(ACE_COMPONENTS))
+    else:
+        mode = "full"
+        total = sum(f["size"] for f in files if f["sha256"]) or 1
+        done = 0
+        for f in files:
+            p = d / f["name"]
+            if not p.is_file():
+                missing.append(f["name"])
+                continue
+            if f["size"] and p.stat().st_size != f["size"]:
+                bad.append(f["name"])
+                if f["sha256"]:
+                    done += f["size"]
+                continue
+            if f["sha256"]:
+                if _sha256(job, p, done, total, label) != f["sha256"]:
+                    bad.append(f["name"])
+                    done += f["size"]
+                    continue
+                done += f["size"]
+            checked += 1
+    r = {"when": time.strftime("%Y-%m-%d %H:%M"), "mode": mode, "ok": not missing and not bad,
+         "checked": checked, "missing": missing, "bad": bad}
+    (d / ".musico_check.json").write_text(json.dumps(r))
+    job.update(1.0, "Check finished")
+    return r
+
+
+def model_repair(job, repo: str, allow=None) -> dict:
+    """Check, remove the files that are broken, download what is missing, then check again."""
+    r = model_verify(job, repo, allow)
+    if r["ok"]:
+        return r
+    if r["mode"] == "offline":
+        raise RuntimeError("Musi-Co needs the internet to repair a model. Connect, then press Repair again.")
+    d = model_dir(repo)
     if repo == ACE_MAIN_REPO:
+        if _gen_lock.locked():
+            raise RuntimeError("A generation is running. Stop it first, then repair.")
         ace_stop()
-    shutil.rmtree(model_dir(repo), ignore_errors=True)
+    for name in r["bad"]:
+        (d / name).unlink(missing_ok=True)
+        (d / ".cache" / "huggingface" / "download" / (name + ".metadata")).unlink(missing_ok=True)
+    if repo == ACE_MAIN_REPO:
+        with _Busy("models"):
+            _download_models(job, 0.0, 0.95, force=True)
+    else:
+        model_download(job, repo, allow)
+    return model_verify(job, repo, allow)
+
+
+def model_delete(repo: str) -> dict:
+    if repo != ACE_MAIN_REPO:
+        repo = _safe_repo(repo)
+    if _downloading(repo):
+        raise RuntimeError("It is downloading now. Press Stop on the download first.")
+    if repo == ACE_MAIN_REPO:
+        if _gen_lock.locked():
+            raise RuntimeError("A generation is running. Stop it first, then delete the models.")
+        ace_stop()
+    d = model_dir(repo)
+    freed = _dir_size(d)
+    shutil.rmtree(d, ignore_errors=True)
+    if d.exists():
+        left = _dir_size(d)
+        raise RuntimeError(f"Some files could not be deleted ({left / 1e6:.0f} MB), most often because another program "
+                           "has them open. Close it, then press Delete again.")
+    return {"freed": freed}
+
+
+def clear_shared_cache() -> dict:
+    if _fetching or _ace_busy:
+        raise RuntimeError("A download is running. Wait for it to finish first.")
+    c = _shared_cache()
+    freed = _dir_size(c)
+    shutil.rmtree(c, ignore_errors=True)
+    return {"freed": freed - _dir_size(c)}
 
 
 def model_search(q: str) -> list[dict]:

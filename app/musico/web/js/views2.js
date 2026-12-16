@@ -105,7 +105,7 @@ function sourcePicker(providers) {
   const kind = S.genKind = S.genKind || "music";
   const opts = [];
   if (kind === "music") opts.push(["local", "This computer (ACE-Step, free, offline)"]);
-  for (const p of providers) if (p.kinds.includes(kind)) opts.push([p.id, `${p.name} online` + (p.has_key ? "" : " (needs your free key)")]);
+  for (const p of providers) if (p.kinds.includes(kind)) opts.push([p.id, `${p.name} online` + ((p.note || {})[kind] ? ` (${p.note[kind]})` : (p.paid_kinds || []).includes(kind) ? " (paid plan)" : p.has_key ? "" : " (needs your free key)")]);
   if (!opts.some(([v]) => v === S.genSrc)) S.genSrc = opts[0][0];
   const sel = h("select", { "aria-label": "Where to generate" }, ...opts.map(([v, l]) => h("option", { value: v, selected: v === S.genSrc }, l)));
   sel.addEventListener("change", () => { S.genSrc = sel.value; WM.render("copilot"); });
@@ -121,7 +121,7 @@ function keyCard(p) {
         try { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: inp.value }); toast("Key saved on this computer"); WM.render("copilot"); } catch (e) { toast(e.message, true); }
       } }, "Save"),
       p.has_key ? h("button", { class: "btn sm", onclick: async () => { await api("PUT", `/api/ai/cloud/${p.id}/key`, { key: "" }); toast("Key removed"); WM.render("copilot"); } }, "Remove") : null,
-      h("button", { class: "btn sm", onclick: () => api("POST", "/api/open-url", { url: p.key_url }) }, "Get a free key")),
+      h("button", { class: "btn sm", onclick: () => api("POST", "/api/open-url", { url: p.key_url }) }, p.key_label || "Get a free key")),
     h("small", { class: "muted" }, "The key stays on this computer and is sent only to " + p.name + "."));
 }
 function cloudView(p, wrap) {
@@ -132,7 +132,7 @@ function cloudView(p, wrap) {
   const g = S.gen = S.gen || { prompt: "Dark trap beat, oud melody, heavy 808, room for vocals", inst: true, lyrics: "", dur: 60, key: "", lang: "en" };
   const v = S.voiceGen = S.voiceGen || { text: "", voice: "", style: "" };
   const models = (kind === "music" ? p.music_models : p.voice_models) || [];
-  const model = h("select", { "aria-label": "Model" }, ...models.map((m) => h("option", { value: m, selected: (S.cloudModel || {})[p.id + kind] === m }, m)));
+  const model = h("select", { "aria-label": "Model" }, ...models.map((m) => h("option", { value: m, selected: (S.cloudModel || {})[p.id + kind] === m }, (p.model_names || {})[m] || m)));
   model.addEventListener("change", () => { S.cloudModel = { ...(S.cloudModel || {}), [p.id + kind]: model.value }; });
   const lang = h("select", { "aria-label": "Language" }, ...[["en", "English"], ["ar", "Arabic"], ["fr", "French"], ["es", "Spanish"], ["ja", "Japanese"], ["ko", "Korean"], ["zh", "Chinese"]].map(([x, l]) => h("option", { value: x, selected: g.lang === x }, l)));
   const send = (body, label) => trackJob(api("POST", "/api/ai/cloud/generate", { provider: p.id, kind, model: model.value, language: lang.value, start_beat: 0, ...body }), label, () => pull(true),
@@ -201,9 +201,10 @@ async function genView() {
     return wrap;
   }
   wrap.append(await diagCard(st));
+  wrap.append(h("div", { class: "row" }, h("small", { class: "muted grow" }, "Where the models are, the space they use, Check and Delete:"), h("button", { class: "btn sm", onclick: () => openSettings("models") }, "Manage models")));
   if (!st.models_ready) {
     wrap.append(h("div", { class: "card" }, h("b", {}, "Download the AI models"),
-      h("p", { class: "muted" }, "About 10 GB, once. The bar shows the size, speed and time left; if it stops, press again and it goes on where it stopped."),
+      h("p", { class: "muted" }, "About 10 GB, once. The bar shows the size, speed and time left. If the connection drops, Musi-Co tries again by itself and goes on where it stopped; Stop is in the box at the bottom right."),
       h("button", { class: "btn primary", onclick: () => { trackJob(api("POST", "/api/ai/engine/models"), "Downloading AI models", () => WM.render("copilot"), () => WM.render("copilot")); again(800); } }, "Download models")));
     return wrap;
   }
@@ -540,14 +541,53 @@ async function pluginsPane() {
   return wrap;
 }
 async function modelsPane() {
-  const models = await api("GET", "/api/models");
+  let ov;
+  try { ov = await api("GET", "/api/models/overview"); } catch (e) { return h("p", { class: "bad" }, "Could not read the models: " + e.message); }
   const wrap = h("div", { class: "col" });
+  const fmt = (b) => (b >= 1e9 ? (b / 1e9).toFixed(1) + " GB" : b >= 1e6 ? (b / 1e6).toFixed(0) + " MB" : Math.max(0, Math.round(b / 1e3)) + " KB");
+  const again = () => WM.isOpen("settings") && S.setPane === "models" && WM.render("settings");
+  const open = (body) => api("POST", "/api/models/open", body).catch((e) => toast(e.message, true));
+  const run = (path, body, label) => { trackJob(api("POST", path, body), label, again, again); setTimeout(again, 900); };
+  const del = async (m) => {
+    const extra = m.repo === "ACE-Step/Ace-Step1.5" ? " The Co-pilot can't make music on this computer until you download it again." : " You can download it again later.";
+    if (!(await confirmBox(`Delete ${m.name} (${fmt(m.size_bytes || 0)})?${extra}`))) return;
+    try { const r = await api("POST", "/api/models/delete", { repo: m.repo }); toast(`Deleted ${m.name}. Freed ${fmt(r.freed || 0)}.`); } catch (e) { toast(e.message, true); }
+    again();
+  };
+  const checkLine = (c) => {
+    if (!c) return null;
+    const how = c.mode === "offline" ? " (without internet, so only the weight files)" : "";
+    return c.ok ? h("small", { class: "ok" }, `Checked ${c.when}${how}: all ${c.checked} files are whole.`)
+      : h("small", { class: "bad sel" }, `Checked ${c.when}${how}: ` + [c.missing.length ? `${c.missing.length} missing` : "", c.bad.length ? `${c.bad.length} broken (${c.bad.slice(0, 3).join(", ")}${c.bad.length > 3 ? "…" : ""})` : ""].filter(Boolean).join(", ") + ". Repair downloads only those again.");
+  };
+  const item = (m) => {
+    const st = m.status || (m.installed ? "installed" : "missing");
+    const btn = (label, on, cls = "btn sm") => h("button", { class: cls, onclick: on }, label);
+    const dl = (label) => btn(label, () => run("/api/models/download", { repo: m.repo, allow: m.allow }, `Downloading ${m.name}`), "btn sm primary");
+    const state = { installed: h("span", { class: "ok" }, "Installed · " + fmt(m.size_bytes || 0)),
+      partial: h("span", { class: "bad" }, "Not finished · " + fmt(m.size_bytes || 0) + " so far"),
+      downloading: h("span", { class: "muted" }, "Downloading… the bar is at the bottom right") }[st] || null;
+    const acts = st === "installed" ? [btn("Open folder", () => open({ repo: m.repo })), btn("Check", () => run("/api/models/verify", { repo: m.repo, allow: m.allow }, `Checking ${m.name}`)),
+        m.check && !m.check.ok ? btn("Repair", () => run("/api/models/repair", { repo: m.repo, allow: m.allow }, `Repairing ${m.name}`), "btn sm primary") : null, btn("Delete", () => del(m))]
+      : st === "partial" ? [dl("Resume download"), btn("Open folder", () => open({ repo: m.repo })), btn("Delete", () => del(m))]
+      : st === "downloading" ? [btn("Open folder", () => open({ repo: m.repo }))]
+      : [dl("Download")];
+    return h("div", { class: "item" }, h("div", { class: "grow col" },
+      h("div", { class: "row" }, h("b", {}, m.name), m.role ? h("span", { class: "badge" }, m.role) : null, state),
+      h("small", {}, `${m.repo}${m.vram ? " · VRAM " + m.vram : ""}${m.license ? " · " + m.license : ""}`), m.note ? h("small", { class: "muted" }, m.note) : null,
+      m.folder && st !== "missing" ? h("small", { class: "muted sel" }, m.folder) : null, checkLine(m.check)),
+      h("div", { class: "row" }, ...acts.filter(Boolean)));
+  };
+  const sc = ov.shared_cache || {};
+  wrap.append(h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, `Your AI models use ${fmt(ov.total_bytes)}`), h("span", { class: "muted" }, `${fmt(ov.disk_free)} free on this drive`)),
+    ov.engine_bytes ? h("small", { class: "muted" }, `The AI engine itself (PyTorch and ACE-Step) uses ${fmt(ov.engine_bytes)} more.`) : null,
+    h("div", { class: "row" }, h("button", { class: "btn", onclick: () => open({ where: "engine_models" }) }, "Open the ACE-Step models folder"), h("button", { class: "btn", onclick: () => open({ where: "models" }) }, "Open the other models folder")),
+    h("small", { class: "muted" }, "Check compares every file with Hugging Face, so a broken download is found and Repair fixes only those files. A download that stops goes on by itself where it stopped."),
+    sc.bytes > 5e7 ? h("div", { class: "row" }, h("small", { class: "grow" }, `Hugging Face download cache: ${fmt(sc.bytes)}. Older downloads left it behind and your models don't need it. Other apps that use Hugging Face may download a little again.`),
+      h("button", { class: "btn sm", onclick: async () => { if (!(await confirmBox(`Clear the Hugging Face download cache (${fmt(sc.bytes)})?`))) return; try { const r = await api("POST", "/api/models/clear-cache"); toast(`Freed ${fmt(r.freed || 0)}.`); } catch (e) { toast(e.message, true); } again(); } }, "Clear")) : null));
   const q = h("input", { type: "search", class: "grow", placeholder: "Search Hugging Face, or paste a repo id", "aria-label": "Search Hugging Face" });
   const results = h("div", { class: "col" });
-  const fmt = (b) => (b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB");
-  const item = (m) => h("div", { class: "item" }, h("div", { class: "grow" }, h("div", { class: "row" }, h("b", {}, m.name), m.role ? h("span", { class: "badge" }, m.role) : null), h("small", {}, `${m.repo}${m.vram ? " · VRAM " + m.vram : ""}${m.license ? " · " + m.license : ""}`), m.note ? h("small", {}, m.note) : null),
-    m.installed ? h("div", { class: "row" }, h("span", { class: "ok" }, "Installed · " + fmt(m.size_bytes || 0)), h("button", { class: "btn sm", onclick: async () => { await api("POST", "/api/models/delete", { repo: m.repo }); WM.render("settings"); } }, "Delete"))
-      : h("button", { class: "btn primary", onclick: () => trackJob(api("POST", "/api/models/download", { repo: m.repo, allow: m.allow }), `Downloading ${m.name}`, () => WM.render("settings")) }, "Download"));
   const search = async () => {
     results.innerHTML = "";
     if (!q.value.trim()) return;
@@ -555,8 +595,12 @@ async function modelsPane() {
     try { for (const m of await api("GET", `/api/models/search?q=${encodeURIComponent(q.value)}`)) results.append(item({ repo: m.repo, name: m.repo, role: m.pipeline || "", note: `${m.downloads ?? 0} downloads` })); } catch (e) { results.append(h("p", { class: "muted" }, "Search failed: " + e.message)); }
   };
   q.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Enter") search(); });
-  wrap.append(h("p", { class: "muted" }, "Download open models from Hugging Face; everything runs on this computer. ACE-Step is used by the Co-pilot; other models are stored for upcoming features."),
-    h("div", { class: "row" }, q, h("button", { class: "btn", onclick: search }, "Search")), results, h("h3", {}, "Recommended"), ...models.map(item));
+  const mine = ov.models.filter((m) => m.status !== "missing"), rest = ov.models.filter((m) => m.status === "missing");
+  wrap.append(h("h3", {}, "On this computer"), ...(mine.length ? mine.map(item) : [h("p", { class: "muted" }, "No models yet.")]),
+    rest.length ? h("h3", {}, "Recommended") : null, ...rest.map(item),
+    h("h3", {}, "Find more"), h("p", { class: "muted" }, "Open models from Hugging Face; everything runs on this computer. ACE-Step is used by the Co-pilot; other models are stored for upcoming features."),
+    h("div", { class: "row" }, q, h("button", { class: "btn", onclick: search }, "Search")), results);
+  if (ov.downloading && ov.downloading.length) setTimeout(again, 3000);
   return wrap;
 }
 const SHORTCUTS = [
