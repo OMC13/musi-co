@@ -487,11 +487,12 @@ const LP = {
 
   /* ---------- keys and MIDI ---------- */
   fnFor(kind, code) {
+    if (!code) return null; // a function with no key must never answer a key without a code (a volume wheel or a media key)
     for (const f of LP_FN) { const a = this.assign[f.id] || {}; const key = "key" in a ? a.key : f.key; if (kind === "key" ? key === code : a.midi === code) return f; }
     return null;
   },
   keyDown(e) {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,textarea,select")) return false;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.target.closest?.("input,textarea,select") || isSystemKey(e)) return false;
     if (this.learn) { if (e.code === "Escape") { this.learn = null; lpRefresh(); return true; } if (this.learnKind === "midi") return true; this.setAssign(this.learn, { key: e.code }); return true; }
     if (e.shiftKey && /^Digit[1-5]$/.test(e.code)) { if (!e.repeat) this.clear(+e.code.slice(5) - 1); return true; }
     const f = this.fnFor("key", e.code);
@@ -499,12 +500,12 @@ const LP = {
     if (!e.repeat) f.down();
     return true;
   },
-  keyUp(e) { const f = this.fnFor("key", e.code); if (f) { f.up && f.up(); return true; } return false; },
+  keyUp(e) { if (isSystemKey(e)) return false; const f = this.fnFor("key", e.code); if (f) { f.up && f.up(); return true; } return false; },
   midi([st, a, b]) {
     const c = st & 0xf0, ch = st & 0x0f;
     let code = null, on = false;
     if (c === 0x90 || c === 0x80) { code = `note:${ch}:${a}`; on = c === 0x90 && b > 0; }
-    else if (c === 0xb0) { code = `cc:${ch}:${a}`; on = b >= 64; }
+    else if (c === 0xb0) { if (a === 1 || a === 7) return false; code = `cc:${ch}:${a}`; on = b >= 64; } // the mod wheel and volume knob turn, they are never pads or pedals
     else return false;
     if (this.learn && on && this.learnKind !== "key") { this.setAssign(this.learn, { midi: code }); return true; }
     if (!WM.isOpen("looper")) return false;

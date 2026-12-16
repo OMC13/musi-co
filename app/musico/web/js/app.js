@@ -247,7 +247,13 @@ function noteUp(p) {
     clearTimeout(S.recT); S.recT = setTimeout(commit, 400);
   }
 }
+/* keys a keyboard sends for its volume wheel and media buttons: never shortcuts, the system handles them */
+function isSystemKey(e) { return !e.code || e.code === "Unidentified" || /^(Audio|Media|Launch|Browser)/.test(e.key || "") || /^(Audio|Media|Launch|Browser)/.test(e.code); }
+/* windows with keys of their own: while one is in front, letters and digits act only there */
+const OWN_KEYS = new Set(["drumpad", "looper", "voicelive"]);
+const typed = new Map(); // key code -> the note it started, so a note always stops on key up
 function onKeyDown(e) {
+  if (isSystemKey(e)) return;
   if (e.key === "Escape" && $("#picker")) { closePicker(); return; }
   if (looperKeyDown(e)) { e.preventDefault(); return; }
   if (!e.target.closest?.("input,textarea,select") && padKeyDown(e)) return;
@@ -281,16 +287,19 @@ function onKeyDown(e) {
   if (e.code === "NumpadSubtract") { stepPattern(-1); return; }
   if (prKey(e)) { e.preventDefault(); return; }
   if ((e.key === "Delete" || e.key === "Backspace") && WM.focused === "playlist" && PL.sel) { const id = PL.sel; PL.sel = null; edit((d) => (d.playlist.clips = d.playlist.clips.filter((c) => c.id !== id))); return; }
+  if (OWN_KEYS.has(WM.focused)) return; // the drum pad, looper or Voice Live is in front: its keys never reach the piano roll or the playlist
   if (e.code === "KeyL" && !e.repeat) { toggleMode(); return; }
-  if (S.typing && e.code in KEYMAP) { e.preventDefault(); if (!e.repeat) noteDown(12 * S.octave + KEYMAP[e.code]); return; }
+  if (S.typing && e.code in KEYMAP) { e.preventDefault(); if (!e.repeat && !typed.has(e.code)) { const p = 12 * S.octave + KEYMAP[e.code]; typed.set(e.code, p); noteDown(p); } return; }
   if (!S.typing) {
     const tl = { KeyP: "draw", KeyD: "del", KeyB: "paint", KeyT: "mute" }[e.code];
-    if (tl) { if (WM.focused === "piano") { PR.tool = tl === "paint" ? "draw" : tl === "mute" ? PR.tool : tl; WM.render("piano"); } else { PL.tool = tl; if (WM.isOpen("playlist")) WM.render("playlist"); } }
+    if (tl) { if (WM.focused === "piano") { PR.tool = tl === "paint" ? "draw" : tl === "mute" ? PR.tool : tl; WM.render("piano"); } else if (WM.focused === "playlist") { PL.tool = tl; WM.render("playlist"); } }
   }
 }
 function onKeyUp(e) {
+  if (isSystemKey(e)) return;
+  if (typed.has(e.code)) { const p = typed.get(e.code); typed.delete(e.code); noteUp(p); return; }
   if (looperKeyUp(e)) return;
-  if (WM.focused === "drumpad" && padConfig().pads.some((p) => p.key === e.code)) return; if (S.typing && e.code in KEYMAP) noteUp(12 * S.octave + KEYMAP[e.code]); }
+}
 
 /* ------------------------------------------------------------------ MIDI keyboards */
 const MIDI = {
@@ -389,7 +398,11 @@ async function boot() {
   if (fresh) { const ws = $("#workspace"); const pw = WM.wins.playlist; pw.x = 0; pw.y = 0; pw.w = ws.clientWidth; pw.h = ws.clientHeight; WM.place(pw); const rk = WM.wins.rack; rk.x = 24; rk.y = 34; WM.place(rk); WM.focus("rack"); }
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", onKeyUp);
-  window.addEventListener("blur", () => { for (const p of [...S.pressed]) noteUp(p); });
+  window.addEventListener("wheel", onNavWheel, { capture: true, passive: false });
+  window.addEventListener("pointerdown", onNavPan, true);
+  window.addEventListener("keyup", onNavAltUp, true);
+  window.addEventListener("mousedown", (e) => { if (e.button === 1 && e.target.closest?.(".win")) e.preventDefault(); }, true); // no autoscroll circle
+  window.addEventListener("blur", () => { typed.clear(); for (const p of [...S.pressed]) noteUp(p); });
   window.addEventListener("resize", () => { drawPlaylist(); drawPiano(); });
   document.addEventListener("pointerdown", () => E.resume(), { once: true });
   MIDI.init();
