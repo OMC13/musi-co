@@ -6,7 +6,7 @@ Unicode true
 
 !define APPNAME "Musi-Co"
 !ifndef VERSION
-!define VERSION "0.7.4"
+!define VERSION "0.7.5"
 !endif
 !define PUBLISHER "Musi-Co contributors"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musi-Co"

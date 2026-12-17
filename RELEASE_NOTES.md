@@ -1,4 +1,27 @@
-## Voice Live: timing and the AI note check (next version)
+## Musi-Co 0.7.5
+
+### Musi-Co updates itself
+- **A bell in the top bar** lights up when a new version is ready. Click it to see what changed, how much it downloads, and **Update now**.
+- **Updates happen inside Musi-Co**: from now on it downloads only the files that changed, closes, puts them in place and opens again by itself. No installer to run. Python libraries are updated only when they changed, and if anything fails the old files are put back and Musi-Co opens as before.
+- **From 0.7.4**: the first update still downloads the installer, but it now runs on its own with no windows to click through and opens Musi-Co again when it is done.
+- If you had unsaved changes, Musi-Co asks to save them before it restarts.
+
+### Musi-Co's own title bar (Windows)
+- The minimize, maximize and close buttons now sit at the right end of the toolbar, and the toolbar's top row moves the window, so Musi-Co no longer looks like a page in a browser frame. Double-click it to maximize, and resize from any edge as before.
+- Prefer the Windows frame? **Settings › Musi-Co title bar** turns it off (after a restart).
+
+### Project library
+- **Your songs as covers** when Musi-Co opens (unless you opened a .musico file): each song with its own picture, icon and color, a search box, and a **New song** card.
+- **The logo is the library button**: hovering it swaps its colors, clicking it opens the library, and clicking again goes back to the open song. File › Project library, Ctrl+N and Ctrl+O open it too.
+
+### Shortcuts and focus
+- **Ctrl + wheel zooms across and Alt + wheel zooms up and down**, around the mouse, in the playlist, piano roll, channel rack and mixer. The window itself no longer zooms.
+- **The middle mouse button drags the view.**
+- **Keys follow the window in front**: while the drum pad, looper or Voice Live is in front, its keys stay there and no longer play the piano roll. Typed notes always stop when you let go of the key.
+- **Volume wheel and media keys** no longer trigger looper or drum pad functions, and a MIDI mod wheel or volume knob no longer triggers looper functions.
+- **Scrollbars**: clicking the playlist or piano roll scrollbars no longer draws clips or notes, and the scrollbars are thicker.
+
+### Voice Live: timing and the AI note check
 
 - **Steady timing**: notes and drum samples now play a fixed few milliseconds after the listener decides them, instead of whenever the page happened to hear of it. In our tests the uneven spacing between fast notes went from about 3.2 ms on average (up to 24 ms) to 0.8 ms; a note now starts about 6 ms later on average. Samples set to Instant play are unchanged (they play in the audio thread).
 - **Recordings line up with the beat**: what you sing or beatbox into a pattern is moved back by the round trip (speakers, ears, mic and drivers). Before, every recorded note landed late by all of it, often 30 to 60 ms, more with Bluetooth.

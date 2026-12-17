@@ -27,7 +27,7 @@ def version() -> str:
 
 def launcher_id() -> str:
     src = (ROOT / "installer" / "launcher.nsi").read_text("utf-8")
-    keep = [ln for ln in src.splitlines() if not re.match(r"\s*(VIProductVersion|VIAddVersionKey|BrandingText)\b", ln)]
+    keep = [ln for ln in src.splitlines() if not re.match(r"\s*(VIProductVersion|VIAddVersionKey|BrandingText|!define\s+VERSION)\b", ln)]
     return hashlib.sha256("\n".join(keep).encode()).hexdigest()[:16]
 
 
