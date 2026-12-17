@@ -203,8 +203,10 @@ const TRASH = "M9 3h6l1 2h4v2H4V5h4zM6 9h12l-1 12H7z";
 /* step buttons keep their shape: one size for all, scaled to the window width */
 function fitRackSteps(body) {
   const n = body._nSteps || 16, W = body.clientWidth; if (!W) return;
-  const sw = Math.max(12, Math.min(34, Math.floor((W - 310 - Math.ceil(n / 4) * 3) / n - 2)));
+  const fit = Math.max(12, Math.min(34, Math.floor((W - 310 - Math.ceil(n / 4) * 3) / n - 2)));
+  const sw = Math.round(clamp(fit * RACK.zx, 8, 96)), sh = Math.round(clamp(clamp(fit * 1.3, 22, 40) * RACK.zy, 18, 96));
   body.style.setProperty("--sw", sw + "px");
+  body.style.setProperty("--sh", sh + "px");
   body.style.setProperty("--stepsw", (n * (sw + 2) + Math.ceil(n / 4) * 3) + "px");
 }
 function renderRack(body) {
@@ -557,7 +559,6 @@ function renderPlaylist(body) {
     scroller.addEventListener("pointerdown", plDown);
     scroller.addEventListener("contextmenu", (e) => e.preventDefault());
     scroller.addEventListener("dblclick", plDbl);
-    scroller.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); PL.ppb = clamp(PL.ppb * (e.deltaY < 0 ? 1.15 : 0.87), 4, 120); drawPlaylist(true); } }, { passive: false });
     scroller.addEventListener("dragover", (e) => e.preventDefault());
     scroller.addEventListener("drop", plDrop);
     scroller.addEventListener("pointermove", (e) => { const p = plPos(e); scroller.style.cursor = p.clip && p.edge ? "ew-resize" : p.clip ? "grab" : "default"; });
@@ -698,6 +699,7 @@ function plFollow(b) {
 }
 function plSnap() { return S.snap === 0 ? 0 : Math.max(S.snap, PL.ppb < 10 ? sig(S.d) : PL.ppb < 30 ? 1 : S.snap); }
 function plDown(e) {
+  if (onScrollbar(e, PL.scroller) || e.button === 1) return; // the scrollbars only scroll; the middle button pans
   const p = plPos(e), d = S.d;
   if (p.inRuler && !p.inHead) {
     if (d.mode !== "song") edit((dd) => (dd.mode = "song"));
@@ -881,7 +883,6 @@ function renderPiano(body) {
     scroller.addEventListener("pointerdown", prDown);
     scroller.addEventListener("contextmenu", (e) => e.preventDefault());
     scroller.addEventListener("pointermove", (e) => { const p = prPos(e); scroller.style.cursor = p.note && p.edge ? "ew-resize" : p.note ? "move" : "default"; });
-    scroller.addEventListener("wheel", (e) => { if (e.ctrlKey) { e.preventDefault(); PR.ppb = clamp(PR.ppb * (e.deltaY < 0 ? 1.15 : 0.87), 12, 400); drawPiano(); } }, { passive: false });
     Object.assign(PR, { cv, spacer, scroller, area });
     new ResizeObserver(() => drawPiano()).observe(area);
   }
@@ -960,6 +961,7 @@ function drawPiano() {
 }
 function shade(hex, amt) { const n = parseInt(hex.slice(1), 16); const c = (v) => clamp(v + amt, 0, 255); return `rgb(${c(n >> 16)},${c((n >> 8) & 255)},${c(n & 255)})`; }
 function prDown(e) {
+  if (onScrollbar(e, PR.scroller) || e.button === 1) return; // the scrollbars only scroll; the middle button pans
   const p = prPos(e);
   PR.scroller.focus?.();
   if (p.zone === "keys") { if (p.pitch >= PR.lo && p.pitch <= PR.hi) { E.keyOn(S.selCh, p.pitch, 100); const up = () => { E.keyOff(S.selCh, p.pitch); window.removeEventListener("pointerup", up); }; window.addEventListener("pointerup", up); } return; }
@@ -1517,3 +1519,79 @@ function drawScopes() {
     if (fx && fx.reduction) { const gr = -fx.reduction(); g.fillStyle = "#FF5A3C"; g.fillRect(w - 18, 4, 12, Math.min(hh - 8, gr * 6)); g.fillStyle = "#A6A9B4"; g.font = "10px JetBrains Mono"; g.fillText(`GR ${gr.toFixed(1)} dB`, w - 96, 14); }
   }
 }
+
+/* ================================================================== ZOOM AND PAN (as in FL Studio)
+   Ctrl + wheel zooms across, Alt + wheel zooms up and down, both around the spot under the mouse.
+   The middle mouse button drags the view. They act on the window under the mouse, whichever is in front. */
+const RACK = { zx: 1, zy: 1 }, MIX = { z: 1 }, NAV = { altWheel: false };
+/* true when the press is on a native scrollbar of el, so it only scrolls and never draws */
+function onScrollbar(e, el) {
+  if (!el) return false;
+  const r = el.getBoundingClientRect();
+  return e.clientX - r.left >= el.clientWidth || e.clientY - r.top >= el.clientHeight;
+}
+function zoomTo(sc, axis, pos, f, apply) {
+  // pos: the mouse in the view, past the fixed headers; the content under it stays under it
+  const before = axis === "x" ? sc.scrollLeft : sc.scrollTop;
+  const k = apply(f); // returns new size / old size
+  const v = Math.max(0, (pos + before) * k - pos);
+  if (axis === "x") sc.scrollLeft = v; else sc.scrollTop = v;
+}
+function plZoom(e, axis, f) {
+  const sc = PL.scroller, r = sc.getBoundingClientRect();
+  if (axis === "x") zoomTo(sc, "x", Math.max(0, e.clientX - r.left - PL.hw), f, (f) => { const o = PL.ppb; PL.ppb = clamp(o * f, 4, 120); drawPlaylist(true); return PL.ppb / o; });
+  else zoomTo(sc, "y", Math.max(0, e.clientY - r.top - PL.rh), f, (f) => { const o = PL.th; PL.th = Math.round(clamp(o * f, 20, 160)); drawPlaylist(true); return PL.th / o; });
+  drawPlaylist();
+}
+function prZoom(e, axis, f) {
+  const sc = PR.scroller, r = sc.getBoundingClientRect();
+  if (axis === "x") zoomTo(sc, "x", Math.max(0, e.clientX - r.left - PR.kw), f, (f) => { const o = PR.ppb; PR.ppb = clamp(o * f, 12, 400); drawPiano(); return PR.ppb / o; });
+  else zoomTo(sc, "y", Math.max(0, e.clientY - r.top - PR.rh), f, (f) => { const o = PR.kh; PR.kh = Math.round(clamp(o * f, 6, 40)); if (PR.kh === o && f !== 1) PR.kh = clamp(o + (f > 1 ? 1 : -1), 6, 40); drawPiano(); return PR.kh / o; });
+  drawPiano();
+}
+function rackZoom(e, axis, f, body) {
+  const r = body.getBoundingClientRect(), cs = () => parseFloat(body.style.getPropertyValue(axis === "x" ? "--sw" : "--sh")) || 17;
+  zoomTo(body, axis, axis === "x" ? e.clientX - r.left : e.clientY - r.top, f, (f) => {
+    const o = cs();
+    if (axis === "x") RACK.zx = clamp(RACK.zx * f, 0.4, 4); else RACK.zy = clamp(RACK.zy * f, 0.8, 2.6);
+    fitRackSteps(body);
+    return (cs() + 2) / (o + 2);
+  });
+}
+function mixZoom(e, f, body) {
+  MIX.z = clamp(MIX.z * f, 0.8, 2.2);
+  body.style.setProperty("--stripw", Math.round(68 * MIX.z) + "px");
+}
+/* Ctrl/Alt + wheel anywhere: never zooms the whole app window, only the panel under the mouse */
+function onNavWheel(e) {
+  if (!(e.ctrlKey || e.altKey) || e.metaKey) return;
+  e.preventDefault();
+  if (e.target.closest?.(".knob,.fader,.lp-enc,input,select,textarea")) return; // controls keep their own wheel
+  const win = e.target.closest?.(".win"), id = win?.dataset.id, dy = e.deltaY || e.deltaX;
+  if (!id || !dy) return;
+  const axis = e.ctrlKey ? "x" : "y", f = dy < 0 ? 1.15 : 1 / 1.15;
+  if (e.altKey) NAV.altWheel = true;
+  if (id === "playlist" && PL.scroller) plZoom(e, axis, f);
+  else if (id === "piano" && PR.scroller) prZoom(e, axis, f);
+  else if (id === "rack") rackZoom(e, axis, f, WM.wins.rack.body);
+  else if (id === "mixer") mixZoom(e, f, WM.wins.mixer.body);
+  else return;
+  e.stopPropagation();
+}
+/* middle button: drag the view of the panel under the mouse */
+function onNavPan(e) {
+  if (e.button !== 1) return;
+  const win = e.target.closest?.(".win");
+  if (!win) return;
+  const sc = e.target.closest(".scroller") || win.querySelector(".wbody .strips") && e.target.closest(".strips") || win.querySelector(".wbody");
+  if (!sc) return;
+  e.preventDefault(); e.stopPropagation();
+  WM.focus(win.dataset.id);
+  let x = e.clientX, y = e.clientY;
+  const prev = sc.style.cursor; sc.style.cursor = "grabbing";
+  const mv = (ev) => { sc.scrollLeft -= ev.clientX - x; sc.scrollTop -= ev.clientY - y; x = ev.clientX; y = ev.clientY; };
+  const up = () => { sc.style.cursor = prev; window.removeEventListener("pointermove", mv, true); window.removeEventListener("pointerup", up, true); };
+  window.addEventListener("pointermove", mv, true); window.addEventListener("pointerup", up, true);
+}
+/* letting go of Alt after Alt + wheel must not wake the window's menu and take the keys away */
+function onNavAltUp(e) { if (e.key === "Alt" && NAV.altWheel) { e.preventDefault(); NAV.altWheel = false; } }

@@ -296,7 +296,7 @@ function padRecord(p, v, at) {
   commit();
 }
 function padKeyDown(e) {
-  if (WM.focused !== "drumpad" || e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (WM.focused !== "drumpad" || e.ctrlKey || e.metaKey || e.altKey || !e.code || isSystemKey(e)) return false;
   if (PAD.waitKey) { e.preventDefault(); const code = e.code; PAD.waitKey = false; if (code !== "Escape") setPads((c) => { c.pads.forEach((p) => { if (p.key === code) p.key = ""; }); c.pads[PAD.sel].key = code; }); else WM.render("drumpad"); return true; }
   const i = padConfig().pads.findIndex((p) => p.key === e.code);
   if (i < 0) return false;
