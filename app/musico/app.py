@@ -123,7 +123,13 @@ def main():
         import webview  # pywebview: a real desktop window (Edge WebView2 on Windows)
         print("pywebview", getattr(webview, "__version__", "?"), flush=True)
         set_app_id()
-        win = webview.create_window("Musi-Co", url, width=1500, height=920, min_size=(1100, 680), background_color="#15171C")
+        from . import winframe
+        from .paths import load_settings
+        custom_bar = sys.platform == "win32" and load_settings().get("custom_titlebar", True) is not False
+        if custom_bar:
+            winframe.enable_webview_drag()
+        win = webview.create_window("Musi-Co", url, width=1500, height=920, min_size=(1100, 680), background_color="#15171C",
+                                    shadow=not custom_bar)  # the native frame already gives the custom bar its shadow
 
         def on_shown():
             print("window shown", flush=True)
@@ -131,6 +137,8 @@ def main():
             hwnd = set_window_icon(win)
             if hwnd:
                 srv.S.hwnd = hwnd  # plugin windows open inside this window
+                if custom_bar:
+                    winframe.install(win, hwnd)
         win.events.shown += on_shown
 
         from . import server as srv

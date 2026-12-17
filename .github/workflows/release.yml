@@ -1,6 +1,7 @@
 # Push to main with a new version in app/pyproject.toml: GitHub builds the installer,
 # creates the tag and publishes the release (notes from RELEASE_NOTES.md).
-# Installed copies of Musi-Co check these releases for updates.
+# Installed copies of Musi-Co check these releases for updates: musico-update.json lets them download only the
+# files that changed (see app/musico/update.py); the installer stays for new installs and older versions.
 name: Release
 on:
   push:
@@ -43,3 +44,6 @@ jobs:
           files: |
             dist/Musi-Co-Setup-x64.exe
             dist/Musi-Co-Setup-${{ steps.v.outputs.version }}.exe
+            dist/musico-update.json
+            dist/musico-app.zip
+            build/Musi-Co.exe
