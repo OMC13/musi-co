@@ -1,6 +1,7 @@
 """HTTP API for the Musi-Co window and the MCP server."""
 import json
 import os
+import re
 import shutil
 import sys
 import threading
@@ -581,7 +582,50 @@ def update_check():
 @app.post("/api/update/install")
 def update_install():
     from . import update
-    return {"job": jobs.start("update", update.install)}
+
+    def quit_app():
+        """Close Musi-Co so the update can replace its files (unsaved work stays recoverable)."""
+        try:
+            _stop_live()
+        finally:
+            os._exit(0)
+    return {"job": jobs.start("update", lambda job: update.install(job, quit_app))}
+
+
+@app.get("/api/update/result")
+def update_result():
+    """What the last update did, once (the page shows it after Musi-Co opens again)."""
+    from . import update
+    return update.last_result() or {}
+
+
+# ---------------------------------------------------------------- the window's own title bar (Windows)
+@app.get("/api/window")
+def window_state():
+    from . import winframe
+    return {**winframe.state(), "setting": load_settings().get("custom_titlebar", True) is not False}
+
+
+@app.post("/api/window/action")
+def window_action(body: dict = Body(...)):
+    from . import winframe
+    return winframe.action(str(body.get("action", "")))
+
+
+@app.post("/api/window/color")
+def window_color(body: dict = Body(...)):
+    from . import winframe
+    c = str(body.get("color", ""))
+    if re.fullmatch(r"#[0-9a-fA-F]{6}", c):
+        winframe.set_color(c)
+    return ok()
+
+
+@app.post("/api/window/titlebar")
+def window_titlebar(body: dict = Body(...)):
+    """Musi-Co's own title bar on or off (takes effect the next time Musi-Co opens)."""
+    update_settings(custom_titlebar=bool(body.get("on", True)))
+    return ok()
 
 
 @app.post("/api/audio/input")

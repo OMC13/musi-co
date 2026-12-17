@@ -2,9 +2,12 @@
 Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !define APPNAME "Musi-Co"
+!ifndef VERSION
 !define VERSION "0.7.4"
+!endif
 !define PUBLISHER "Musi-Co contributors"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Musi-Co"
 
@@ -34,12 +37,41 @@ BrandingText "Musi-Co ${VERSION}"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Var UPDATING
+
 Function LaunchApp
   Exec '"$INSTDIR\Musi-Co.exe"'
 FunctionEnd
 
+; Update mode: Musi-Co started this installer to update itself (with /UPDATE, or, from Musi-Co 0.7.4, simply from
+; its downloads folder). It then installs silently into the existing folder and opens Musi-Co again.
+Function .onInit
+  StrCpy $UPDATING "0"
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $UPDATING "1"
+  ${EndIf}
+  ${If} $EXEDIR == "$LOCALAPPDATA\Musi-Co\downloads"
+    StrCpy $UPDATING "1"
+  ${EndIf}
+  ReadRegStr $2 HKCU "Software\Musi-Co" "InstallDir"
+  ${If} $UPDATING == "1"
+  ${AndIf} $2 != ""
+  ${AndIf} ${FileExists} "$2\Musi-Co.exe"
+    StrCpy $INSTDIR $2
+    SetSilent silent
+  ${Else}
+    StrCpy $UPDATING "0"
+  ${EndIf}
+FunctionEnd
+
 Section "Musi-Co" SecMain
   SectionIn RO
+  ${If} $UPDATING == "1"
+    Sleep 2500 ; let Musi-Co finish closing
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File "..\app\pyproject.toml"
   File "..\app\uv.lock"
@@ -48,6 +80,7 @@ Section "Musi-Co" SecMain
   File "..\app\setup.cmd"
   File "..\app\Musi-Co (debug).cmd"
   File "..\build\Musi-Co.exe"
+  File "/oname=.launcher-id" "..\build\launcher-id.txt"
   SetOutPath "$INSTDIR\bin"
   File "..\build\uv.exe"
   RMDir /r "$INSTDIR\musico"
@@ -62,7 +95,9 @@ Section "Musi-Co" SecMain
   CreateDirectory "$SMPROGRAMS\Musi-Co"
   CreateShortcut "$SMPROGRAMS\Musi-Co\Musi-Co.lnk" "$INSTDIR\Musi-Co.exe" "" "$INSTDIR\Musi-Co.exe" 0
   CreateShortcut "$SMPROGRAMS\Musi-Co\Uninstall Musi-Co.lnk" "$INSTDIR\Uninstall.exe"
-  CreateShortcut "$DESKTOP\Musi-Co.lnk" "$INSTDIR\Musi-Co.exe" "" "$INSTDIR\Musi-Co.exe" 0
+  ${If} $UPDATING == "0" ; an update keeps the desktop as the person left it
+    CreateShortcut "$DESKTOP\Musi-Co.lnk" "$INSTDIR\Musi-Co.exe" "" "$INSTDIR\Musi-Co.exe" 0
+  ${EndIf}
 
   ; .musico song files open in Musi-Co and show their own icon (for this Windows user only)
   WriteRegStr HKCU "Software\Classes\.musico" "" "MusiCo.Song"
@@ -81,6 +116,17 @@ Section "Musi-Co" SecMain
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoModify" 1
   WriteRegDWORD HKCU "${UNINSTKEY}" "NoRepair" 1
   WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${If} $UPDATING == "1"
+    ; the new version may need other Python libraries: bring them in line before Musi-Co opens (quick when nothing changed)
+    SetOutPath "$INSTDIR"
+    ${If} ${FileExists} "$INSTDIR\.venv\Lib\site-packages\pedalboard\*.*"
+      nsExec::ExecToLog '"$INSTDIR\bin\uv.exe" sync --frozen --extra full --python 3.12 --color never --no-progress'
+    ${ElseIf} ${FileExists} "$INSTDIR\.venv\pyvenv.cfg"
+      nsExec::ExecToLog '"$INSTDIR\bin\uv.exe" sync --frozen --python 3.12 --color never --no-progress'
+    ${EndIf}
+    Pop $0
+    Exec '"$INSTDIR\Musi-Co.exe"'
+  ${EndIf}
 SectionEnd
 
 Section "Uninstall"
@@ -101,6 +147,7 @@ Section "Uninstall"
   Delete "$INSTDIR\Musi-Co (debug).cmd"
   Delete "$INSTDIR\Musi-Co.exe"
   Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\.launcher-id"
   RMDir "$INSTDIR"
   Delete "$SMPROGRAMS\Musi-Co\Musi-Co.lnk"
   Delete "$SMPROGRAMS\Musi-Co\Uninstall Musi-Co.lnk"

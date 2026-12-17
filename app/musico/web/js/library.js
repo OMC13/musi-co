@@ -213,17 +213,33 @@ function openSupport() {
 /* ================================================================== UPDATES (GitHub releases) */
 async function checkUpdates(silent) {
   let r;
-  try { r = await api("GET", "/api/update/check"); } catch (e) { if (!silent) toast("Could not check for updates: " + e.message, true); return null; }
+  try { r = await api("GET", "/api/update/check"); } catch (e) { r = { error: e.message }; }
+  if (r.error && silent && S.update && !S.update.error) return S.update; // keep what the bell already shows
   S.update = r;
-  if (r.newer) {
-    const el = h("div", { class: "toast" }, h("b", {}, `Musi-Co ${r.latest} is available`), h("small", {}, `You have ${r.current}.`),
+  if (typeof TitleBar !== "undefined") TitleBar.setUpdate(r);
+  if (r.error) { if (!silent) toast("Could not check for updates: " + r.error, true); return r; }
+  let told = null; try { told = localStorage.getItem("update:told"); } catch (e) {}
+  if (r.newer && (!silent || told !== r.latest)) {
+    try { localStorage.setItem("update:told", r.latest); } catch (e) {}
+    const el = h("div", { class: "toast" }, h("b", {}, `Musi-Co ${r.latest} is ready`), h("small", {}, `You have ${r.current}. ${updateSizeText(r)}`),
       h("div", { class: "row" }, h("button", { class: "btn sm primary", onclick: () => { el.remove(); installUpdate(); } }, "Update now"), h("button", { class: "btn sm", onclick: () => { el.remove(); openSettings("updates"); } }, "What's new"), h("button", { class: "btn sm", onclick: () => el.remove() }, "Later")));
     $("#toasts").append(el);
-  } else if (!silent) toast(`You have the latest version (${r.current}).`);
+  } else if (!r.newer && !silent) toast(`You have the latest version (${r.current}).`);
   return r;
 }
+/* updates happen inside Musi-Co: download what changed, restart, done (the first one from 0.7.4 runs the installer quietly) */
 async function installUpdate() {
+  if (S.d && typeof songIsDirty === "function" && (await songIsDirty())) {
+    const c = await choose(`Save “${S.d.name}” before updating?`, "Musi-Co restarts to finish the update.",
+      [{ label: "Cancel", value: null }, { label: "Update without saving", value: "skip" }, { label: "Save and update", value: "save", cls: "primary" }]);
+    if (!c) return;
+    if (c === "save") await saveProject(true);
+  }
   await flush();
   const res = await trackJob(api("POST", "/api/update/install"), "Downloading the update");
-  if (res) document.body.append(h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, "Installing the update…"), h("p", { class: "muted" }, "Musi-Co closes now and the installer opens. Your songs and settings stay."))));
+  if (!res) return;
+  if (res.action === "up_to_date") return toast(`You have the latest version (${res.current}).`);
+  if (res.action === "open_page") { api("POST", "/api/open-url", { url: res.url }); return toast(res.message); }
+  document.body.append(h("div", { class: "dlg-bg" }, h("div", { class: "dlg" }, h("h3", {}, "Restarting Musi-Co…"),
+    h("p", { class: "muted" }, "Musi-Co closes, finishes the update and opens again by itself. Your songs and settings stay."))));
 }

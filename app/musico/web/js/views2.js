@@ -400,7 +400,8 @@ async function generalPane() {
     setRow("Default snap", "Playlist and piano roll grid.", snap),
     setRow("Metronome", "Click on every beat while playing.", toggleCtl(E.metronome, (v) => { E.metronome = v; UI.renderTop(); })),
     setRow("Window edge snapping", "Windows stick to each other and to the edges. Hold Alt while dragging to place freely.", toggleCtl(WM.snapOn !== false, (v) => { WM.snapOn = v; try { localStorage.setItem("wm:snap", v ? "1" : "0"); } catch (e) {} })),
-    setRow("Check for updates at start", "Looks for a new release on GitHub once a day.", toggleCtl(localStorage.getItem("update:auto") !== "0", (v) => localStorage.setItem("update:auto", v ? "1" : "0"))),
+    ...(window.pywebview && navigator.userAgent.includes("Windows") ? [setRow("Musi-Co title bar", "Window buttons inside the toolbar instead of the Windows frame. Takes effect when Musi-Co opens again.", toggleCtl(TitleBar.st.setting !== false, (v) => api("POST", "/api/window/titlebar", { on: v }).then(() => toast("Restart Musi-Co to see the change.")).catch((e) => toast(e.message, true))))] : []),
+    setRow("Check for updates at start", "Looks for a new release on GitHub. The bell in the toolbar shows when one is ready.", toggleCtl(localStorage.getItem("update:auto") !== "0", (v) => localStorage.setItem("update:auto", v ? "1" : "0"))),
     setRow("Window layout", "Put every window back where it started.", h("button", { class: "btn", onclick: resetLayout }, "Reset layout")),
     setRow("Song folder", "Your songs, recordings and exports.", h("button", { class: "btn", onclick: () => api("POST", "/api/open-folder", { path: "" }) }, "Open folder")));
 }
@@ -506,8 +507,8 @@ async function updatesPane() {
   try { r = await api("GET", "/api/update/check"); } catch (e) { r = { error: e.message }; }
   box.innerHTML = "";
   if (r.error) box.append(h("b", {}, "Could not check"), h("small", { class: "muted" }, r.error));
-  else if (r.newer) box.append(h("b", { class: "ok" }, `Musi-Co ${r.latest} is available`), h("small", { class: "muted" }, `You have ${r.current}.`), r.notes ? h("pre", { class: "sel", style: { whiteSpace: "pre-wrap", maxHeight: "220px" } }, r.notes) : null,
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: installUpdate }, "Download and install"), h("button", { class: "btn", onclick: () => api("POST", "/api/open-url", { url: r.url }) }, "Release page")));
+  else if (r.newer) box.append(h("b", { class: "ok" }, `Musi-Co ${r.latest} is ready`), h("small", { class: "muted" }, `You have ${r.current}. ${updateSizeText(r)}`), r.notes ? h("pre", { class: "sel", style: { whiteSpace: "pre-wrap", maxHeight: "220px" } }, r.notes) : null,
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: installUpdate }, "Update now"), h("button", { class: "btn", onclick: () => api("POST", "/api/open-url", { url: r.url }) }, "Release page")));
   else box.append(h("b", { class: "ok" }, `You have the latest version (${r.current}).`), h("div", { class: "row" }, h("button", { class: "btn", onclick: () => WM.render("settings") }, "Check again"), h("button", { class: "btn", onclick: () => api("POST", "/api/open-url", { url: r.url }) }, "All releases")));
   return wrap;
 }

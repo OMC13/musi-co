@@ -16,5 +16,8 @@ with zipfile.ZipFile(whl) as z:
 PY
 fi
 find app -name __pycache__ -prune -exec rm -rf {} +
-(cd installer && makensis -V2 launcher.nsi && makensis -V2 musico.nsi)
+VERSION=$(sed -n 's/^version *= *"\(.*\)"/\1/p' app/pyproject.toml | head -1)
+(cd installer && makensis -V2 -DVERSION="$VERSION" launcher.nsi)
+python3 tools/make_update.py   # dist/musico-update.json + dist/musico-app.zip (in-app updates), build/launcher-id.txt
+(cd installer && makensis -V2 -DVERSION="$VERSION" musico.nsi)
 ls -la dist
