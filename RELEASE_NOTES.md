@@ -1,3 +1,11 @@
+## Voice Live: timing and the AI note check (next version)
+
+- **Steady timing**: notes and drum samples now play a fixed few milliseconds after the listener decides them, instead of whenever the page happened to hear of it. In our tests the uneven spacing between fast notes went from about 3.2 ms on average (up to 24 ms) to 0.8 ms; a note now starts about 6 ms later on average. Samples set to Instant play are unchanged (they play in the audio thread).
+- **Recordings line up with the beat**: what you sing or beatbox into a pattern is moved back by the round trip (speakers, ears, mic and drivers). Before, every recorded note landed late by all of it, often 30 to 60 ms, more with Bluetooth.
+- **Measure my delay** (press the Delay button): 8 clicks, you clap or say "ta" on each, and Musi-Co measures the real round trip with your devices. It tells you if the sound card or its driver adds hidden delay, and recordings line up by the measured amount.
+- **ASIO stays tight**: the page's clock and the ASIO card's clock drift apart; the waiting audio used to grow slowly (up to a third of a second) or run out (clicks). It now stays near 25 to 30 ms. In a 10-minute test with a 100 ppm clock difference the delay stayed at 29 ms instead of growing to 85 ms, with no clicks.
+- **AI note check**: a small pitch model (SwiftF0, MIT licence, 135 KB, with ONNX Runtime Web, about 15 MB) listens along on this computer, with no internet, and keeps notes in the right octave. In our tests with echo, noise and quiet singing, right notes went from 80% to 88% and octave mistakes from 20 to 8; with octave-prone vowels from 90% to 94%. It can be turned off on the Play page; if it can't start, the usual note finder works alone.
+
 ## Musi-Co 0.7.4
 
 ### VST plugins: inside Musi-Co, played by the piano roll

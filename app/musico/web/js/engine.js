@@ -278,7 +278,7 @@ const E = {
     this.G.out.connect(tap); tap.connect(silent).connect(this.ctx.destination);
     ws.onclose = () => { if (this.asio && this.asio.ws === ws) { toast("ASIO output stopped. Musi-Co plays through Windows audio again."); this.asioStop(); } };
     this.asio = { ws, tap, silent, info };
-    UI.status(`ASIO · ${info.device} · ${info.latency_ms} ms`);
+    UI.status(`ASIO · ${info.device} · ${info.total_ms ?? info.latency_ms} ms`);
     setTimeout(() => UI.status(""), 4000);
     return info;
   },
@@ -402,18 +402,20 @@ const E = {
   },
 
   /* ---------- keyboard / live */
-  keyOn(chId, p, v = 100) {
+  /* when: an audio-clock time to play at (Voice Live plays each note a fixed few ms after it was heard, so
+     notes keep their spacing however late the page gets the news). Left out: now. */
+  keyOn(chId, p, v = 100, when = 0) {
     this.resume();
     const ch = Song.channel(this.d, chId);
     if (!ch) return;
     if (ch.type === "vst") return VstLink.key(ch, true, p, v);
-    this.G.noteOn(chId, this.ctx.currentTime, p, v, null);
+    this.G.noteOn(chId, Math.max(this.ctx.currentTime, when || 0), p, v, null);
   },
-  keyOff(chId, p) {
+  keyOff(chId, p, when = 0) {
     const ch = Song.channel(this.d, chId);
     if (!ch) return;
     if (ch.type === "vst") return VstLink.key(ch, false, p, 0);
-    this.G.noteOff(chId, this.ctx.currentTime, p);
+    this.G.noteOff(chId, Math.max(this.ctx.currentTime, when || 0), p);
   },
   preview(chId, p = null) { const ch = Song.channel(this.d, chId); if (!ch) return; const pitch = p ?? (ch.root || 60); this.keyOn(chId, pitch, 100); setTimeout(() => this.keyOff(chId, pitch), 250); },
 

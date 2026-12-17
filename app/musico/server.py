@@ -12,6 +12,13 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, Request, UploadFil
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+import mimetypes as _mt
+
+# Windows takes these from the registry, where .js is sometimes text/plain; the Voice Live AI worker (a JS module and
+# WebAssembly) only loads with the right types.
+for _ext, _type in ((".js", "text/javascript"), (".mjs", "text/javascript"), (".wasm", "application/wasm"), (".onnx", "application/octet-stream")):
+    _mt.add_type(_type, _ext)
+
 import importlib
 import importlib.util
 import subprocess
