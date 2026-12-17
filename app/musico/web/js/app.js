@@ -139,7 +139,7 @@ const UI = {
 function buildToolbar() {
   const tb = $("#mainbar");
   const menus = {
-    FILE: () => [{ label: "New song…", key: "Ctrl+N", on: openSongs }, { label: "Open song…", key: "Ctrl+O", on: openSongs }, { label: "Open song file (.musico)…", key: "Ctrl+Shift+O", on: () => openSongFile() }, { label: "Save", key: "Ctrl+S", on: save }, { label: "Save as .musico file…", key: "Ctrl+Shift+S", on: saveSongFile }, { label: "Auto-save", sub: [[0, "Off"], [1, "Every minute"], [2, "Every 2 minutes"], [5, "Every 5 minutes"], [10, "Every 10 minutes"]].map(([m, l]) => ({ label: l, checked: (S.autosave || 0) === m, on: () => setAutosave(m) })) },
+    FILE: () => [{ label: "Project library", on: () => ProjLib.open() }, { label: "New song…", key: "Ctrl+N", on: () => ProjLib.open({ create: true }) }, { label: "Open song…", key: "Ctrl+O", on: openSongs }, { label: "Open song file (.musico)…", key: "Ctrl+Shift+O", on: () => openSongFile() }, { label: "Save", key: "Ctrl+S", on: save }, { label: "Save as .musico file…", key: "Ctrl+Shift+S", on: saveSongFile }, { label: "Auto-save", sub: [[0, "Off"], [1, "Every minute"], [2, "Every 2 minutes"], [5, "Every 5 minutes"], [10, "Every 10 minutes"]].map(([m, l]) => ({ label: l, checked: (S.autosave || 0) === m, on: () => setAutosave(m) })) },
       { label: "Rename song…", on: async () => { const n = await ask("Song name", S.d.name); if (n) edit((d) => (d.name = n)); } }, "-",
       { label: "Import audio file…", on: async () => { const fs = await pickFile("audio/*", true); for (const f of fs) { const fd = new FormData(); fd.append("file", f); const r = await api("POST", "/api/media/upload", null, fd); await addAudioClip(r.src, r.name, 0, firstFreeTrack()); } openPlaylist(); } },
       { label: "Export WAV…", key: "Ctrl+R", on: openExport }, { label: "Master and export", key: "Ctrl+Shift+R", on: () => exportSong({ master: true }) }, "-",
@@ -248,6 +248,7 @@ function noteUp(p) {
   }
 }
 function onKeyDown(e) {
+  if (ProjLib.keyDown(e)) return; // the project library keeps the song's shortcuts while it is open
   if (e.key === "Escape" && $("#picker")) { closePicker(); return; }
   if (looperKeyDown(e)) { e.preventDefault(); return; }
   if (!e.target.closest?.("input,textarea,select") && padKeyDown(e)) return;
@@ -260,7 +261,7 @@ function onKeyDown(e) {
     else if (k === "y" || (k === "z" && e.shiftKey)) { e.preventDefault(); redo(); }
     else if (k === "r") { e.preventDefault(); e.shiftKey ? exportSong({ master: true }) : openExport(); }
     else if (k === "o" && e.shiftKey) { e.preventDefault(); openSongFile(); }
-    else if (k === "o" || k === "n") { e.preventDefault(); openSongs(); }
+    else if (k === "o" || k === "n") { e.preventDefault(); ProjLib.open({ create: k === "n" }); }
     else if (k === "t") { e.preventDefault(); toggleTyping(); }
     else if (k === "a" && WM.focused === "rack") { e.preventDefault(); S.selChs = new Set(S.d.channels.filter((c) => c.type !== "audio").map((c) => c.id)); WM.render("rack"); }
     else if (k === "b" && WM.focused === "playlist" && PL.sel) { e.preventDefault(); edit((dd) => { const x = dd.playlist.clips.find((y) => y.id === PL.sel); if (x) { const c = { ...x, id: uid(), start: x.start + x.len }; dd.playlist.clips.push(c); PL.sel = c.id; } }); }
@@ -387,6 +388,7 @@ async function boot() {
   openPlaylist();
   openRack();
   if (fresh) { const ws = $("#workspace"); const pw = WM.wins.playlist; pw.x = 0; pw.y = 0; pw.w = ws.clientWidth; pw.h = ws.clientHeight; WM.place(pw); const rk = WM.wins.rack; rk.x = 24; rk.y = 34; WM.place(rk); WM.focus("rack"); }
+  await ProjLib.boot();
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("keyup", onKeyUp);
   window.addEventListener("blur", () => { for (const p of [...S.pressed]) noteUp(p); });

@@ -17,7 +17,7 @@ import importlib
 import importlib.util
 import subprocess
 
-from . import __version__, jobs, project as P, songfile
+from . import __version__, jobs, library as LIB, project as P, songfile
 from .paths import DOWNLOADS, INSTALL_DIR, LOOPER, PLUGINS, SR, WEB_DIR, find_uv, load_settings, update_settings
 
 AUDIO_MODULES = ("numpy", "pedalboard", "soundfile", "sounddevice", "pyloudnorm", "matchering", "huggingface_hub", "mcp", "websockets")
@@ -74,6 +74,7 @@ class S:
     renders: dict[str, dict] = {}   # render requests for the window (from MCP)
     plugin_scan = False              # the start-up plugin check is still running
     start_file: str | None = None    # a .musico file Musi-Co was opened with
+    opened_file = False              # Musi-Co started with a song file, so it opens that song and not the library
     hwnd: int = 0                    # the Musi-Co window (Windows)
 
 
@@ -82,6 +83,7 @@ def store() -> P.Store:
         if S.start_file:
             try:
                 S.store = P.Store.open(songfile.open_path(Path(S.start_file)))
+                S.opened_file = True
             except Exception as e:
                 print("open song file:", e, flush=True)
             S.start_file = None
@@ -338,6 +340,61 @@ def project_open(body: dict = Body(...)):
     _stop_live()
     S.store = P.Store.open(body["id"])
     return {"version": S.store.version}
+
+
+# ---------------------------------------------------------------- project library
+@app.get("/api/library")
+def library_list():
+    st = store()
+    return {"projects": LIB.list_projects(), "current": st.data["id"], "show_at_start": LIB.show_at_start(),
+            "opened_file": S.opened_file, "icons": list(LIB.ICONS), "colors": P.COLORS}
+
+
+@app.post("/api/library/prefs")
+def library_prefs(body: dict = Body(...)):
+    if "show_at_start" in body:
+        LIB.set_show_at_start(bool(body["show_at_start"]))
+    return ok(show_at_start=LIB.show_at_start())
+
+
+@app.post("/api/library/{pid}")
+def library_edit(pid: str, body: dict = Body(...)):
+    """Change a song's name, color or icon. The open song is renamed like any edit (undo works, Save keeps it)."""
+    LIB.folder(pid)
+    out = {}
+    if "name" in body:
+        name = LIB.clean_name(body["name"])
+        st = store()
+        if pid == st.data["id"]:
+            st.edit(lambda d: d.update(name=name))
+            out["version"] = st.version
+        else:
+            LIB.rename_on_disk(pid, name)
+        out["name"] = name
+    if "color" in body or "icon" in body:
+        LIB.set_look(pid, body.get("color"), body.get("icon"))
+    return ok(**out)
+
+
+@app.post("/api/library/{pid}/cover")
+def library_cover_set(pid: str, file: UploadFile = File(...)):
+    data = file.file.read(LIB.MAX_COVER + 1)
+    LIB.set_cover(pid, file.filename or "", data)
+    return ok()
+
+
+@app.delete("/api/library/{pid}/cover")
+def library_cover_remove(pid: str):
+    LIB.remove_cover(pid)
+    return ok()
+
+
+@app.get("/api/library/{pid}/cover")
+def library_cover(pid: str):
+    p = LIB.cover_file(LIB.folder(pid))
+    if p is None:
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "max-age=604800"})
 
 
 @app.post("/api/open-folder")

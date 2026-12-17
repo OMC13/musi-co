@@ -37,7 +37,7 @@ async function openSongFile(path) {
   E.stop(); await flush();
   let r;
   try { r = await api("POST", "/api/project/open-file", { path }); } catch (e) { return toast(e.message, true); }
-  WM.close("songs"); WM.closeTransient(); await pull(true);
+  WM.close("songs"); WM.closeTransient(); await pull(true); ProjLib.close();
   S.songFile = r.path; UI.renderTitle();
   toast(`Opened ${String(r.path).split(/[\\/]/).pop()}.`);
 }
