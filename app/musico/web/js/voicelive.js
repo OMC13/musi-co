@@ -9,7 +9,7 @@
 
 if (typeof window !== "undefined") {
   const VLS = Object.assign({ tab: "play", trig: true, pitch: true, chordsOn: false, chord: "triad", key: "auto", scale: "chromatic", custom: Array(12).fill(true),
-    octave: 0, sens: 0.4, gate: 0.5, monitor: false, q: 0.25, steady: 0.5, resp: "bal", both: true, instant: true, trigs: null },
+    octave: 0, sens: 0.4, gate: 0.5, monitor: false, q: 0.25, steady: 0.5, resp: "bal", both: true, instant: true, trigs: null, ai: true, cal: null },
     (() => { try { return JSON.parse(localStorage.getItem("voicelive")) || {}; } catch (e) { return {}; } })());
   if (VLS.v !== 2 && VLS.v !== 3) { VLS.sens = 0.4; VLS.gate = 0.5; }
   if (VLS.v !== 3) { // 0.7.2: one Play page with triggers and pitch together, your own list of triggers
@@ -89,14 +89,14 @@ if (typeof window !== "undefined") {
     try { Mic.gain.connect(vl.node); } catch (e) {}
     // the notes are worked out in the audio thread; this is what it last said (the note playing, the pitch heard)
     vl.on = true; vl.trk = { note: null, raw: null }; vl.node.port.postMessage({ trk: VL.trackerOpts(VLS.steady, VLS.octave, curAllowed()), trkReset: true });
-    vlMode(); syncPads();
+    vlMode(); syncPads(); aiStart();
     clearInterval(vl.padTimer); vl.padTimer = setInterval(syncPads, 1500); // samples that were still loading, sounds changed elsewhere
     if (VLS.monitor) Mic.setMonitor(true, Mic.cfg().monVol);
     WM.render("voicelive");
   }
   function vlStop() {
     allOff();
-    vl.on = false; vl.training = null; clearInterval(vl.padTimer);
+    vl.on = false; vl.training = null; clearInterval(vl.padTimer); aiStop();
     if (VLS.monitor) Mic.setMonitor(false, Mic.cfg().monVol);
     if (vl.node) { vl.node.port.postMessage({ mode: "off" }); try { Mic.gain && Mic.gain.disconnect(vl.node); } catch (e) {} }
     if (!Mic.recording && !AudioCfg.get().monitor && !(window.Looper && Looper.usingMic())) Mic.close();
@@ -141,7 +141,8 @@ if (typeof window !== "undefined") {
   }
   function vlMsg(m) {
     if (m.type === "hit") onHit(m);
-    else if (m.type === "note") onNotes(m.ev);
+    else if (m.type === "note") onNotes(m);
+    else if (m.type === "calib") { if (vl.calHits) vl.calHits.push(m.t); }
     else if (m.type === "pitch") for (const fr of m.frames || [m]) onPitch(fr);
   }
 
@@ -160,17 +161,37 @@ if (typeof window !== "undefined") {
     vl.hitConf = r.conf ?? 0.5;
     if (!r.hits.length) { vl.lastHit = { cls: r.cls, how: r.how, v }; return; } // a breath, a noise, or a hummed note for the melody
     vl.lastHit = { cls: r.hits.join("+"), how: r.how, v, conf: r.conf };
-    const played = m.played || [];
+    const played = m.played || [], when = playAt(m.at);
     for (const id of r.hits) {
       vl.flash[id] = performance.now();
       const ch = padCh(id); if (!ch) continue;
       const c = Song.channel(S.d, ch), note = c?.root || 60;
-      if (!played.includes(id)) { E.keyOn(ch, note, v); setTimeout(() => E.keyOff(ch, note), 250); }
-      if (S.recArmed && E.playing && S.d.mode !== "song") padRecord({ ch, note }, v, beatOf(m.t));
+      if (!played.includes(id)) { E.keyOn(ch, note, v, when); setTimeout(() => E.keyOff(ch, note), 250 + Math.max(0, when - E.ctx.currentTime) * 1000); }
+      if (S.recArmed && E.playing && S.d.mode !== "song") padRecord({ ch, note }, v, beatOf(m.t - rtl()));
     }
   }
-  /* the song position when the sound started (the hit is known a few ms later) */
+  /* the song position at audio-clock time t. For recording, pass the time your sound reached the listener minus the
+     round trip (rtl): you sang in time with what you heard, which left the speakers that long before. */
   function beatOf(t) { const L = Song.loopBeats(S.d), b = E.beatAt(Math.min(t, E.ctx.currentTime)); return ((b % L) + L) % L; }
+
+  /* ---- steady timing. The audio thread decides each note at a known moment (`at`); the page hears of it a little later,
+     and that "later" jumps around (from under 1 ms to 15 ms and more while the screen is busy). Each note now plays a fixed
+     short time after it was decided, not the moment the news lands, so fast runs and drum rolls keep their rhythm. The
+     wait follows how late news usually is here (3 to 20 ms). Samples set to Instant play never wait: they play in the
+     audio thread itself. */
+  function playAt(at) {
+    const now = E.ctx.currentTime;
+    if (!(at > 0)) return now;
+    const L = vl.lags || (vl.lags = []);
+    L.push(Math.max(0, now - at)); if (L.length > 48) L.shift();
+    const s = [...L].sort((a, b) => a - b), p90 = s[Math.min(s.length - 1, Math.floor(s.length * 0.9))];
+    return Math.max(now, at + Math.min(0.02, Math.max(0.003, p90 + 0.0015)));
+  }
+  /* the round trip: from a click leaving the speakers to your answer reaching the listener. Measured when you have
+     measured it with these devices, otherwise what the drivers report (they can under-report). */
+  function vlCalKey() { const c = AudioCfg.get(); return [Mic.cfg().inDevice || "default", c.driver, c.out || "", E.asio ? "asio" : ""].join("|"); }
+  function vlCal() { const c = VLS.cal; return c && c.key === vlCalKey() ? c : null; }
+  function rtl() { const c = vlCal(); if (c) return c.ms / 1000; const d = vlDelay(); return d.input + d.output; }
 
   /* ---- pitch and chords */
   function onPitch(fr) {
@@ -187,27 +208,29 @@ if (typeof window !== "undefined") {
       if (vl.keyHist.reduce((a, b) => a + b, 0) > 40) for (let i = 0; i < 12; i++) vl.keyHist[i] *= 0.5;
     }
   }
-  /* notes from the audio thread: play them the moment they arrive */
-  function onNotes(evs) {
+  /* notes from the audio thread, played at steady times (playAt) */
+  function onNotes(m) {
     if (!vl.on || !VLS.pitch) return;
-    for (const ev of evs) {
-      if (ev.type === "on") { noteOff(); noteOn(ev); if (vl.trk) vl.trk.note = ev.p; }
-      else { noteOff(ev); if (vl.trk && vl.trk.note === ev.p) vl.trk.note = null; }
+    const when = playAt(m.at);
+    for (const ev of m.ev) {
+      if (ev.type === "on") { noteOff(ev.t, when); noteOn(ev, when); if (vl.trk) vl.trk.note = ev.p; }
+      else { noteOff(ev.t, when); if (vl.trk && vl.trk.note === ev.p) vl.trk.note = null; }
     }
   }
-  function noteOn(ev) {
+  function noteOn(ev, when = 0) {
     const ch = melodyCh(); if (!ch) { vl.err = "Pick a sound for your voice in Assign, or select a channel in the channel rack."; return; }
     let al = curAllowed();
     if (!al && VLS.chordsOn) { const k = detectedKey(); al = k ? VL.allowed(k.root, k.mode, null) : VL.allowed(((ev.p % 12) + 12) % 12, "major", null); }
     const ps = VLS.chordsOn ? VL.chord(ev.p, al, VLS.chord) : [ev.p];
-    for (const p of ps) E.keyOn(ch, p, ev.v);
-    const start = E.playing && S.recArmed && S.d.mode !== "song" ? beatOf(ev.t) : null;
+    for (const p of ps) E.keyOn(ch, p, ev.v, when);
+    const start = E.playing && S.recArmed && S.d.mode !== "song" ? beatOf(ev.t - rtl()) : null;
     vl.playing = ps.map((p) => ({ ch, p, v: ev.v, start }));
   }
-  function noteOff() {
+  /* t: when your note ended, by the audio clock (left out: now) */
+  function noteOff(t = null, when = 0) {
     for (const n of vl.playing) {
-      E.keyOff(n.ch, n.p);
-      if (n.start !== null && E.playing) writeNote(n, E.position());
+      E.keyOff(n.ch, n.p, when);
+      if (n.start !== null && E.playing) writeNote(n, t != null ? beatOf(t - rtl()) : E.position());
     }
     vl.playing = [];
   }
@@ -422,6 +445,9 @@ if (typeof window !== "undefined") {
       h("div", { class: "vl-card-head" }, h("b", {}, "Voice")),
       slider("Input level", VLS.gate, (v) => { VLS.gate = v; vlSave(); vlMode(); }, "Higher hears quieter humming; lower ignores room noise. It also follows your room's own noise by itself."),
       slider("Stickiness", VLS.steady, (v) => { VLS.steady = v; vlSave(); vlMode(); }, "Higher stays on one note through wobble, vibrato and room echo; lower follows very fast runs more closely. The middle suits most singing."),
+      h("div", { class: "vl-ai" }, dot(VLS.ai && vl.aiState !== "failed", "AI note check", () => { VLS.ai = !VLS.ai; vlSave(); if (VLS.ai) { vl.aiState = "off"; if (vl.on) aiStart(); } else aiStop(); WM.render("voicelive"); },
+        "A small pitch model (SwiftF0) listens along and keeps notes in the right octave. It runs on this computer, with no internet. Off: the usual note finder alone."),
+        h("span", { class: "muted" }, !VLS.ai ? "" : vl.aiState === "on" ? "On" : vl.aiState === "loading" ? "Starting…" : vl.aiState === "failed" ? "Could not start: notes work as before" : "")),
       rings);
     const status = h("canvas", { class: "vl-status" });
     S.scopes["vl:status"] = { cv: status, draw: drawStatus };
@@ -529,11 +555,71 @@ if (typeof window !== "undefined") {
       kb);
   }
 
+  /* ---- the AI note check: SwiftF0 in a worker, talking straight to the audio thread. If it can't start, or stops, the
+     usual note finder simply goes on alone. */
+  function aiStart() {
+    if (!VLS.ai || vl.ai || !vl.node || typeof Worker === "undefined") return;
+    let w;
+    try { w = new Worker("js/vlai-worker.mjs", { type: "module" }); } catch (e) { vl.aiState = "failed"; return; }
+    const ch = new MessageChannel();
+    vl.ai = w; vl.aiState = "loading";
+    const fail = (why) => { if (vl.ai !== w) return; aiStop(); vl.aiState = "failed"; console.warn("Voice Live AI note check:", why); if (WM.isOpen("voicelive")) WM.render("voicelive"); };
+    w.onmessage = (e) => {
+      const d = e.data || {};
+      if (vl.ai !== w) return;
+      if (d.ready) { vl.aiState = "on"; vl.node.port.postMessage({ aiPort: ch.port1 }, [ch.port1]); if (WM.isOpen("voicelive")) WM.render("voicelive"); }
+      else if (d.error) fail(d.error);
+      else if (d.stats) vl.aiMs = d.stats.ms;
+    };
+    w.onerror = (e) => fail(e.message || "the worker stopped");
+    w.postMessage({ port: ch.port2 }, [ch.port2]);
+  }
+  function aiStop() {
+    if (vl.node) vl.node.port.postMessage({ aiOff: true });
+    if (vl.ai) { try { vl.ai.terminate(); } catch (e) {} }
+    vl.ai = null; if (vl.aiState !== "failed") vl.aiState = "off";
+  }
+
+  /* ---- measure the round trip: 8 clicks, you clap (or say "ta") on each. Your sound reaches the listener late by the
+     speaker, ear, mic and driver delays together, which is exactly how far recordings need moving back. */
+  async function vlCalibrate() {
+    if (!vl.on) await vlStart();
+    if (!vl.on || !vl.node) return;
+    const ctx = E.ctx, N = 8, gap = 0.6, t0 = ctx.currentTime + 1, clicks = [], hits = [];
+    for (let i = 0; i < N; i++) {
+      const t = t0 + i * gap, o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = i % 4 ? 1500 : 2200;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.5, t + 0.001); g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+      o.connect(g).connect(E.G.out); o.start(t); o.stop(t + 0.06);
+      clicks.push(t);
+    }
+    vl.calHits = hits; vl.node.port.postMessage({ calib: true });
+    toast("Clap (or say “ta”) right on each of the 8 clicks.");
+    await new Promise((r) => setTimeout(r, (t0 + N * gap + 0.5 - ctx.currentTime) * 1000));
+    vl.node.port.postMessage({ calib: false }); vl.calHits = null;
+    // for each click, the first sound after it (a clap can come a little early)
+    const offs = [];
+    clicks.forEach((c, i) => { const t = hits.find((x) => x > c - 0.04 && x < c + gap * 0.75); if (t !== undefined && i >= 1) offs.push(t - c); });
+    const est = vlDelay(), estMs = Math.round((est.input + est.output) * 1000);
+    if (offs.length < 4) { choose("Delay not measured", `Only ${offs.length} of the claps were heard. Check the mic level (Input level) and try again a little louder.`, [{ label: "OK", value: 1, cls: "primary" }]); return; }
+    offs.sort((a, b) => a - b);
+    const med = offs[offs.length >> 1], spread = offs[offs.length - 1] - offs[0], ms = Math.max(0, Math.round(med * 1000));
+    if (spread > 0.12) { choose("Delay not measured", "The claps were too uneven to tell. Try again, as steadily as you can.", [{ label: "OK", value: 1, cls: "primary" }]); return; }
+    VLS.cal = { ms, key: vlCalKey(), est: estMs }; vlSave();
+    const extra = ms - estMs;
+    choose(`Round trip: ${ms} ms`, h("div", { class: "vl-help" },
+      h("p", {}, `What you record from now on is lined up by ${ms} ms, with these devices. The drivers report about ${estMs} ms.`),
+      extra > 40 ? h("p", { class: "muted" }, `About ${extra} ms more than the drivers report: the sound card, its driver or Bluetooth adds hidden delay. A wired USB interface with its own driver, a smaller buffer size in its control panel, or ASIO in Settings › Audio will feel much tighter.`) : h("p", { class: "muted" }, "Close to what the drivers report: the drivers are not adding hidden delay.")),
+      [{ label: "OK", value: 1, cls: "primary" }]);
+    WM.render("voicelive");
+  }
+
   /* ---- how long from your voice to your ears, part by part */
   function vlDelay() {
     const tr = Mic.stream?.getAudioTracks?.()[0], set = tr?.getSettings?.() || {};
     const input = typeof set.latency === "number" && set.latency > 0 ? set.latency : 0.01;
-    const output = (E.ctx?.baseLatency || 0) + (E.ctx?.outputLatency || 0.01);
+    // with ASIO the sound leaves through the ASIO driver, after the audio kept waiting for it
+    const asio = E.asio?.info, output = asio ? (E.ctx?.baseLatency || 0) + (asio.total_ms ?? asio.latency_ms ?? 10) / 1000 : (E.ctx?.baseLatency || 0) + (E.ctx?.outputLatency || 0.01);
     // a drum: measured for the response time (a clear kick or snare can play sooner), then played right there.
     // A note: a short pitch window, then a few steady readings (more with higher Stickiness).
     const listenTrig = respMs() / 1000 + 0.0015 + (VLS.instant ? 0 : 0.004), listenPitch = 0.006 + 0.0075 * (1 + VLS.steady);
@@ -541,8 +627,8 @@ if (typeof window !== "undefined") {
     const chId = VLS.pitch ? melodyCh() : null, vst = chId && Song.channel(S.d, chId)?.type === "vst" ? 0.02 : 0;
     return { input, output, listen, vst, ms: Math.round((input + output + listen + vst) * 1000) };
   }
-  function delayHelp() {
-    const d = vlDelay(), ms = (x) => `${Math.round(x * 1000)} ms`;
+  async function delayHelp() {
+    const d = vlDelay(), ms = (x) => `${Math.round(x * 1000)} ms`, cal = vlCal();
     const body = h("div", { class: "vl-help" },
       h("p", { class: "muted" }, `Right now: microphone in ${ms(d.input)}, sound out ${ms(d.output)}, listening ${ms(d.listen)}${d.vst ? `, plugin engine ${ms(d.vst)}` : ""}. Under about 30 ms feels instant; most of the rest comes from the sound card and its driver.`),
       h("ul", {},
@@ -551,8 +637,14 @@ if (typeof window !== "undefined") {
         h("li", {}, "In Settings › Audio, keep Latency on Lowest. In Windows sound settings, turn off audio enhancements for the mic and the speakers, and set both to 48 kHz."),
         h("li", {}, "For drums, keep Instant play on (Triggers page) and use samples: they play straight from the listener. A clear kick or snare plays before the response time is up; Response Fast (6 ms) is quickest, so train a few more takes with it."),
         h("li", {}, "Notes start as soon as your pitch is clear. Built-in instruments and samples answer fastest; VST plugins go through a separate engine that adds a little delay."),
-        h("li", {}, "Turn off Hear my mic if you hear yourself twice.")));
-    choose(`Delay ≈ ${d.ms} ms`, body, [{ label: "OK", value: 1, cls: "primary" }]);
+        h("li", {}, "Turn off Hear my mic if you hear yourself twice."),
+        h("li", {}, "If notes land late in what you record, or the delay comes and goes, press Measure my delay. It finds the real round trip, and recordings line up by it.")),
+      h("p", { class: "muted" }, cal ? `Recording lines up by ${cal.ms} ms (measured with these devices).` : `Recording lines up by about ${Math.round((d.input + d.output) * 1000)} ms (what the drivers report; not measured yet).`));
+    const btns = [{ label: "Measure my delay", value: "cal" }, { label: "OK", value: 1, cls: "primary" }];
+    if (cal) btns.unshift({ label: "Forget measurement", value: "forget" });
+    const r = await choose(`Delay ≈ ${d.ms} ms`, body, btns);
+    if (r === "cal") vlCalibrate();
+    else if (r === "forget") { VLS.cal = null; vlSave(); }
   }
 
   /* ================================================================== DRAWING (each frame) */

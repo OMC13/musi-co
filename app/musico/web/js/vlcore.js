@@ -30,6 +30,8 @@
     KEY_PROFILE: { major: [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88], minor: [6.33, 2.68, 3.52, 5.38, 2.6, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17] },
     /* how long after the start of a hit it is measured: shorter is sooner, longer tells similar sounds apart better */
     RESP: { fast: 6, bal: 12, precise: 20 },
+    /* the AI note check's readings count from this sureness (the model calls a frame voiced from 0.5) */
+    AI_CONF: 0.55,
 
     midi: (f) => 69 + 12 * Math.log2(f / 440),
     name: (p) => VL.NAMES[((Math.round(p) % 12) + 12) % 12] + (Math.floor(Math.round(p) / 12) - 1),
@@ -316,14 +318,19 @@
       reset() {
         this.note = null; this.sung = null; this.raw = null; this.cand = null; this.unv = 0; this.since = 0; this.hold = 0;
         this.recent = []; this.oct = 0; this.pk = 0; this.dipMin = null; this.re = false; this.holdMax = 0; this.holdMin = null;
+        this.ai = null;
       }
+      /* the AI note check (a small pitch model in its own thread) heard this: { m: the note as a MIDI number, conf, t: the
+         moment of the voice it describes }. It hears about 30 to 50 ms late, so it never starts or delays a note; it
+         only says which octave the voice is in, the one thing the fast pitch reader gets wrong in echo or on bright vowels. */
+      aiHint(h) { this.ai = h && h.conf >= VL.AI_CONF && h.m > 30 && h.m < 100 ? h : null; }
       /* no new note for a moment (a drum hit just fired, and its burst is not a sung note). The wait goes on while the
          hit's sound keeps fading (a kick's low tail can sound like a hummed note), up to a quarter second. */
       holdOff(ms) { this.hold = Math.max(this.hold, ms); this.holdMax = 250; this.holdMin = null; this.cand = null; }
       start(ev, m, rms, t, conf) { // a fresh note (or the same note played again): the old one ends at the same moment
         const o = this.o, p = VL.snap(m, o.allowed);
         if (this.note !== null) ev.push({ type: "off", p: this.note, t });
-        this.sung = p; this.note = p + 12 * o.octave; this.since = 0; this.recent = []; this.oct = 0; this.re = false;
+        this.sung = p; this.note = p + 12 * o.octave; this.since = 0; this.recent = []; this.oct = 0; this.re = false; this.noteT = t;
         this.pk = rms; this.dipMin = null; this.cand = null;
         ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(rms), t, conf });
       }
@@ -348,10 +355,16 @@
           return ev;
         }
         this.unv = 0;
-        let m = VL.midi(fr.f);
+        let m = VL.midi(fr.f), aiOk = false;
+        // the AI note check heard this voice a moment ago: a reading an octave (or two) away from it is put in its octave
+        const ai = this.ai;
+        if (ai && fr.t - ai.t < 0.09 && fr.t - ai.t > -0.02) {
+          const k = Math.round((m - ai.m) / 12);
+          if (Math.abs(m - ai.m - 12 * k) < 0.7) { m -= 12 * k; aiOk = true; }
+        }
         // a single reading an octave away from the note being held is almost always a mistake of the pitch reader;
-        // an octave leap that holds is real
-        if (this.sung !== null && Math.abs(Math.abs(m - this.sung) - 12) < 0.7) { if ((this.oct += dt) < o.octMs) m += m > this.sung ? -12 : 12; }
+        // an octave leap that holds is real (and when the AI check hears the same octave, it is real at once)
+        if (this.sung !== null && Math.abs(Math.abs(m - this.sung) - 12) < 0.7) { if (aiOk) this.oct = o.octMs; else if ((this.oct += dt) < o.octMs) m += m > this.sung ? -12 : 12; }
         else this.oct = 0;
         this.raw = m;
         const rms = fr.rms || 0;
@@ -369,6 +382,15 @@
           return ev;
         }
         this.since += dt;
+        // the AI check has now heard this note and hears it an octave away: the note started in the wrong octave (an echo
+        // of the last note, or a bright vowel). Move it at once.
+        if (aiOk && ai.t > this.noteT + 0.005 && Math.abs(Math.abs(m - this.sung) - 12) < 0.7 && VL.snap(m, o.allowed) !== this.sung) {
+          const p = VL.snap(m, o.allowed);
+          ev.push({ type: "off", p: this.note, t: fr.t });
+          this.note = p + 12 * o.octave; this.sung = p; this.since = 0; this.oct = 0; this.recent = []; this.noteT = fr.t;
+          ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(rms), t: fr.t, legato: true, conf: fr.conf, fix: true });
+          return ev;
+        }
         if (this.hold > 0) { this.recent = []; return ev; } // a drum hit's sound is not a change of note
         // a new attack inside a note: the voice dips (a consonant) and comes back
         this.pk = Math.max(rms, this.pk * Math.pow(0.5, dt / 300));
@@ -388,7 +410,7 @@
         if (p === this.sung || Math.abs(med - this.sung) < 0.5 + o.margin) return ev;
         // the voice has settled on another note
         ev.push({ type: "off", p: this.note, t: fr.t });
-        this.note = p + 12 * o.octave; this.sung = p; this.since = 0; this.oct = 0; this.pk = rms; this.dipMin = null;
+        this.note = p + 12 * o.octave; this.sung = p; this.since = 0; this.oct = 0; this.pk = rms; this.dipMin = null; this.noteT = fr.t;
         ev.push({ type: "on", p: this.note, v: VL.melodyVelocity(rms), t: fr.t, legato: true, conf: fr.conf });
         return ev;
       }

@@ -147,7 +147,24 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       if (m.play) this.play(m.play.i, m.play.v, 0);
       if (m.trk) { if (this.trk) Object.assign(this.trk.o, m.trk); else this.trk = new VL.Tracker(m.trk); }
       if (m.trkReset && this.trk) this.trk.reset();
+      // the AI note check: the voice goes to it 16 ms at a time (already filtered and at about 16 kHz), its readings come back
+      if (m.aiPort) {
+        this.aiPort = m.aiPort; this.aiBuf = new Float32Array(Math.round(this.dsr * 0.016)); this.aiN = 0;
+        this.aiPort.onmessage = (ev) => { const h = ev.data && ev.data.hint; if (h && this.trk) this.trk.aiHint(h); };
+      }
+      // delay measuring: report every sharp attack (a clap or a click), with the audio clock time of its first sample
+      if (m.calib != null) { this.calib = !!m.calib; this.cEnv = 0; this.cWait = 0; }
+      if (m.aiOff) { if (this.aiPort) try { this.aiPort.close(); } catch (e) {} this.aiPort = null; if (this.trk) this.trk.aiHint(null); }
     };
+  }
+  calibrate(x) {
+    const a = 1 - Math.exp(-1 / (sampleRate * 0.03));
+    for (let i = 0; i < x.length; i++) {
+      const v = Math.abs(x[i]);
+      if (this.cWait > 0) this.cWait--;
+      else if (v > 0.05 && v > this.cEnv * 6 + 0.01) { this.port.postMessage({ type: "calib", t: currentTime + i / sampleRate, peak: v }); this.cWait = Math.round(sampleRate * 0.15); }
+      this.cEnv += (v - this.cEnv) * a;
+    }
   }
   static lowpass(fc) { // biquad, Butterworth
     const w = 2 * Math.PI * fc, c = Math.cos(w), s = Math.sin(w) / Math.SQRT2, a0 = 1 + s;
@@ -335,6 +352,13 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
       s[1] = s[0]; s[0] = x[i]; s[3] = s[2]; s[2] = y;
       if (++this.dc < this.D) continue;
       this.dc = 0; dr[this.dn++ % DL] = y;
+      if (this.aiPort) {
+        this.aiBuf[this.aiN++] = y;
+        if (this.aiN === this.aiBuf.length) {
+          this.aiPort.postMessage({ x: this.aiBuf, t: currentTime + i / sampleRate, sr: this.dsr }, [this.aiBuf.buffer]);
+          this.aiBuf = new Float32Array(this.aiBuf.length); this.aiN = 0;
+        }
+      }
       if (++this.since < this.hop || this.dn < this.dw + this.tauMax) continue;
       this.since = 0; this.yin(currentTime + i / sampleRate);
     }
@@ -381,7 +405,7 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
   reading(fr) {
     if (this.trk) {
       const ev = this.trk.feed(fr);
-      if (ev.length) this.port.postMessage({ type: "note", ev });
+      if (ev.length) this.port.postMessage({ type: "note", ev, at: currentTime }); // `at`: when it was decided, for steady timing
       fr.raw = this.trk.raw; fr.note = this.trk.note;
     }
     this.pf.push(fr);
@@ -389,6 +413,7 @@ class VoiceLiveProcessor extends AudioWorkletProcessor {
   }
   process(inputs, outputs) {
     const inp = inputs[0];
+    if (inp && inp.length && this.calib) this.calibrate(inp[0]);
     if (inp && inp.length && this.mode !== "off") {
       const L = inp[0], R = inp[1] || inp[0], n = L.length, x = new Float32Array(n);
       for (let i = 0; i < n; i++) x[i] = (L[i] + R[i]) * 0.5;
