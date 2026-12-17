@@ -21,7 +21,10 @@
       tom: { name: "Tom", hint: "“dun”, “bom”", color: "#FF8A3D", find: [/tom/i, /conga|bongo|darbuka|derbouka/i] },
       crash: { name: "Crash", hint: "“kssshh”", color: "#4FC3F7", find: [/crash|cymbal/i, /ride|splash/i] },
       custom: { name: "My sound", hint: "any sound you like", color: "#A0A4AE", find: [] },
+      // sounds of your voice that must never play a drum (a high "mm", talking, breathing): trained like a drum, then ignored
+      voice: { name: "Not a drum", hint: "“mm”, a hum, a word: sounds to ignore", color: "#6B6F7A", find: [], ignore: true },
     },
+    ignored: (id) => /^voice/.test(id || ""),
     COLORS: ["#FF5A3C", "#2FD3B5", "#E8B04B", "#C98BFF", "#5B8CFF", "#F27BB0", "#9BD04A", "#4FC3F7"],
     NAMES: ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"],
     SCALES: { chromatic: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], major: [0, 2, 4, 5, 7, 9, 11], minor: [0, 2, 3, 5, 7, 8, 10], hijaz: [0, 1, 4, 5, 7, 8, 10],
@@ -222,7 +225,7 @@
         else L = pres(T[inn], c) * (2 + 3 * strict);
         return Math.max(L, 0.015 + 0.03 * strict);
       };
-      const cand = M.have.filter((c) => (M.vecs[c] || []).length >= 3 && MK[c]?.length && T[c]);
+      const cand = M.have.filter((c) => !VL.ignored(c) && (M.vecs[c] || []).length >= 3 && MK[c]?.length && T[c]);
       let best = null;
       for (let i = 0; i < cand.length; i++) for (let j = i + 1; j < cand.length; j++) {
         const a = cand[i], b = cand[j];
@@ -246,13 +249,16 @@
         if (cls === "hat" && !ids.includes("hat") && ids.includes("ohat")) cls = "ohat";
         if (cls === "kick" && tonal && ids.includes("bass")) cls = "bass";
         if (M.have.length === 1 && M.have[0] === "ohat" && cls === "hat") cls = "ohat";
-        if (opt.pitch && tonal && cls !== "bass") return { hits: [], cls, how: "tonal", conf: 0.5, tonal };
+        if (tonal && cls !== "bass" && (opt.pitch || cls !== "kick")) return { hits: [], cls, how: "tonal", conf: 0.5, tonal };
         return { hits: ids.includes(cls) ? [cls] : [], cls, how: "rule", conf: 0.5, tonal };
       }
       const v = VL.vec(f, M.ver), r = VL.knn(v, M);
       const reject = M.rej != null && r.d > M.rej;
-      // a hummed note that none of your tonal sounds claims belongs to the melody
-      if (opt.pitch && tonal && !M.tonalIds.includes(r.cls) && !(r.d < (M.rej || 2) * 0.45)) return { hits: [], cls: r.cls, how: "tonal", conf: r.conf, d: r.d, tonal };
+      // closest to a sound you trained as "Not a drum"
+      if (VL.ignored(r.cls) && !reject) return { hits: [], cls: r.cls, how: "voice", conf: r.conf, d: r.d, tonal };
+      // a hummed note that none of your tonal sounds claims is not a drum (it plays the melody when Pitch is on)
+      // (with Pitch off, a pitched sound closest to your kick stays a kick: many beatboxers hum their kick)
+      if (tonal && (opt.pitch || !/^kick/.test(r.cls)) && !M.tonalIds.includes(r.cls) && !(r.d < (M.rej || 2) * 0.45)) return { hits: [], cls: r.cls, how: "tonal", conf: r.conf, d: r.d, tonal };
       if (reject) return { hits: [], cls: r.cls, how: "ignored", conf: r.conf, d: r.d, reject: true, tonal };
       let hits = [r.cls];
       if (opt.both) { const p = VL.decompose(f, M, 0.5, opt.feats || M.bands); if (p) hits = p; }

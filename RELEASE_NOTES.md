@@ -1,3 +1,9 @@
+## Unreleased (Voice Live: hums are not drums)
+
+- Voice Live no longer takes a hummed "mm" for a snare when Pitch is off and no sounds are trained. In tests, hums played as drums went from 75 of 75 to 3 of 75, with every kick kept.
+- New trainable sound "Not a drum": record your hums, words and breaths that set off drums by mistake, and Voice Live ignores them.
+- New AI light in the Voice Live top bar: it shows when the AI note check is listening, and flashes each time it corrects a note.
+
 ## Musi-Co 0.7.5
 
 ### Musi-Co updates itself

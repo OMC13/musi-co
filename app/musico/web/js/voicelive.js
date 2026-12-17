@@ -58,7 +58,7 @@ if (typeof window !== "undefined") {
     for (const re of VL.kind(t || { kind: id }).find || []) { const ch = d.channels.find((c) => c.type === "sampler" && re.test(c.name || "")); if (ch) return ch.id; }
     return null;
   }
-  function padCh(id) { const c = vlCfg().pads?.[id]; return c && Song.channel(S.d, c) ? c : autoPad(id); }
+  function padCh(id) { if (VL.ignored(id)) return null; const c = vlCfg().pads?.[id]; return c && Song.channel(S.d, c) ? c : autoPad(id); }
   function melodyCh() { const id = vlCfg().ch; return id && Song.channel(S.d, id) ? id : S.selCh; }
   function setCfg(fn) { edit((d) => { const c = JSON.parse(JSON.stringify(d.voicelive || {})); fn(c); d.voicelive = c; }); syncPads(); }
 
@@ -213,7 +213,10 @@ if (typeof window !== "undefined") {
     if (!vl.on || !VLS.pitch) return;
     const when = playAt(m.at);
     for (const ev of m.ev) {
-      if (ev.type === "on") { noteOff(ev.t, when); noteOn(ev, when); if (vl.trk) vl.trk.note = ev.p; }
+      if (ev.type === "on") {
+        noteOff(ev.t, when); noteOn(ev, when); if (vl.trk) vl.trk.note = ev.p;
+        if (ev.fix) { vl.aiFix = performance.now(); vl.aiFixes = (vl.aiFixes || 0) + 1; const el = document.querySelector(".vl-aib"); if (el) { el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash"); } }
+      }
       else { noteOff(ev.t, when); if (vl.trk && vl.trk.note === ev.p) vl.trk.note = null; }
     }
   }
@@ -392,6 +395,7 @@ if (typeof window !== "undefined") {
       h("button", { class: "vl-power" + (vl.on ? " on" : ""), "data-tip": vl.on ? "Stop listening" : "Start listening", onclick: () => (vl.on ? vlStop() : vlStart()) }, glyphSvg("mic", "currentColor", 16), vl.on ? "Listening" : "Off"),
       levelMeter(() => Mic.level(), "lmeter vl-meter"),
       h("button", { class: "vl-lat" + (d.ms > 60 ? " slow" : ""), "data-tip": "About how long from your voice to the sound in your ears. Press to see how to lower it.", onclick: delayHelp }, `Delay ≈ ${d.ms} ms`),
+      aiBadge(),
       h("span", { class: "spacer" }),
       h("label", { class: "vl-check", "data-tip": "Hear your own voice too. Use headphones." }, h("input", { type: "checkbox", checked: !!VLS.monitor, onchange: (e) => { VLS.monitor = e.target.checked; vlSave(); if (vl.on) Mic.setMonitor(VLS.monitor, Mic.cfg().monVol); } }), "Hear my mic"),
       h("button", { class: "vl-rec" + (recOn ? " on" : ""), "data-tip": "Plays the pattern and writes what you perform into it", onclick: vlRecord }, h("i", { class: "recdot" }), recOn ? "Stop recording" : "Record into pattern")));
@@ -468,7 +472,7 @@ if (typeof window !== "undefined") {
         h("div", { class: "vl-ttakes" }, tr ? h("span", { class: "vl-dots" }, ...Array.from({ length: TRAIN_N }, (_, i) => h("i", { class: i < vl.trainCount ? "on" : "" })))
           : h("span", { class: "muted" }, n ? `${n} take${n > 1 ? "s" : ""}` : "Not trained"),
           M.missing.includes(t.id) && !tr ? h("small", { class: "vl-warn", "data-tip": "These takes are from an older version and can't be measured the new way. Retrain for the best results." }, "Retrain") : null),
-        padSoundField(t.id),
+        K.ignore ? h("small", { class: "muted vl-tignore" }, "Never plays: train it with your hums and words that set off drums by mistake") : padSoundField(t.id),
         h("div", { class: "vl-tbtns" },
           h("button", { class: "btn sm" + (tr ? " primary" : ""), "data-tip": n ? `Make the sound ${TRAIN_N} more times. More takes, in different ways and loudness, make it more accurate (up to ${TRAIN_MAX}).` : `Make the sound ${TRAIN_N} times with short pauses`,
             onclick: () => train(t.id) }, tr ? `Listening… ${vl.trainCount}/${TRAIN_N}` : n ? `Add ${TRAIN_N}` : "Train"),
@@ -476,7 +480,7 @@ if (typeof window !== "undefined") {
           h("button", { class: "btn sm", "data-tip": "Remove this sound", "aria-label": "Remove", onclick: () => removeTrigger(t.id) }, "✕")));
       list.append(row);
     }
-    if (VLS.trigs.length < VL.MAX_TRIGS) list.append(h("button", { class: "btn vl-addrow", onclick: (e) => addMenu(e.currentTarget) }, "＋ Add a sound (bass, clap, rim, tom, crash, your own)"));
+    if (VLS.trigs.length < VL.MAX_TRIGS) list.append(h("button", { class: "btn vl-addrow", onclick: (e) => addMenu(e.currentTarget) }, "＋ Add a sound (bass, clap, rim, tom, crash, your own, Not a drum)"));
     p.append(list);
     const trained = M.have.length, t = M.test;
     const howWell = trained < 2 ? "Kick, snare and hat work right away. Train your own takes for better results; a bass, an open hat or your own sounds need training."
@@ -531,7 +535,7 @@ if (typeof window !== "undefined") {
       h("div", { class: "vl-row" }, melodySoundField(),
         sel("Octave", VLS.octave, [[-2, "−2"], [-1, "−1"], [0, "As sung"], [1, "+1"], [2, "+2"]], (v) => { VLS.octave = +v; allOff(); rerender(); }))));
     const pads = h("div", { class: "vl-assign" });
-    for (const t of VLS.trigs) pads.append(h("div", { class: "vl-arow", style: { "--c": trigColor(t.id) } }, h("span", { class: "vl-swatch" }), h("b", {}, t.name), padSoundField(t.id, "")));
+    for (const t of VLS.trigs) if (!VL.kind(t).ignore) pads.append(h("div", { class: "vl-arow", style: { "--c": trigColor(t.id) } }, h("span", { class: "vl-swatch" }), h("b", {}, t.name), padSoundField(t.id, "")));
     p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Triggers")), pads));
     p.append(h("div", { class: "vl-card" }, h("div", { class: "vl-card-head" }, h("b", {}, "Recording")),
       h("div", { class: "vl-row" }, sel("Record timing", VLS.q, [[0.25, "Snap to 1/16"], [0.5, "Snap to 1/8"], [0, "Keep my feel"]], (v) => { VLS.q = +v; vlSave(); }),
@@ -555,6 +559,14 @@ if (typeof window !== "undefined") {
       kb);
   }
 
+  /* the AI light in the top bar: lit while the AI note check is listening, it flashes each time it corrects a note */
+  function aiBadge() {
+    const st = !VLS.ai ? "off" : vl.aiState === "on" && vl.on ? "on" : vl.aiState === "loading" ? "loading" : vl.aiState === "failed" ? "failed" : "ready";
+    const label = { off: "AI off", on: "AI on", loading: "AI starting…", failed: "AI unavailable", ready: "AI" }[st];
+    const tip = { off: "The AI note check is off. Press to turn it on.", on: `The AI note check is listening. It flashes when it corrects a note's octave${vl.aiFixes ? ` (${vl.aiFixes} so far)` : ""}. Press to turn it off.`,
+      loading: "The AI note check is starting.", failed: "The AI note check could not start on this computer; notes work as before.", ready: "The AI note check starts when you start listening. Press to turn it off." }[st];
+    return h("button", { class: "vl-aib " + st, "data-tip": tip, onclick: () => { VLS.ai = !VLS.ai; vlSave(); if (VLS.ai) { vl.aiState = "off"; if (vl.on) aiStart(); } else aiStop(); WM.render("voicelive"); } }, h("i"), label);
+  }
   /* ---- the AI note check: SwiftF0 in a worker, talking straight to the audio thread. If it can't start, or stops, the
      usual note finder simply goes on alone. */
   function aiStart() {
@@ -707,7 +719,8 @@ if (typeof window !== "undefined") {
     const nm = lh ? String(lh.cls).split("+").map(trigName).join(" + ") : "";
     const txt = !vl.on ? "Press Off to start listening" : vl.training ? `Make the ${trigName(vl.training)} sound: ${vl.trainCount} of ${TRAIN_N}` : !lh ? (VLS.trig && VLS.pitch ? "Beatbox, hum or sing" : VLS.trig ? "Beatbox into the mic" : "Hum or sing") :
       lh.how === "ignored" ? "Last: ignored, it didn't sound like any of your trained sounds" :
-      lh.how === "tonal" ? "Last: a hummed note, played as melody" :
+      lh.how === "tonal" ? (VLS.pitch ? "Last: a hummed note, played as melody" : "Last: a hummed note, not a drum (ignored)") :
+      lh.how === "voice" ? `Last: ${trigName(lh.cls)}, ignored` :
       `Last: ${nm} · velocity ${lh.v}${lh.how === "trained" ? " · from your training" : lh.how === "training" ? " · learning" : ""}`;
     g.fillText(txt, w / 2, hh / 2);
   }
