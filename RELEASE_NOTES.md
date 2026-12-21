@@ -1,3 +1,12 @@
+## Musi-Co 0.7.6
+
+### ASIO that works with audio interfaces
+- **ASIO now starts with your interface's own driver** (Behringer UMC, Focusrite, and others). Leave it on *Automatic* and Musi-Co picks your interface's driver over generic ones like ASIO4ALL. The driver is remembered by its name, so it is found again even when other devices are plugged in.
+- **Your microphone through ASIO**: the interface's inputs now come in through the same ASIO stream as the sound going out (ASIO drivers serve one stream at a time). Choose Input 1, Input 2 or both in **Settings › Audio**. Recording, Voice Live and the looper use it, with a shorter delay than before.
+- **Windows audio is released while ASIO runs**, so the interface isn't held by two drivers at once.
+- **Shorter delay**: less audio is kept waiting between Musi-Co and the driver.
+- **Clear messages** when ASIO can't start: no driver installed, a sample rate the driver refuses, or another program (FL Studio, a browser tab) holding the driver. If a buffer size is refused, Musi-Co tries the driver's own size. Every attempt is written to the log.
+
 ## Musi-Co 0.7.5
 
 ### Musi-Co updates itself

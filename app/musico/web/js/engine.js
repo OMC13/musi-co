@@ -258,26 +258,43 @@ const E = {
   async asioStart() {
     const cfg = AudioCfg.get();
     const st = await api("GET", "/api/audio/devices");
-    const dev = st.asio_output;
-    if (dev === null || dev === undefined) throw new Error("Choose an ASIO device in Settings › Audio.");
+    if (!st.available) throw new Error("Install the audio components first (Settings › Components).");
+    if (!st.asio) throw new Error("Windows reports no ASIO driver. Install your interface's driver (Behringer UMC: \"UMC Driver\" from behringer.com) and restart Musi-Co.");
+    const dev = st.asio_output ?? ""; // a name, or empty: the engine picks the interface's own driver
+    const inputs = st.asio_input || "1";
     this.asioStop();
+    const micWasOpen = !!(window.Mic && Mic.src);
+    if (micWasOpen) Mic.close();
     const ws = new WebSocket(`ws://${location.host}/ws/asio`);
     ws.binaryType = "arraybuffer";
     const ready = new Promise((res, rej) => {
-      ws.onopen = () => ws.send(JSON.stringify({ device: dev, rate: this.ctx.sampleRate, block: st.asio_block || 256 }));
-      ws.onmessage = (m) => { const r = JSON.parse(m.data); if (r.ok) res(r); else rej(new Error(r.error)); };
+      ws.onopen = () => ws.send(JSON.stringify({ device: dev, rate: this.ctx.sampleRate, block: st.asio_block || 256, inputs }));
+      ws.onmessage = (m) => { if (typeof m.data !== "string") return; const r = JSON.parse(m.data); if (r.ok) res(r); else rej(new Error(r.error)); };
       ws.onerror = () => rej(new Error("Could not reach the audio engine."));
-      setTimeout(() => rej(new Error("The ASIO driver did not answer.")), 8000);
+      setTimeout(() => rej(new Error("The ASIO driver did not answer within 10 seconds.")), 10000);
     });
-    const info = await ready;
+    let info;
+    try { info = await ready; } catch (e) { try { ws.close(); } catch (er) {} throw e; }
+    const block = info.block || st.asio_block || 256;
     const tap = new AudioWorkletNode(this.ctx, "tap", { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2] });
-    tap.port.postMessage({ size: Math.max(256, Math.min(2048, (st.asio_block || 256) * 2)) });
-    tap.port.onmessage = (e) => { if (ws.readyState === 1 && ws.bufferedAmount < 1 << 18) ws.send(e.data.buffer); };
+    tap.port.postMessage({ size: Math.max(128, Math.min(1024, block)) });
+    tap.port.onmessage = (e) => { if (ws.readyState === 1 && ws.bufferedAmount < 1 << 17) ws.send(e.data.buffer); };
     const silent = this.ctx.createGain(); silent.gain.value = 0;
     try { this.G.out.disconnect(this.ctx.destination); } catch (e) {}
     this.G.out.connect(tap); tap.connect(silent).connect(this.ctx.destination);
-    ws.onclose = () => { if (this.asio && this.asio.ws === ws) { toast("ASIO output stopped. Musi-Co plays through Windows audio again."); this.asioStop(); } };
-    this.asio = { ws, tap, silent, info };
+    // the microphone through the same ASIO stream
+    let inNode = null;
+    if (info.inputs) {
+      inNode = new AudioWorkletNode(this.ctx, "asioin", { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+      inNode.port.postMessage({ target: Math.max(256, block * 2) });
+    }
+    ws.onmessage = (m) => { if (typeof m.data !== "string" && inNode) inNode.port.postMessage(m.data, [m.data]); };
+    // let go of the Windows output: the ASIO driver plays everything now, and the interface isn't held twice
+    let sinkNone = false;
+    if (this.ctx.setSinkId) { try { await this.ctx.setSinkId({ type: "none" }); sinkNone = true; } catch (e) {} }
+    ws.onclose = () => { if (this.asio && this.asio.ws === ws) { toast("ASIO stopped. Musi-Co plays through Windows audio again."); this.asioStop(); } };
+    this.asio = { ws, tap, silent, info, inNode, sinkNone };
+    if (micWasOpen) Mic.open().catch(() => {});
     UI.status(`ASIO · ${info.device} · ${info.total_ms ?? info.latency_ms} ms`);
     setTimeout(() => UI.status(""), 4000);
     return info;
@@ -285,10 +302,15 @@ const E = {
   asioStop() {
     const a = this.asio; this.asio = null;
     if (!a) return;
+    const micWasAsio = window.Mic && Mic.asioIn;
+    if (micWasAsio) Mic.close();
     try { this.G.out.disconnect(a.tap); } catch (e) {}
     try { a.tap.disconnect(); a.silent.disconnect(); } catch (e) {}
+    try { a.inNode && a.inNode.disconnect(); } catch (e) {}
     try { a.ws.close(); } catch (e) {}
     try { this.G.out.connect(this.ctx.destination); } catch (e) {}
+    if (a.sinkNone && this.ctx.setSinkId) this.ctx.setSinkId(AudioCfg.get().out || "").catch(() => {});
+    if (micWasAsio) Mic.open().catch(() => {});
   },
 
   /* ---------- timing */

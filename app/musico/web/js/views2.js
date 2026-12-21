@@ -413,16 +413,31 @@ async function audioPane() {
   const web = await webDevices();
   const wrap = h("div", { class: "col audiopane" });
   // ------------------------------------------------ OUTPUT
-  const driver = h("select", {}, h("option", { value: "wasapi", selected: cfg.driver !== "asio" }, "Windows audio (WASAPI, shared)"), h("option", { value: "asio", selected: cfg.driver === "asio", disabled: !d.asio }, "ASIO (low latency)" + (d.asio ? "" : " · no ASIO driver found")));
+  const driver = h("select", {}, h("option", { value: "wasapi", selected: cfg.driver !== "asio" }, "Windows audio (WASAPI, shared)"), h("option", { value: "asio", selected: cfg.driver === "asio" }, "ASIO (low latency)" + (d.asio ? "" : " · no ASIO driver found")));
   const outSel = h("select", {}, h("option", { value: "" }, "Windows default"), ...web.outs.filter((o) => o.deviceId !== "default").map((o) => h("option", { value: o.deviceId, selected: cfg.out === o.deviceId }, devName(o))));
   outSel.addEventListener("change", async () => { AudioCfg.set({ out: outSel.value }); try { await E.setOutput(outSel.value); toast("Output device changed."); } catch (e) { toast(e.message, true); } });
-  const asioOuts = d.outputs.filter((o) => /asio/i.test(o.hostapi));
-  const asioSel = h("select", {}, h("option", { value: "" }, asioOuts.length ? "Choose an ASIO driver…" : "No ASIO driver found"), ...asioOuts.map((o) => h("option", { value: o.id, selected: d.asio_output === o.id }, o.name)));
+  const asioDevs = d.asio_devices || d.outputs.filter((o) => /asio/i.test(o.hostapi)).map((o) => ({ name: o.name, inputs: 0, outputs: o.channels }));
+  const asioSel = h("select", {}, h("option", { value: "" }, asioDevs.length ? "Automatic (your interface's own driver)" : "No ASIO driver found"),
+    ...asioDevs.map((o) => h("option", { value: o.name, selected: d.asio_output === o.name }, `${o.name}${o.inputs ? ` · ${o.inputs} in / ${o.outputs} out` : ""}`)));
   const blockSel = h("select", {}, ...[64, 128, 256, 512, 1024, 2048].map((n) => h("option", { value: n, selected: (d.asio_block || 256) === n }, `${n} samples (${((n / (E.ctx.sampleRate || 44100)) * 1000).toFixed(1)} ms)`)));
+  const asioInSel = h("select", {}, ...[["1", "Input 1 (mono)"], ["2", "Input 2 (mono)"], ["1+2", "Inputs 1 + 2 (stereo)"], ["off", "Off (output only)"]].map(([v, l]) => h("option", { value: v, selected: (d.asio_input || "1") === v }, l)));
+  const asioState = E.asio ? h("span", { class: "ok" }, `Running · ${E.asio.info.device} · out ${E.asio.info.total_ms ?? E.asio.info.latency_ms} ms${E.asio.info.inputs ? ` · mic in ${E.asio.info.in_ms} ms` : ""}`)
+    : d.bridge?.error ? h("span", { class: "warn" }, d.bridge.error) : h("span", { class: "muted" }, "Not running");
+  const startAsio = async (btn) => {
+    btn.disabled = true; btn.textContent = "Starting…";
+    await api("POST", "/api/audio/asio", { device: asioSel.value, block: +blockSel.value, inputs: asioInSel.value });
+    AudioCfg.set({ driver: "asio" });
+    try { const i = await E.asioStart(); toast(`ASIO on: ${i.device} · ${i.total_ms ?? i.latency_ms} ms${i.inputs ? " · microphone through ASIO" : ""}.`); }
+    catch (e) { toast("ASIO: " + e.message, true); }
+    WM.render("settings");
+  };
   const asioBox = h("div", { class: "col", hidden: cfg.driver !== "asio" },
-    setRow("ASIO driver", "ASIO4ALL, FL Studio ASIO, or your audio interface's own driver.", asioSel), setRow("Buffer size", "Smaller is faster but can crackle.", blockSel),
-    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: async () => { await api("POST", "/api/audio/asio", { device: asioSel.value === "" ? null : +asioSel.value, block: +blockSel.value }); AudioCfg.set({ driver: "asio" }); try { const i = await E.asioStart(); toast(`ASIO on: ${i.device}, ${i.latency_ms} ms.`); } catch (e) { toast("ASIO: " + e.message, true); } WM.render("settings"); } }, E.asio ? "Restart ASIO" : "Start ASIO"),
-      E.asio ? h("span", { class: "ok" }, `Running · ${E.asio.info.device} · ${E.asio.info.latency_ms} ms`) : h("span", { class: "muted" }, "Not running")));
+    setRow("ASIO driver", "Your interface's own driver is the fastest (Behringer UMC: \"UMC ASIO Driver\").", asioSel),
+    setRow("Buffer size", "Smaller is faster but can crackle. Try 128 or 256.", blockSel),
+    setRow("Microphone input", "Your mic comes in through the same driver, for recording, Voice Live and the looper.", asioInSel),
+    h("div", { class: "row" }, h("button", { class: "btn primary", onclick: (e) => startAsio(e.currentTarget) }, E.asio ? "Restart ASIO" : "Start ASIO"),
+      E.asio ? h("button", { class: "btn", onclick: () => { E.asioStop(); WM.render("settings"); } }, "Stop") : null, asioState),
+    asioDevs.length ? null : h("p", { class: "warn" }, "Windows reports no ASIO driver. Install your interface's driver, then restart Musi-Co."));
   const wasBox = h("div", { class: "col", hidden: cfg.driver === "asio" }, setRow("Output device", "Speakers or headphones.", outSel));
   driver.addEventListener("change", () => { AudioCfg.set({ driver: driver.value }); if (driver.value !== "asio") { E.asioStop(); toast("Playing through Windows audio."); } asioBox.hidden = driver.value !== "asio"; wasBox.hidden = driver.value === "asio"; });
   const vol = h("input", { type: "range", min: -40, max: 6, step: 0.5, value: S.d.mixer[0].vol_db || 0, "aria-label": "Output volume" });
@@ -457,7 +472,7 @@ async function audioPane() {
   eng.addEventListener("change", () => AudioCfg.set({ recEngine: eng.value }));
   const drvIn = h("select", {}, h("option", { value: "" }, "Windows default"), ...d.inputs.map((i) => h("option", { value: i.id, selected: d.selected == i.id }, `${i.name} · ${i.hostapi} · ${i.channels} ch`)));
   drvIn.addEventListener("change", () => api("POST", "/api/audio/input", { device: drvIn.value === "" ? null : +drvIn.value }).then(() => toast("Driver input saved.")));
-  wrap.append(h("div", { class: "acard" }, h("div", { class: "ahead" }, glyphSvg("mic", "currentColor", 20), h("h3", {}, "Input (microphone)"), h("span", { class: "spacer" }), Mic.stream ? h("span", { class: "badge acc" }, "● Live") : h("span", { class: "badge" }, "Closed")),
+  wrap.append(h("div", { class: "acard" }, h("div", { class: "ahead" }, glyphSvg("mic", "currentColor", 20), h("h3", {}, "Input (microphone)"), h("span", { class: "spacer" }), Mic.src ? h("span", { class: "badge acc" }, Mic.asioIn ? "● Live · ASIO" : "● Live") : h("span", { class: "badge" }, "Closed")),
     micErr ? h("p", { class: "warn" }, `The microphone can't be opened: ${micErr}. Allow microphone access in Windows Settings › Privacy & security › Microphone.`) : null,
     setRow("Microphone", "Your mic, headset or audio interface input.", inSel),
     setRow("Level", "Speak or sing: stay in green and yellow, never red.", h("div", { class: "row nowrap" }, inMeter, dbv)),

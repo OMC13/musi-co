@@ -617,7 +617,8 @@ if (typeof window !== "undefined") {
   /* ---- how long from your voice to your ears, part by part */
   function vlDelay() {
     const tr = Mic.stream?.getAudioTracks?.()[0], set = tr?.getSettings?.() || {};
-    const input = typeof set.latency === "number" && set.latency > 0 ? set.latency : 0.01;
+    const input = Mic.asioIn && E.asio ? (E.asio.info.in_ms || 3) / 1000 + Math.max(256, (E.asio.info.block || 256) * 2) / E.ctx.sampleRate + 0.003
+      : typeof set.latency === "number" && set.latency > 0 ? set.latency : 0.01;
     // with ASIO the sound leaves through the ASIO driver, after the audio kept waiting for it
     const asio = E.asio?.info, output = asio ? (E.ctx?.baseLatency || 0) + (asio.total_ms ?? asio.latency_ms ?? 10) / 1000 : (E.ctx?.baseLatency || 0) + (E.ctx?.outputLatency || 0.01);
     // a drum: measured for the response time (a clear kick or snare can play sooner), then played right there.

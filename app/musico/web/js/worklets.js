@@ -671,3 +671,32 @@ class VstInProcessor extends AudioWorkletProcessor {
   }
 }
 registerProcessor("vstin", VstInProcessor);
+
+// ASIO input: the microphone frames that arrive from the driver (interleaved stereo), played into the graph with a
+// short, steady safety margin so the voice reaches the page as soon as possible without gaps.
+class AsioInProcessor extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.cap = 16384; this.L = new Float32Array(this.cap); this.R = new Float32Array(this.cap);
+    this.w = 0; this.r = 0; this.fill = 0; this.target = 384; this.started = false; this.under = 0;
+    this.port.onmessage = (e) => {
+      if (e.data && e.data.target) { this.target = e.data.target; return; }
+      const a = new Float32Array(e.data);
+      for (let i = 0; i + 1 < a.length; i += 2) {
+        this.L[this.w] = a[i]; this.R[this.w] = a[i + 1]; this.w = (this.w + 1) % this.cap;
+        if (this.fill < this.cap) this.fill++; else this.r = (this.r + 1) % this.cap;
+      }
+      // fell far behind (the window was busy): jump forward instead of piling up delay
+      if (this.fill > this.target * 4) { const drop = this.fill - this.target; this.r = (this.r + drop) % this.cap; this.fill -= drop; }
+    };
+  }
+  process(inputs, outputs) {
+    const out = outputs[0], n = out[0].length, oL = out[0], oR = out[1] || out[0];
+    if (!this.started) { if (this.fill >= this.target) this.started = true; else return true; }
+    if (this.fill < n) { this.started = false; this.under++; return true; }
+    for (let i = 0; i < n; i++) { oL[i] = this.L[this.r]; oR[i] = this.R[this.r]; this.r = (this.r + 1) % this.cap; }
+    this.fill -= n;
+    return true;
+  }
+}
+registerProcessor("asioin", AsioInProcessor);

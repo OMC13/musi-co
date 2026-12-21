@@ -1,4 +1,5 @@
 """HTTP API for the Musi-Co window and the MCP server."""
+import asyncio
 import json
 import os
 import re
@@ -583,15 +584,18 @@ def devices():
     d = _asio.devices()
     st = load_settings()
     d["selected"] = st.get("input_device")
-    d["asio_output"] = st.get("asio_output")
+    d["asio_output"] = st.get("asio_name") or st.get("asio_output")
     d["asio_block"] = st.get("asio_block", 256)
+    d["asio_input"] = st.get("asio_input", "1")
     d["bridge"] = _asio.bridge.status()
     return d
 
 
 @app.post("/api/audio/asio")
 def set_asio(body: dict = Body(...)):
-    update_settings(asio_output=body.get("device"), asio_block=int(body.get("block", 256)))
+    dev = body.get("device")
+    update_settings(asio_output=dev if isinstance(dev, int) else None, asio_name=dev if isinstance(dev, str) else None,
+                    asio_block=int(body.get("block", 256)), asio_input=str(body.get("inputs", "1")))
     return ok()
 
 
@@ -614,17 +618,30 @@ async def ws_asio(ws: WebSocket):
     try:
         hello = _asio.parse_hello(await ws.receive_text())
         try:
-            info = _asio.bridge.start(hello["device"], hello["rate"], hello["block"])
+            info = await asyncio.to_thread(_asio.bridge.start, hello["device"], hello["rate"], hello["block"], hello["inputs"])
             await ws.send_text(json.dumps({"ok": True, **info}))
         except Exception as e:
+            print("asio bridge:", e, flush=True)
             await ws.send_text(json.dumps({"ok": False, "error": str(e)}))
             return
-        while True:
-            msg = await ws.receive()
-            if msg.get("type") == "websocket.disconnect":
-                break
-            if msg.get("bytes"):
-                _asio.bridge.push(msg["bytes"])
+
+        async def send_input():  # the microphone, from the driver to the window, every few milliseconds
+            while True:
+                data = _asio.bridge.take_input()
+                if data:
+                    await ws.send_bytes(data)
+                await asyncio.sleep(0.003)
+        sender = asyncio.create_task(send_input()) if info.get("inputs") else None
+        try:
+            while True:
+                msg = await ws.receive()
+                if msg.get("type") == "websocket.disconnect":
+                    break
+                if msg.get("bytes"):
+                    _asio.bridge.push(msg["bytes"])
+        finally:
+            if sender:
+                sender.cancel()
     except WebSocketDisconnect:
         pass
     except Exception as e:

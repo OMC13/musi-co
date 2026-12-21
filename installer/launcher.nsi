@@ -11,7 +11,7 @@ Icon "..\app\musico\assets\musico.ico"
 RequestExecutionLevel user
 ShowInstDetails show
 !ifndef VERSION
-!define VERSION "0.7.5"
+!define VERSION "0.7.6"
 !endif
 BrandingText "Musi-Co ${VERSION}"
 VIProductVersion "${VERSION}.0"

@@ -343,7 +343,8 @@ const LP = {
   latency() {
     const ctx = E.ctx;
     let s = (ctx.baseLatency || 0) + (ctx.outputLatency || 0);
-    try { s += (Mic.stream && Mic.stream.getAudioTracks()[0].getSettings().latency) || 0.01; } catch (e) { s += 0.01; }
+    if (Mic.asioIn && E.asio) s = (E.asio.info.total_ms || 10) / 1000 + (E.asio.info.in_ms || 3) / 1000 + Math.max(256, (E.asio.info.block || 256) * 2) / ctx.sampleRate;
+    else try { s += (Mic.stream && Mic.stream.getAudioTracks()[0].getSettings().latency) || 0.01; } catch (e) { s += 0.01; }
     if (this.cfg.latMode !== "auto") s = 0;
     return Math.max(0, s + (this.cfg.latMs || 0) / 1000);
   },

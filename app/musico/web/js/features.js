@@ -79,9 +79,20 @@ const Mic = {
   async open(deviceId) {
     const cfg = this.cfg();
     deviceId = deviceId ?? cfg.inDevice;
-    if (this.stream && this.deviceId === deviceId) return;
+    const viaAsio = !!(E.asio && E.asio.inNode);
+    if (this.src && (viaAsio ? this.asioIn : !this.asioIn && this.deviceId === deviceId)) return;
     this.close();
     const ctx = E.ctx; E.resume();
+    if (viaAsio) {
+      // the interface's inputs come through the ASIO stream itself (the fastest way in)
+      this.asioIn = true; this.deviceId = "asio"; this.src = E.asio.inNode;
+      this.gain = ctx.createGain(); this.gain.gain.value = cfg.inGain;
+      this.an = ctx.createAnalyser(); this.an.fftSize = 2048;
+      this.mon = ctx.createGain(); this.mon.gain.value = cfg.monitor ? cfg.monVol : 0;
+      this.src.connect(this.gain); this.gain.connect(this.an); this.gain.connect(this.mon); this.mon.connect(E.G.out);
+      return;
+    }
+    this.asioIn = false;
     // ask for the shortest input buffer and the engine's own rate, so the sound isn't converted on the way in
     this.stream = await navigator.mediaDevices.getUserMedia({ audio: { deviceId: deviceId ? { exact: deviceId } : undefined, echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2,
       latency: { ideal: 0 }, sampleRate: { ideal: ctx.sampleRate } } });
@@ -96,7 +107,7 @@ const Mic = {
     if (this.recording) this.stopRec();
     if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
     for (const n of [this.src, this.gain, this.mon, this.an]) try { n && n.disconnect(); } catch (e) {}
-    this.stream = this.src = this.gain = this.mon = this.an = null;
+    this.stream = this.src = this.gain = this.mon = this.an = null; this.asioIn = false;
   },
   setGain(v) { AudioCfg.set({ inGain: v }); if (this.gain) this.gain.gain.setTargetAtTime(v, E.ctx.currentTime, 0.02); },
   setMonitor(on, vol) { AudioCfg.set({ monitor: on, monVol: vol }); if (this.mon) this.mon.gain.setTargetAtTime(on ? vol : 0, E.ctx.currentTime, 0.02); },
