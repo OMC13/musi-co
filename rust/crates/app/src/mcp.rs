@@ -144,12 +144,20 @@ impl App {
             }
             "export_song" => {
                 let s = self.song();
+                let mastered = a["master"].as_bool() == Some(true);
                 let name: String = s.name.chars().filter(|c| c.is_alphanumeric() || " -_".contains(*c)).collect();
                 let dir = self.doc.folder.join("exports");
                 if self.export.is_some() { return Some(Err("Another export is running.".into())); }
                 if let Err(e) = std::fs::create_dir_all(&dir) { return Some(Err(e.to_string())); }
-                self.export_to(dir.join(format!("{}.wav", if name.trim().is_empty() { "song" } else { name.trim() })), Some(to));
+                self.export_to(dir.join(format!("{}{}.wav", if name.trim().is_empty() { "song" } else { name.trim() }, if mastered { " (master)" } else { "" })), Some(to), mastered.then(|| crate::assist::Finish { lufs: a["target_lufs"].as_f64().filter(|x| x.is_finite()).unwrap_or(-14.0).clamp(-24.0, -6.0), like: None }));
                 return None;
+            }
+            "analyze_mix" => { self.analyze(Some(to)); return None; }
+            "apply_mix_suggestions" => {
+                if self.assist.report.is_none() { return Some(Err("Run analyze_mix first.".into())); }
+                let ids: Option<Vec<String>> = a["suggestion_ids"].as_array().map(|v| v.iter().filter_map(|x| x.as_str().map(String::from)).collect());
+                let done = self.follow_advice(ids.as_deref());
+                if done.is_empty() { Err("There is no such suggestion. Run analyze_mix again.".into()) } else { Ok(json!({"applied": done})) }
             }
             _ => {
                 // on a copy first: a request that fails changes nothing

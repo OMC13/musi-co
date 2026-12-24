@@ -16,7 +16,7 @@ pub fn tools() -> Value {
     let pat = s("Pattern id or name. Left out: the current pattern");
     let tr = i("Mixer track, 0 = master");
     let t = |name: &str, about: &str, props: Value, need: &[&str]| {
-        let read = ["get_song", "get_notes", "list_sounds"].contains(&name);
+        let read = ["get_song", "get_notes", "list_sounds", "analyze_mix"].contains(&name);
         json!({"name": name, "description": about, "inputSchema": {"type": "object", "properties": props, "required": need, "additionalProperties": false}, "annotations": {"readOnlyHint": read, "destructiveHint": name.starts_with("delete") || name.starts_with("clear") || name.starts_with("remove"), "openWorldHint": false}})
     };
     json!([
@@ -40,7 +40,9 @@ pub fn tools() -> Value {
         t("remove_effect", "Remove an effect from a mixer track.", json!({"track": tr, "effect_id": s("From get_song")}), &["track", "effect_id"]),
         t("play", "Play from the start (or from a bar), or stop.", json!({"on": b("true plays, false stops"), "start_bar": n("From 1")}), &["on"]),
         t("undo", "Undo the last change to the song.", json!({}), &[]),
-        t("export_song", "Render the song (or the current pattern, when the playlist is empty) to a WAV file in the song's folder, and return its path.", json!({}), &[]),
+        t("analyze_mix", "Listen to every mixer track: loudness, peaks, and suggestions for a better mix (voice against music). Names with 'vocal' or 'voice' count as the singer.", json!({}), &[]),
+        t("apply_mix_suggestions", "Do what analyze_mix suggested.", json!({"suggestion_ids": {"type": "array", "items": {"type": "string"}, "description": "Left out: all of them"}}), &[]),
+        t("export_song", "Render the song (or the current pattern, when the playlist is empty) to a WAV file in the song's folder, and return its path. With master, it is also brought to target_lufs.", json!({"master": b("Master it too"), "target_lufs": n("-24 to -6, normally -14")}), &[]),
     ])
 }
 

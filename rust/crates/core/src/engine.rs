@@ -197,7 +197,9 @@ impl Engine {
         self.shared.load.store((old + (used - old) * 0.05).to_bits(), Relaxed);
     }
 
-    fn block(&mut self) {
+    /// What a mixer track sent on in the last block.
+    pub(crate) fn track(&self, i: usize) -> (&[f32; BLOCK], &[f32; BLOCK]) { (&self.bus[i].l, &self.bus[i].r) }
+    pub(crate) fn block(&mut self) {
         let _quick = QuickMath::on();
         self.commands();
         const N: usize = BLOCK;
@@ -392,6 +394,9 @@ impl Engine {
     }
 }
 
+/// An engine that plays a plan once, as fast as it is asked.
+pub(crate) fn once(sr: f32, plan: Plan) -> Engine { let (mut e, _) = Engine::new(sr, plan); e.once = true; e.playing = true; e.len = f64::MAX; e }
+
 /// Renders the pattern or the song to memory, faster than it plays. `progress` gets 0 to 1 and returns false to stop.
 pub fn render(d: &crate::model::Song, bank: &Bank, plugs: Option<Arc<dyn crate::plug::Plugs>>, sr: f32, tail: f64, mut progress: impl FnMut(f32) -> bool) -> Option<(Vec<f32>, Vec<f32>)> {
     let mut planner = Planner::new(sr);
@@ -399,8 +404,7 @@ pub fn render(d: &crate::model::Song, bank: &Bank, plugs: Option<Arc<dyn crate::
     let plan = planner.plan_wait(d, bank);
     let secs = plan.loop_len * 60.0 / plan.bpm + tail;
     let total = (secs * f64::from(sr)) as usize;
-    let (mut e, _r) = Engine::new(sr, plan);
-    e.once = true; e.playing = true; e.len = f64::MAX;
+    let mut e = once(sr, plan);
     let (mut l, mut r) = (Vec::with_capacity(total + BLOCK), Vec::with_capacity(total + BLOCK));
     while l.len() < total {
         e.block();

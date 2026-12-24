@@ -6,6 +6,7 @@ pub mod fx;
 pub mod live;
 pub mod looper;
 pub mod loopfx;
+pub mod mix;
 pub mod model;
 pub mod packs;
 pub mod ops;
