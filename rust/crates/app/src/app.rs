@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, pub shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, pub quitting: bool,
 }
 
@@ -80,10 +80,11 @@ impl App {
         let wins = Wins::load(&set);
         let shot = std::env::var_os("MUSICO_SHOT").map(|p| (PathBuf::from(p), std::env::var("MUSICO_SHOT_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(60)));
         let vst = { let c = ctx.clone(); let mut f = folders(&set); f.push(dirs.own.join("plugins")); crate::vst::Host::new(dirs.own.join("plugins.json"), f, move || c.request_repaint()) };
+        let midi = { let c = ctx.clone(); crate::midi::Midi::start(set.get("looper_pads"), move || c.request_repaint()) };
         let agents = { let c = ctx.clone(); crate::mcp::Agents::start(&dirs, move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi,
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
@@ -260,21 +261,24 @@ impl App {
     pub fn key_on(&mut self, pitch: i32, vel: f32) {
         let id = self.ch.clone();
         if let Some(i) = self.doc.song().channels.iter().position(|c| c.id == id) { self.send(Cmd::On { ch: i as u32, pitch, vel }); }
-        if self.recording && !self.rec_mic { let p = self.pos(); self.rec_notes.insert(pitch, (id, p)); }
+        self.note_began(pitch, vel, self.pos());
     }
+    /// Notes are kept while recording.
+    pub fn note_began(&mut self, pitch: i32, vel: f32, at: f64) { if self.recording && !self.rec_mic { self.rec_notes.insert(pitch, (self.ch.clone(), at, vel)); } }
+    pub fn note_ended(&mut self, pitch: i32, at: f64) { if let Some((ch, s, v)) = self.rec_notes.remove(&pitch) { self.keep_note(ch, s, at, pitch, v); } }
     pub fn key_off(&mut self, pitch: i32) {
         let id = self.ch.clone();
         if let Some(i) = self.doc.song().channels.iter().position(|c| c.id == id) { self.send(Cmd::Off { ch: i as u32, pitch }); }
-        if let Some((ch, s)) = self.rec_notes.remove(&pitch) { self.keep_note(ch, s, pitch); }
+        self.note_ended(pitch, self.pos());
     }
-    fn keep_note(&mut self, ch: String, s: f64, p: i32) {
+    fn keep_note(&mut self, ch: String, s: f64, end: f64, p: i32, v: f32) {
         let len = self.doc.song().pattern_beats(self.doc.song().cur());
-        let mut d = self.pos() - s;
+        let mut d = end - s;
         if d <= 0.0 { d += len; }
         let d = d.clamp(0.06, len - s);
-        self.edit(|x| x.cur_mut().data.entry(ch).or_default().notes.push(Note { s, d, p, v: 100.0, ..Default::default() }));
+        self.edit(|x| x.cur_mut().data.entry(ch).or_default().notes.push(Note { s, d, p, v: v.into(), ..Default::default() }));
     }
-    fn finish_notes(&mut self) { for (p, (ch, s)) in std::mem::take(&mut self.rec_notes) { self.keep_note(ch, s, p); } }
+    fn finish_notes(&mut self) { let end = self.pos(); for (p, (ch, s, v)) in std::mem::take(&mut self.rec_notes) { self.keep_note(ch, s, end, p, v); } }
 
     fn keyboard(&mut self) {
         let ctx = self.ctx.clone();
@@ -461,6 +465,7 @@ impl App {
                     (self.sr, self.device, self.buffer, self.mic, self.trouble) = (o.sr, o.device, o.buffer, o.mic, o.trouble);
                     (self.opening, self.inputs, self.in_peaks) = (false, Some(o.inputs), [0.0; 2]);
                     let mut was = self.remote.replace(o.remote);
+                    if let Some(r) = &mut self.remote { self.midi.wire(r); }
                     self.looper_moves(was.as_mut());
                     self.planner = Planner::new(self.sr);
                     self.synced = (0, 0);
@@ -599,6 +604,7 @@ impl eframe::App for App {
     fn logic(&mut self, _: &Context, _: &mut eframe::Frame) { self.assist_frame(); self.agents_frame(); self.sync(); }
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.news();
+        self.midi_frame();
         self.keyboard();
         let ctx = self.ctx.clone();
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {

@@ -68,6 +68,14 @@ const SIDES: [&str; 2] = ["Voice effects", "Loop effects"];
 const MAIN: [Key; TRACKS] = [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5];
 const STOP: [Key; TRACKS] = [Key::Q, Key::W, Key::E, Key::R, Key::T];
 const FX: [[Key; 4]; 2] = [[Key::A, Key::S, Key::D, Key::F], [Key::Z, Key::X, Key::C, Key::V]];
+/// Every button with a key, for MIDI pads and pedals.
+pub const BUTTONS: [(&str, Key); 23] = [
+    ("Track 1", MAIN[0]), ("Track 2", MAIN[1]), ("Track 3", MAIN[2]), ("Track 4", MAIN[3]), ("Track 5", MAIN[4]),
+    ("Stop track 1", STOP[0]), ("Stop track 2", STOP[1]), ("Stop track 3", STOP[2]), ("Stop track 4", STOP[3]), ("Stop track 5", STOP[4]),
+    ("Voice effect 1", FX[0][0]), ("Voice effect 2", FX[0][1]), ("Voice effect 3", FX[0][2]), ("Voice effect 4", FX[0][3]),
+    ("Loop effect 1", FX[1][0]), ("Loop effect 2", FX[1][1]), ("Loop effect 3", FX[1][2]), ("Loop effect 4", FX[1][3]),
+    ("Start and stop all", Key::Space), ("Undo", Key::U), ("Rhythm", Key::B), ("Tap the tempo", Key::G), ("Mix the loops down", Key::N),
+];
 const LEN: [u32; 9] = [0, 1, 2, 3, 4, 6, 8, 12, 16];
 
 impl App {

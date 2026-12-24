@@ -9,6 +9,7 @@ mod look;
 mod net;
 mod sounds;
 mod mcp;
+mod midi;
 mod mixer;
 mod piano;
 mod playlist;

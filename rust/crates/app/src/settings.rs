@@ -64,6 +64,8 @@ impl App {
             ui.label(RichText::new(state).color(t.pulse).size(12.0));
             if ui.button("Copy the sound card's details").on_hover_text("Something doesn't work? Paste them into your message.").clicked() { let s = self.sound_report(); ui.ctx().copy_text(s); self.say("Copied"); }
             if let Some(e) = &self.trouble { ui.label(RichText::new(e).color(t.amber).size(12.0)); }
+            title(ui, "MIDI");
+            self.midi_ui(ui);
             title(ui, "VST3 plugins");
             let (n, bad, running, now) = { let s = self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()); (s.list.len(), s.bad.clone(), s.running, s.now.clone()) };
             ui.label(RichText::new(if running { if now.is_empty() { "Looking for plugins…".into() } else { now } } else { format!("{n} plugins found on this computer") }).color(t.pulse).size(12.0));

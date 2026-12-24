@@ -63,7 +63,9 @@ struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], l: [f32; BLOCK], r: [f32; BLO
 pub enum Old { Plan(#[allow(dead_code)] Box<Plan>), Live(#[allow(dead_code)] Box<Listener>), Set(#[allow(dead_code)] Box<Setup>), Looper(Box<Looper>), Loop(#[allow(dead_code)] looper::Do) }
 
 /// The window's end of the wire.
-pub struct Remote { pub tx: Producer<Cmd>, trash: Consumer<Old>, pub live: Consumer<News>, pub shared: Arc<Shared>, pub rec: Option<Consumer<f32>>, pub mic: Option<Producer<[f32; 2]>> }
+pub struct Remote { pub tx: Producer<Cmd>, trash: Consumer<Old>, pub live: Consumer<News>, pub shared: Arc<Shared>, pub rec: Option<Consumer<f32>>, pub mic: Option<Producer<[f32; 2]>>,
+    /// A second way in for notes, for the MIDI keyboards' own threads.
+    pub keys: Option<Producer<Cmd>> }
 impl Remote {
     /// False when the engine is not listening (no device runs).
     pub fn send(&mut self, c: Cmd) -> bool { while self.trash.pop().is_ok() {} self.tx.push(c).is_ok() }
@@ -72,7 +74,7 @@ impl Remote {
 }
 
 pub struct Engine {
-    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, looper: Option<Box<Looper>>, news: Producer<News>, shared: Arc<Shared>,
+    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, keys: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, looper: Option<Box<Looper>>, news: Producer<News>, shared: Arc<Shared>,
     bus: Vec<Bus>, playing: bool, pos: f64, len: f64, once: bool, fresh: bool,
     preview: Option<(Arc<Sample>, f64, f32)>, old_preview: Option<Arc<Sample>>,
     metro: bool, click: (f32, f32, f32), // phase, step, level
@@ -111,15 +113,16 @@ impl Drop for Engine { fn drop(&mut self) { if let Some(l) = self.looper.take() 
 impl Engine {
     pub fn new(sr: f32, plan: Plan) -> (Engine, Remote) {
         let (tx, rx) = RingBuffer::new(1024);
+        let (kp, keys) = RingBuffer::new(256);
         let (tt, tr) = RingBuffer::new(1100);
         let (mp, mc) = RingBuffer::new((sr * 0.5) as usize);
         let (np, nc) = RingBuffer::new(2048);
         let (rp, rc) = RingBuffer::new((sr * 20.0) as usize);
         let shared = Arc::new(Shared::new());
         let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
-        let e = Engine { sr, plan: Box::new(plan), rx, trash: tt, live: None, looper: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
+        let e = Engine { sr, plan: Box::new(plan), rx, keys, trash: tt, live: None, looper: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
             mic: mc, rec: rp, recording: false, monitor: None, in_gain: 1.0, carry: BLOCK, outl: [0.0; BLOCK], outr: [0.0; BLOCK] };
-        (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp) })
+        (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp), keys: Some(kp) })
     }
 
     fn swap(&mut self, mut new: Box<Plan>) {
@@ -154,7 +157,7 @@ impl Engine {
     }
 
     fn commands(&mut self) {
-        while let Ok(c) = self.rx.pop() {
+        while let Ok(c) = self.rx.pop().or_else(|_| self.keys.pop()) {
             match c {
                 Cmd::Plan(p) => self.swap(p),
                 Cmd::Play(b) => { self.quiet(); self.pos = b.max(0.0); if self.recording { self.shared.rec_at.store(self.pos.to_bits(), Relaxed); } self.set_len(self.pos); self.playing = true; self.fresh = true; }
