@@ -47,6 +47,39 @@ jobs:
           { echo "CPAL_ASIO_DIR=$sdk"; echo "CXXFLAGS=-I$sdk"; echo "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"; } >> "$GITHUB_ENV"
       - name: Test
         run: cargo test --release --workspace
+      # A virtual cable from the speakers to the microphone, and an ASIO driver on top of it: recording is
+      # tested for real, through Windows and through ASIO
+      - name: Virtual sound card
+        id: card
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($s in "AudioEndpointBuilder", "Audiosrv") { Set-Service $s -StartupType Automatic; Start-Service $s }
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile cable.zip
+          Expand-Archive cable.zip cable
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPublisher", "LocalMachine")
+          $store.Open("ReadWrite")
+          Get-ChildItem cable -Include *.cat, *.sys -Recurse | ForEach-Object { (Get-AuthenticodeSignature $_).SignerCertificate } | Where-Object { $_ } | ForEach-Object { $store.Add($_) }
+          $store.Close()
+          Start-Process -Wait cable\VBCABLE_Setup_x64.exe -ArgumentList "-i", "-h" -WorkingDirectory "$PWD\cable"
+          foreach ($k in "", "\NonPackaged") { New-Item -Force "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$k" | Set-ItemProperty -Name Value -Value Allow }
+          gh release download -R dechamps/FlexASIO -p "*.exe" -O flexasio.exe
+          Start-Process -Wait .\flexasio.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          Start-Sleep 3
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          Get-ChildItem HKLM:\SOFTWARE\ASIO | Format-Table Name
+      - name: Record through Windows
+        if: steps.card.outcome == 'success'
+        timeout-minutes: 3
+        run: cargo test --release -p musico -- --ignored --nocapture windows_sound
+      - name: Record through ASIO
+        if: ${{ !cancelled() && steps.card.outcome == 'success' }}
+        timeout-minutes: 3
+        run: cargo test --release -p musico -- --ignored --nocapture asio_sound
       - name: Build
         run: cargo build --release -p musico
       - name: Start it and take a picture

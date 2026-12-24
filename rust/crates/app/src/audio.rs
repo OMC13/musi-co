@@ -355,4 +355,38 @@ mod tests {
         assert!(s.l.len() == 48000 && s.r.is_none() && (s.l[31] - (31.0f32 * 0.05).sin() * 0.5).abs() < 1e-3);
         std::fs::remove_file(f).unwrap();
     }
+    /// Plays a click through the real speakers while the real microphone records. On the build machine the speakers and
+    /// the microphone are the two ends of a virtual cable, so the click must be in the file.
+    fn sound_goes_round(asio: bool) {
+        use musico_core::engine::Cmd;
+        let a = Audio::start(|| ());
+        a.list();
+        a.open(Want { asio, mic_on: true, ..Default::default() });
+        let mut o = loop {
+            match a.news.recv_timeout(Duration::from_secs(30)).expect("the sound card answers") { News::Lists(l) => eprintln!("{l:?}"), News::Opened(o) => break o }
+        };
+        eprintln!("{} · {} Hz · {} samples · microphone {:?} · {:?}", o.device, o.sr, o.buffer, o.mic, o.trouble);
+        assert!(!o.silent && o.mic.is_some() && o.trouble.is_none());
+        let r = Recorder::new(o.remote.rec.take().unwrap(), || ());
+        let path = std::env::temp_dir().join(format!("musico-round-{asio}.wav"));
+        r.start(path.clone(), o.sr as u32, true);
+        std::thread::sleep(Duration::from_millis(100));
+        for c in [Cmd::Metronome(true), Cmd::Play(0.0), Cmd::Record(true)] { assert!(o.remote.send(c)); }
+        std::thread::sleep(Duration::from_secs(4));
+        o.remote.send(Cmd::Record(false));
+        r.stop();
+        let (f, secs) = r.done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let s = musico_core::sample::decode(&f).unwrap();
+        let peak = |v: &[f32]| v.iter().fold(0f32, |m, x| m.max(x.abs()));
+        let q = s.l.len() / 4;
+        eprintln!("{secs:.2} s, peaks {:?}, heard back {:?}", s.l.chunks(q.max(1)).map(peak).collect::<Vec<_>>(), o.remote.shared.take_input());
+        assert!((secs - 4.0).abs() < 0.5, "{secs} s recorded in 4");
+        assert!(peak(&s.l) > 0.01, "silence");
+    }
+    #[test]
+    #[ignore = "needs a sound card with its output wired to its input"]
+    fn windows_sound_goes_round() { sound_goes_round(false); }
+    #[test]
+    #[ignore = "needs an ASIO driver with its output wired to its input"]
+    fn asio_sound_goes_round() { sound_goes_round(true); }
 }
