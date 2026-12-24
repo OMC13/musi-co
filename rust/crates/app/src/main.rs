@@ -12,6 +12,7 @@ mod sounds;
 mod mcp;
 mod midi;
 mod mixer;
+mod pads;
 mod piano;
 mod playlist;
 mod rack;

@@ -114,7 +114,11 @@ impl App {
         { let mut p = lock(&self.midi.port); p.ch = ch; p.looper = open; }
         while let Ok(e) = self.midi.rx.try_recv() {
             match e {
-                Ev::On { p, vel, pos } => self.note_began(p, vel, pos),
+                Ev::On { p, vel, pos } => if self.begin_take() {
+                    // starting to play ended the note: it begins again, with the take
+                    if let Some(ch) = ch { self.send(musico_core::engine::Cmd::On { ch, pitch: p, vel }); }
+                    self.note_began(p, vel, 0.0);
+                } else { self.note_began(p, vel, pos) },
                 Ev::Off { p, pos } => self.note_ended(p, pos),
                 Ev::Pad(code, on) => if let Some(&i) = self.midi.pads.get(&code) { if on { self.looper_key(BUTTONS[i].1, false); } else { self.looper_key_up(BUTTONS[i].1); } },
                 Ev::Learned(code) => if let Some(i) = self.midi.learn.take() { self.midi.pads.retain(|_, x| *x != i); self.midi.pads.insert(code, i); self.keep_pads(); },

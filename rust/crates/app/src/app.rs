@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, pub shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, pub quitting: bool,
 }
 
@@ -84,7 +84,7 @@ impl App {
         let agents = { let c = ctx.clone(); crate::mcp::Agents::start(&dirs, move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
@@ -238,6 +238,8 @@ impl App {
         self.list.show(start);
         if peak < crate::recorder::QUIET { self.fail("The take is silent: nothing came from the microphone. Look at the levels in the recorder, and try the other input."); } else { self.say(format!("Recorded {secs:.1} s")); }
     }
+    /// At once, also in the middle of a drag.
+    pub fn force_sync(&mut self) { self.synced.0 = 0; self.sync(); }
     /// Sends the song to the engine when it, or a sound it needs, has changed.
     pub fn sync(&mut self) {
         let s = self.song();
@@ -260,9 +262,10 @@ impl App {
 
     // ---- keys ----
     pub fn key_on(&mut self, pitch: i32, vel: f32) {
+        let first = self.begin_take();
         let id = self.ch.clone();
         if let Some(i) = self.doc.song().channels.iter().position(|c| c.id == id) { self.send(Cmd::On { ch: i as u32, pitch, vel }); }
-        self.note_began(pitch, vel, self.pos());
+        self.note_began(pitch, vel, if first { 0.0 } else { self.pos() });
     }
     /// Notes are kept while recording.
     pub fn note_began(&mut self, pitch: i32, vel: f32, at: f64) { if self.recording && !self.rec_mic { self.rec_notes.insert(pitch, (self.ch.clone(), at, vel)); } }
@@ -279,7 +282,7 @@ impl App {
         let d = d.clamp(0.06, len - s);
         self.edit(|x| x.cur_mut().data.entry(ch).or_default().notes.push(Note { s, d, p, v: v.into(), ..Default::default() }));
     }
-    fn finish_notes(&mut self) { let end = self.pos(); for (p, (ch, s, v)) in std::mem::take(&mut self.rec_notes) { self.keep_note(ch, s, end, p, v); } }
+    fn finish_notes(&mut self) { self.write_hits(true); let end = self.pos(); for (p, (ch, s, v)) in std::mem::take(&mut self.rec_notes) { self.keep_note(ch, s, end, p, v); } }
 
     fn keyboard(&mut self) {
         let ctx = self.ctx.clone();
@@ -292,7 +295,7 @@ impl App {
             };
             // the place of the key, so everything works on an Arabic or French layout too
             let k = physical_key.unwrap_or(*key);
-            if !pressed { self.looper_key_up(k); if let Some((_, p)) = self.held.remove(&k) { self.key_off(p); } continue; }
+            if !pressed { self.looper_key_up(k); self.pad_key_up(k); if let Some((_, p)) = self.held.remove(&k) { self.key_off(p); } continue; }
             if writing || self.ask.is_some() { continue; }
             if m.command {
                 match k {
@@ -304,6 +307,7 @@ impl App {
                 continue;
             }
             if !m.alt && self.wins.top(&ctx) == Some(Win::Looper) { if *repeat || self.looper_key(k, m.shift) { continue; } }
+            if !m.alt && self.wins.top(&ctx) == Some(Win::Pads) && self.pad_key(k, *repeat) { continue; }
             match k {
                 Key::Space if !repeat => self.toggle_play(),
                 Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 if m.shift => if self.wins.is_open(&Win::Looper) { self.wins.close(&Win::Looper); } else { self.open_looper(); }, Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
@@ -321,6 +325,7 @@ impl App {
             }
         }
         // the window lost the keyboard: no note may hang
+        if !ctx.input(|i| i.focused) { self.pads_let_go(); }
         if !ctx.input(|i| i.focused) && !self.held.is_empty() { for (_, (_, p)) in std::mem::take(&mut self.held) { self.key_off(p); } }
     }
     pub fn set_typing(&mut self, on: bool) { self.typing = on; self.set.set("typing_off", !on); }
@@ -640,6 +645,7 @@ impl eframe::App for App {
         self.sounds_frame();
         self.update_frame();
         self.cloud_frame();
+        self.pads_frame();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); } }
         if self.shot.is_some() && let Some(s) = frame.info().cpu_usage { self.cost.push(s * 1000.0); }
         self.shoot();

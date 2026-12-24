@@ -133,32 +133,11 @@ impl App {
         if self.songs.is_empty() { self.songs = list; }
     }
 
-    pub fn pads_ui(&mut self, ui: &mut Ui, body: Rect) {
-        let t = th();
-        let s = self.song();
-        let chans: Vec<usize> = s.channels.iter().enumerate().filter(|(_, c)| c.kind == "sampler").map(|(i, _)| i).take(16).collect();
-        let g = body.shrink(12.0);
-        let (w, h) = (g.width() / 4.0, g.height() / 4.0);
-        for k in 0..16 {
-            // from the bottom left, as on a drum machine
-            let r = Rect::from_min_size(pos2(g.left() + (k % 4) as f32 * w, g.bottom() - (k / 4 + 1) as f32 * h), vec2(w, h)).shrink(4.0);
-            let Some(c) = chans.get(k).map(|i| &s.channels[*i]) else { sunken(ui.painter(), r, 8); continue };
-            let x = ui.interact(r, ui.scope_id().with(k), Sense::click_and_drag());
-            let color = hex(&c.color);
-            let lv = self.ch_levels.get(chans[k]).copied().unwrap_or(0.0).min(1.0);
-            shade(ui.painter(), r, 8, mix(t.raise1, color, 0.12 + lv * 0.8), mix(t.raise2, color, 0.08 + lv * 0.6));
-            ui.painter().rect_stroke(r, 8, Stroke::new(1.0, mix(t.line, color, 0.4)), StrokeKind::Inside);
-            put_in(ui.painter(), r.shrink(6.0), Align::Center, &c.name, bold(12.0), t.text);
-            if x.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) { self.ch = c.id.clone(); self.key_on(c.root, 105.0); self.key_off(c.root); }
-        }
-        if chans.is_empty() { put_in(ui.painter(), g, Align::Center, "Add drum sounds to the channel rack to play them here.", ui_font(12.5), t.muted); }
-    }
-
     pub fn keys_ui(&mut self, ui: &mut Ui, body: Rect) {
         let t = th();
         let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(16.0, 10.0))));
         ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| for (k, s) in [
-            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("Shift+F8", "Sound library"), ("Shift+F9", "Mix and master"), ("F3 · Shift+F3", "Drum pad, Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F11", "Make music with AI"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
+            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("Shift+F8", "Sound library"), ("Shift+F9", "Mix and master"), ("F3 · Shift+F3", "Drum pad (its pads have keys of their own), Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F11", "Make music with AI"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
             ("Z to M, Q to O", "Play notes (Ctrl+T turns it on and off)"), ("Alt+↑ ↓", "Octave of those keys"), ("Ctrl+S · Ctrl+O · Ctrl+N", "Save, my songs, new song"), ("Ctrl+Shift+S · Ctrl+Shift+O", "Save or open a .musico file"), ("Ctrl+R", "Export WAV"),
             ("Ctrl+Z · Ctrl+Y", "Undo, redo"), ("Ctrl+A · Ctrl+C · Ctrl+V · Delete", "Select all, copy, paste, delete"), ("Ctrl+B", "Repeat what is selected right after itself"), ("Ctrl+Q", "Quantize notes"), ("Arrow keys", "Move the selected notes or clips (Shift: an octave)"),
             ("Ctrl+wheel · Shift+wheel", "Zoom, scroll sideways"), ("Ctrl+drag", "Select in a box"), ("Shift+drag", "Copy while moving"), ("Alt while dragging", "Ignore the grid"), ("Shift on a knob", "Finer; double-click puts it back"),

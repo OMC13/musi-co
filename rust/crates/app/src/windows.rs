@@ -49,7 +49,7 @@ impl Wins {
     }
     fn place(&self, w: &Win) -> Rect {
         let n = self.all.iter().filter(|o| o.open && matches!(o.win, Win::Inst(_) | Win::Fx(_))).count() as f32 % 6.0 * 26.0;
-        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Songs => (pos2(120.0, 40.0), vec2(700.0, 520.0)), Win::Settings => (pos2(160.0, 40.0), vec2(560.0, 560.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Assist => (pos2(340.0, 20.0), vec2(580.0, 620.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Cloud => (pos2(320.0, 24.0), vec2(560.0, 620.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(110.0, 20.0), vec2(1020.0, 590.0)), Win::Voice => (pos2(150.0, 24.0), vec2(860.0, 580.0)), Win::Pads => (pos2(200.0, 60.0), vec2(440.0, 480.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
+        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Songs => (pos2(120.0, 40.0), vec2(700.0, 520.0)), Win::Settings => (pos2(160.0, 40.0), vec2(560.0, 560.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Assist => (pos2(340.0, 20.0), vec2(580.0, 620.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Cloud => (pos2(320.0, 24.0), vec2(560.0, 620.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(110.0, 20.0), vec2(1020.0, 590.0)), Win::Voice => (pos2(150.0, 24.0), vec2(860.0, 580.0)), Win::Pads => (pos2(200.0, 40.0), vec2(620.0, 520.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
             Win::Inst(_) => (pos2(90.0 + n, 40.0 + n), vec2(760.0, 470.0)), Win::Fx(_) => (pos2(260.0 + n, 70.0 + n), vec2(470.0, 250.0)), _ => (pos2(40.0, 40.0), vec2(800.0, 420.0)) };
         Rect::from_min_size(p, s)
     }
@@ -209,7 +209,7 @@ impl App {
     fn view(&mut self, ui: &mut Ui, w: &Win, head: Rect, body: Rect) {
         match w {
             Win::Playlist => self.playlist_ui(ui, head, body), Win::Rack => self.rack_ui(ui, head, body), Win::Mixer => self.mixer_ui(ui, body), Win::Piano => self.piano_ui(ui, head, body),
-            Win::Songs => self.songs_ui(ui, body), Win::Settings => self.settings_ui(ui, body), Win::Recorder => self.recorder_ui(ui, body), Win::Voice => self.voice_ui(ui, body), Win::Looper => self.looper_ui(ui, body), Win::Sounds => self.sounds_ui(ui, body), Win::Agents => self.agents_ui(ui, body), Win::Assist => self.assist_ui(ui, body), Win::Cloud => self.cloud_ui(ui, body), Win::Pads => self.pads_ui(ui, body), Win::Keys => self.keys_ui(ui, body),
+            Win::Songs => self.songs_ui(ui, body), Win::Settings => self.settings_ui(ui, body), Win::Recorder => self.recorder_ui(ui, body), Win::Voice => self.voice_ui(ui, body), Win::Looper => self.looper_ui(ui, body), Win::Sounds => self.sounds_ui(ui, body), Win::Agents => self.agents_ui(ui, body), Win::Assist => self.assist_ui(ui, body), Win::Cloud => self.cloud_ui(ui, body), Win::Pads => self.pads_ui(ui, head, body), Win::Keys => self.keys_ui(ui, body),
             Win::Inst(id) => self.inst_ui(ui, head, body, id), Win::Fx(id) => self.fx_ui(ui, head, body, id),
         }
     }

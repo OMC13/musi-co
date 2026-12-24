@@ -35,6 +35,7 @@ impl App {
             Some(k) => self.roll.zoom = (self.roll.zoom * if k == 2 { 0.75 } else { 1.333 }).clamp(12.0, 600.0),
             None => {}
         }
+        self.take_ui(ui, &mut x, head);
         let empty = vec![];
         let notes: &Vec<Note> = s.cur().data.get(&self.ch).map_or(&empty, |c| &c.notes);
         let len = s.pattern_beats(s.cur());
