@@ -2,7 +2,7 @@ use musico_core::defs::defs;
 use musico_core::engine::{Cmd, Engine, render};
 use musico_core::model::*;
 use musico_core::plan::Planner;
-use musico_core::sample::Bank;
+use musico_core::sample::{Bank, Roots};
 use musico_core::store::{Dirs, Doc, list};
 use serde_json::json;
 
@@ -23,6 +23,15 @@ fn one(synth: &str, preset: &str, pitch: i32) -> Song {
 #[test]
 fn every_preset_of_every_instrument_sounds_and_ends() {
     let bank = Bank::new();
+    // recorded instruments come from the internet: a plain tone stands in for each recording
+    let dir = std::env::temp_dir().join(format!("musico-engine-{}", std::process::id()));
+    bank.set_roots(Roots { song: dir.clone(), data: vec![dir.clone()] });
+    bank.set_fetch(std::sync::Arc::new(|_: &str, to: &std::path::Path| {
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        let mut w = hound::WavWriter::create(to, hound::WavSpec { channels: 1, sample_rate: 48000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int }).unwrap();
+        for i in 0..96000 { w.write_sample(((i as f32 * 0.0345).sin() * 12000.0) as i16).unwrap(); }
+        w.finalize().map_err(|e| e.to_string())
+    }));
     let all: Vec<(String, String)> = defs().instruments.iter().flat_map(|(k, u)| u.presets.keys().map(move |p| (k.clone(), p.clone()))).collect();
     assert!(all.len() > 90);
     std::thread::scope(|s| for part in all.chunks(all.len().div_ceil(4)) {
@@ -35,6 +44,7 @@ fn every_preset_of_every_instrument_sounds_and_ends() {
             assert!(rms(&l[l.len() - 24000..]) < 1e-3, "{k}/{p} never ends");
         });
     });
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
