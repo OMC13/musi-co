@@ -8,9 +8,10 @@ use musico_core::engine::Cmd;
 use musico_core::model::*;
 use std::collections::HashSet;
 
-enum Act { Move(Vec<(usize, Note)>, f64, i32), Size(Vec<(usize, Note)>, f64), Erase, Box(Pos2), Vel, Key(i32), Pan(Pos2, Vec2), Seek }
-pub struct Roll { pub sel: HashSet<usize>, pub clip: Vec<Note>, zoom: f32, at: Vec2, act: Option<Act>, len: f64, seen: bool, sound: Option<(i32, f64)> }
-impl Default for Roll { fn default() -> Self { Roll { sel: HashSet::new(), clip: vec![], zoom: 64.0, at: Vec2::ZERO, act: None, len: 1.0, seen: false, sound: None } } }
+enum Act { /// The right button: a menu when it is let go, deleting once it moves.
+    Right(Pos2, Option<usize>), Move(Vec<(usize, Note)>, f64, i32), Size(Vec<(usize, Note)>, f64), Erase, Grow(usize), Box(Pos2), Vel, Key(i32), Pan(Pos2, Vec2), Seek }
+pub struct Roll { pub sel: HashSet<usize>, pub clip: Vec<Note>, pub erase: bool, zoom: f32, at: Vec2, act: Option<Act>, pub len: f64, seen: bool, sound: Option<(i32, f64)> }
+impl Default for Roll { fn default() -> Self { Roll { sel: HashSet::new(), clip: vec![], erase: false, zoom: 64.0, at: Vec2::ZERO, act: None, len: 1.0, seen: false, sound: None } } }
 
 const KW: f32 = 56.0;
 const NH: f32 = 14.0;
@@ -25,9 +26,16 @@ impl App {
         let mut x = head.left();
         let w = 130f32.min(head.right() - x - 60.0);
         if w > 60.0 {
+            let chans: Vec<&Channel> = s.channels.iter().filter(|c| c.kind != "audio").collect();
             let name = s.channel(&self.ch).map_or("", |c| c.name.as_str()).to_string();
-            if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height())), "rollch", &name, || s.channels.iter().map(|c| c.name.clone()).collect()) { self.ch = s.channels[i].id.clone(); self.roll.sel.clear(); self.roll.seen = false; }
+            if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height())), "rollch", &name, || chans.iter().map(|c| c.name.clone()).collect()) { self.ch = chans[i].id.clone(); self.roll.sel.clear(); self.roll.seen = false; }
             x += w + 6.0;
+        }
+        if let Some(i) = self.head_btns(ui, &mut x, head, &[("Draw", !self.roll.erase), ("Delete", self.roll.erase)]) { self.roll.erase = i == 1; }
+        if x + 76.0 < head.right() {
+            let now = crate::menus::LENGTHS.iter().find(|l| (l.0 - self.roll.len).abs() < 1e-6).map_or_else(|| format!("{:.2}", self.roll.len), |l| l.1.into());
+            if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(70.0, head.height())), "notelen", &now, || crate::menus::LENGTHS.iter().map(|l| l.1.into()).collect()) { self.roll.len = crate::menus::LENGTHS[i].0; }
+            x += 75.0;
         }
         match self.head_btns(ui, &mut x, head, &[("Quantize", false), ("Clear", false), ("−", false), ("+", false)]) {
             Some(0) => self.quantize(),
@@ -93,10 +101,11 @@ impl App {
         let edge = hit.is_some_and(|i| ptr.x > rects[i].right() - (rects[i].width() * 0.3).min(8.0));
         if resp.contains_pointer() {
             ui.ctx().set_cursor_icon(if edge { CursorIcon::ResizeHorizontal } else if hit.is_some() { CursorIcon::Move } else { CursorIcon::Default });
-            self.hint = format!("{} · click adds, drag moves, the right edge changes the length, right-click deletes, Ctrl+drag selects", note_name(pitch));
+            self.hint = format!("{} · click adds, drag moves, the right edge changes the length, right-click shows more, right-drag deletes, Ctrl+drag selects", note_name(pitch));
             if press {
                 self.wins.open(&self.ctx.clone(), Win::Piano);
                 if m.command { if !m.shift { self.roll.sel.clear(); } self.roll.act = Some(Act::Box(ptr)); }
+                else if self.roll.erase { self.roll.act = Some(Act::Erase); }
                 else if !self.ch.is_empty() {
                     let i = match hit {
                         Some(i) => { if !self.roll.sel.contains(&i) { self.roll.sel = [i].into(); } self.roll.len = notes[i].d; i }
@@ -119,16 +128,25 @@ impl App {
                     let v: Vec<(usize, Note)> = self.roll.sel.iter().map(|i| (*i, all[*i].clone())).collect();
                     let n = all[i].clone();
                     self.sound(n.p, n.v);
-                    self.roll.act = Some(if edge { Act::Size(v, beat) } else { Act::Move(v, beat, pitch) });
+                    // a new note grows with the mouse, from its first grid step
+                    self.roll.act = Some(if hit.is_none() { Act::Grow(i) } else if edge { Act::Size(v, beat) } else { Act::Move(v, beat, pitch) });
                 }
             }
-            if sec && self.roll.act.is_none() { self.roll.act = Some(Act::Erase); }
+            if ui.input(|i| i.pointer.secondary_pressed()) && self.roll.act.is_none() { self.roll.act = Some(Act::Right(ptr, hit)); }
             if mid && self.roll.act.is_none() { self.roll.act = Some(Act::Pan(ptr, at)); }
         }
         if press && vr.contains_pointer() { self.roll.act = Some(Act::Vel); }
         if press && rr.contains_pointer() { self.roll.act = Some(Act::Seek); }
         if press && kr.contains_pointer() { self.roll.act = Some(Act::Key(pitch)); self.key_on(pitch, 100.0); }
-        if !down && !sec && !mid { if let Some(Act::Key(k)) = self.roll.act.take() { self.key_off(k); } }
+        if !down && !sec && !mid { match self.roll.act.take() {
+            Some(Act::Key(k)) => self.key_off(k),
+            Some(Act::Right(at, i)) => {
+                if let Some(i) = i && !self.roll.sel.contains(&i) { self.roll.sel = [i].into(); }
+                let b = self.snapped(beat);
+                self.spot = Some((at, if i.is_some() { crate::menus::Spot::Note } else { crate::menus::Spot::Roll(pitch, b) }, false));
+            }
+            _ => {}
+        } }
         self.roll_drag(ui, beat, pitch, ptr, hit, &rects, vel, &bx);
         if let Some((k, until)) = self.roll.sound && ui.input(|i| i.time) > until { self.roll.sound = None; self.send_key(k, None); }
 
@@ -206,6 +224,13 @@ impl App {
                 if changed { self.edit(|d| if let Some(c) = d.cur_mut().data.get_mut(&id) { for (i, n) in v.iter() { if let Some(x) = c.notes.get_mut(*i) { x.d = (n.d + by).max(least); } } }); }
                 self.roll.len = (base.d + by).max(least);
             }
+            Act::Right(from, i) => if (ptr - *from).length() > 5.0 { let i = *i; act = Act::Erase; if let Some(i) = i && hit != Some(i) { self.roll.sel.clear(); self.edit(|d| if let Some(c) = d.cur_mut().data.get_mut(&id) && i < c.notes.len() { c.notes.remove(i); }); } },
+            Act::Grow(i) => if let Some(n) = notes.get(*i) {
+                let q = if self.snap_beats() > 0.0 { self.snap_beats() } else { 0.05 };
+                let d = (((beat - n.s) / q - 1e-6).ceil() * q).max(q);
+                // a plain click keeps the length chosen before
+                if beat > n.s + n.d || (beat < n.s + n.d - q && ui.input(|i| i.pointer.is_decidedly_dragging())) { let i = *i; self.roll.len = d; self.edit(|x| if let Some(c) = x.cur_mut().data.get_mut(&id) { c.notes[i].d = d; }); }
+            },
             Act::Erase => if let Some(i) = hit { self.roll.sel.clear(); self.edit(|d| if let Some(c) = d.cur_mut().data.get_mut(&id) && i < c.notes.len() { c.notes.remove(i); }); },
             Act::Box(from) => {
                 let r = Rect::from_two_pos(*from, ptr);

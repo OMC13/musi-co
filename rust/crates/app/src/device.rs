@@ -152,7 +152,7 @@ impl App {
                 self.keys_strip(ui, Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0)), id);
                 return;
             }
-            let msg = match c.kind.as_str() { "audio" => "A recording or sound in the playlist. Its volume, pan and mixer track are in the channel rack.", _ => "This version does not know this kind of channel. It stays in the song." };
+            let msg = match c.kind.as_str() { "audio" => "A recording or sound in the playlist. Its level is on its mixer track.", _ => "This version does not know this kind of channel. It stays in the song." };
             put_in(ui.painter(), body, Align::Center, msg, ui_font(13.0), t.muted);
             return;
         };
@@ -206,7 +206,7 @@ impl App {
             if st > 0.0 { ui.painter().rect_filled(Rect::from_min_size(r.min, vec2(6.0 + st * n as f32, r.height())), 7, Color32::from_black_alpha(120)); }
         } else if let Some(e) = self.bank.error(&src) { put_in(ui.painter(), r, Align::Center, &e, ui_font(12.0), t.accent2); }
         put(ui.painter(), r.min + vec2(9.0, 10.0), Align2::LEFT_CENTER, &crate::app::sound_name(&src), ui_font(11.0), t.muted);
-        if btn(ui, Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 6.0), vec2(78.0, 21.0)), "load", "Open…", false).clicked() && let Some(f) = rfd::FileDialog::new().add_filter("Sounds", &["wav", "mp3", "flac", "ogg", "m4a", "aac", "aif", "aiff"]).pick_file() {
+        if btn(ui, Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 6.0), vec2(78.0, 21.0)), "load", "Open…", false).clicked() && let Some(f) = crate::app::ask_sound() {
             match self.doc.import_media(&f) { Ok(n) => self.edit(|d| if let Some(c) = d.channel_mut(id) { c.name = crate::app::sound_name(&n); c.sample = Some(n); }), Err(e) => self.fail(e) }
         }
         if x.clicked() { self.preview(&src); }
@@ -214,7 +214,7 @@ impl App {
     }
 
     /// Five octaves to play with the mouse.
-    fn keys_strip(&mut self, ui: &mut Ui, r: Rect, id: &str) {
+    pub fn keys_strip(&mut self, ui: &mut Ui, r: Rect, id: &str) {
         let t = th();
         let (lo, white) = (24, 35);
         let w = r.width() / white as f32;
@@ -230,7 +230,7 @@ impl App {
         let ptr = ui.ctx().pointer_latest_pos().unwrap_or_default();
         let on = if x.is_pointer_button_down_on() { keys.iter().rev().find(|(_, r)| r.contains(ptr)).map(|k| k.0).or(was) } else { None };
         if on != was {
-            self.ch = id.into();
+            if id != crate::shelf::TRIAL { self.ch = id.into(); }
             if let Some(k) = was { self.key_off(k); }
             // lower on the key plays louder
             if let Some(k) = on { let v = ((ptr.y - r.top()) / r.height()).clamp(0.0, 1.0); self.key_on(k, 60.0 + v * 60.0); }
@@ -239,7 +239,7 @@ impl App {
         let held: Vec<i32> = self.held.values().map(|v| v.1).chain(on).collect();
         ui.painter().rect_filled(r, 0, t.line);
         for (k, b) in &keys {
-            let lit = held.contains(k) && self.ch == id;
+            let lit = held.contains(k) && (self.ch == id || id == crate::shelf::TRIAL);
             let c = if lit { t.accent2 } else if is_black(*k) { t.key_b } else { t.key_w };
             ui.painter().rect_filled(*b, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, c);
             if k % 12 == 0 { put(ui.painter(), pos2(b.center().x, b.bottom() - 9.0), Align2::CENTER_CENTER, &note_name(*k), ui_font(9.0), hex("#6E7380")); }

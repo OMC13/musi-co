@@ -103,7 +103,7 @@ impl App {
         if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, c2 - 12.0), vec2(118.0, 24.0)), "snap", SNAPS[self.snap].0, names) { self.snap = i; }
         put(ui.painter(), pos2(x - 8.0, c2), Align2::RIGHT_CENTER, "Snap", ui_font(12.0), t.muted);
         x -= 52.0;
-        for (w, ic, hint) in [(None, "files", "Browser (F8)"), (Some(Win::Pads), "pads", "Drum pad (F3)"), (Some(Win::Mixer), "faders", "Mixer (F9)"), (Some(Win::Piano), "roll", "Piano roll (F7)"), (Some(Win::Rack), "rack", "Channel rack (F6)"), (Some(Win::Playlist), "playlist", "Playlist (F5)")] {
+        for (w, ic, hint) in [(None, "files", "Browser (Alt+F8)"), (Some(Win::Pads), "pads", "Drum pad (F3)"), (Some(Win::Mixer), "faders", "Mixer (F9)"), (Some(Win::Piano), "roll", "Piano roll (F7)"), (Some(Win::Rack), "rack", "Channel rack (F6)"), (Some(Win::Playlist), "playlist", "Playlist (F5)")] {
             x -= 38.0;
             let on = w.as_ref().map_or(self.browser.open, |w| self.wins.is_open(w));
             if icon_btn(ui, Rect::from_min_size(pos2(x, c2 - 15.0), vec2(34.0, 30.0)), ic, ic, on, hint).clicked() { match w { Some(w) => self.wins.toggle(&self.ctx.clone(), w), None => self.browser.open ^= true } }
@@ -138,7 +138,7 @@ impl App {
     /// The hint for what is under the pointer; drawn last, when it is known.
     pub fn show_hint(&mut self, ui: &Ui) {
         let Some(r) = self.hint_at else { return };
-        let idle = "Space plays · F5 playlist · F6 channel rack · F7 piano roll · F9 mixer · F8 browser · F1 all shortcuts";
+        let idle = "Space plays · F5 playlist · F6 channel rack · F7 piano roll · F9 mixer · F8 plugin library · F1 all shortcuts";
         put_in(ui.painter(), r, Align::Min, if self.hint.is_empty() { idle } else { &self.hint }, ui_font(12.0), th().muted);
     }
 
@@ -201,7 +201,7 @@ impl App {
             ui.separator();
             if it(ui, "Export WAV…", "Ctrl+R") { self.export_wav(); }
             if it(ui, "Master and export…", "Ctrl+Shift+R") { self.open_assist(); self.master_wav(); }
-            if it(ui, "Add a sound file…", "") && let Some(f) = rfd::FileDialog::new().add_filter("Sounds", &["wav", "mp3", "flac", "ogg", "m4a", "aac", "aif", "aiff"]).pick_file() { self.add_sound_file(&f, None); }
+            if it(ui, "Add a sound file…", "") && let Some(f) = crate::app::ask_sound() { self.add_sound_file(&f, None); }
         });
         menu(ui, "EDIT", &mut |ui| {
             if it(ui, "Undo", "Ctrl+Z") { self.doc.undo(); }
@@ -214,10 +214,12 @@ impl App {
             let n = if self.ins == 0 { "Effect on the master".to_string() } else { format!("Effect on mixer track {}", self.ins) };
             ui.menu_button(n, |ui| if let Some(k) = fx_menu(ui, &self.plugins(false)) { let i = self.ins; self.add_fx(i, &k); });
             if it(ui, "Pattern", "F4") { self.new_pattern(); }
+            if it(ui, "Mixer track", "") { self.edit(|d| { let n = d.mixer.len(); d.mixer.push(musico_core::model::Insert::new(n)); }); }
             if it(ui, "Playlist track", "") { self.edit(|d| { d.add_track(); }); }
         });
         menu(ui, "PATTERNS", &mut |ui| {
             if it(ui, "New pattern", "F4") { self.new_pattern(); }
+            if it(ui, "Pattern templates…", "") { self.wins.open(&ctx, Win::Beats); }
             ui.menu_button("From a template", |ui| {
                 let mut g: Vec<&str> = vec![];
                 for x in &defs().templates { if !g.contains(&x.genre.as_str()) { g.push(&x.genre); } }
@@ -226,7 +228,10 @@ impl App {
             if it(ui, "Rename…", "F2") { self.rename_pattern(); }
             if it(ui, "Clone", "") { self.clone_pattern(); }
             ui.separator();
-            if it(ui, "Delete this pattern", "") { self.edit(|d| { let id = d.current_pattern.clone(); d.delete_pattern(&id); }); }
+            if self.doc.song().patterns.len() > 1 && it(ui, "Delete this pattern", "") { let id = self.doc.song().current_pattern.clone(); self.delete_pattern(&id); }
+            ui.separator();
+            let s = self.song();
+            ScrollArea::vertical().max_height(300.0).show(ui, |ui| for p in &s.patterns { if ui.selectable_label(p.id == s.current_pattern, &p.name).clicked() { self.go_pattern(&p.id); ui.close(); } });
         });
         menu(ui, "VIEW", &mut |ui| {
             for (n, k, w) in [("Playlist", "F5", Win::Playlist), ("Channel rack", "F6", Win::Rack), ("Piano roll", "F7", Win::Piano), ("Mixer", "F9", Win::Mixer), ("Drum pad", "F3", Win::Pads)] { if it(ui, n, k) { self.wins.open(&ctx, w); } }
@@ -235,7 +240,9 @@ impl App {
             if it(ui, "Make music with AI", "F11") { self.open_cloud(); }
             if it(ui, "Sound library", "Shift+F8") { self.open_sounds(); }
             if it(ui, "Looper", "Shift+F2") { self.open_looper(); }
-            if it(ui, "Browser", "F8") { self.browser.open ^= true; }
+            if it(ui, "Patterns", "Shift+F4") { self.wins.open(&ctx, Win::Patterns); }
+            if it(ui, "Plugin library", "F8") { self.open_shelf(); }
+            if it(ui, "Browser", "Alt+F8") { self.browser.open ^= true; }
             ui.separator();
             if it(ui, "Arrange the windows", "") { self.arrange = true; }
             ui.menu_button("Colours", |ui| for (k, v) in &defs().themes { if ui.selectable_label(self.set.get("theme") == k, v["label"].as_str().unwrap_or(k)).clicked() { self.set.set("theme", k.as_str()); set_theme(&ctx, k); } });

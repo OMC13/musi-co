@@ -20,11 +20,12 @@ impl App {
         let h = left.height() - 12.0;
         let mut c = ui.new_child(UiBuilder::new().max_rect(left).id_salt("strips"));
         ScrollArea::horizontal().auto_shrink(false).show(&mut c, |ui| {
-            let (all, _) = ui.allocate_exact_size(vec2(s.mixer.len() as f32 * 71.0, h), Sense::hover());
+            let (all, _) = ui.allocate_exact_size(vec2(s.mixer.len() as f32 * 71.0 + 40.0, h), Sense::hover());
             for (i, m) in s.mixer.iter().enumerate() {
                 let r = Rect::from_min_size(all.min + vec2(i as f32 * 71.0, 0.0), vec2(67.0, h));
                 if ui.is_rect_visible(r) { self.strip(ui, i, m, r); }
             }
+            if btn(ui, Rect::from_min_size(pos2(all.right() - 38.0, all.top()), vec2(34.0, h)), "addstrip", "+", false).on_hover_text("Another mixer track").clicked() { self.edit(|d| { let n = d.mixer.len(); d.mixer.push(Insert::new(n)); }); }
         });
         self.slots(ui, &s, Rect::from_min_max(pos2(body.right() - side, body.top()), body.max));
         ui.painter().vline(body.right() - side, body.y_range(), Stroke::new(1.0, t.line));
@@ -42,6 +43,12 @@ impl App {
         if x.clicked() { self.ins = i; self.monitor(); }
         if x.double_clicked() { self.ask = Some(Ask::Name("Rename the mixer track".into(), m.name.clone(), Box::new(move |a, s| a.edit(|d| if let Some(m) = d.mixer.get_mut(i) { m.name = s; })))); }
         if let Some(d) = x.dnd_release_payload::<Drag>() && let Drag::Fx(k) = &*d { self.add_fx(i, k); }
+        x.context_menu(|ui| { self.ins = i; self.strip_menu(ui, i); });
+        let p = ui.painter();
+        if let Some(c) = m.extra.get("color").and_then(serde_json::Value::as_str) { p.rect_filled(Rect::from_min_size(r.min + vec2(7.0, 1.0), vec2(r.width() - 14.0, 3.0)), 1, hex(c)); }
+        if m.armed { p.circle_filled(r.min + vec2(11.0, 14.0), 4.0, hex("#FF3B30")); }
+        let feeds = self.doc.song().channels.iter().filter(|c| c.insert.unwrap_or(0) == i).count();
+        if feeds > 0 { put(p, pos2(r.right() - 7.0, r.top() + 14.0), Align2::RIGHT_CENTER, &format!("{feeds} ch"), mono(8.0), t.dim); }
         let y = r.top() + 49.0;
         if led(ui, pos2(if i == 0 { r.center().x } else { r.left() + 19.0 }, y), 5.0, ("mm", i), !m.mute, t.pulse, "On or off").clicked() { self.edit(|d| d.mixer[i].mute ^= true); }
         if i > 0 && small(ui, Rect::from_center_size(pos2(r.right() - 20.0, y), vec2(18.0, 16.0)), ("solo", i), "S", m.solo, "Only this track").clicked() { self.edit(|d| d.mixer[i].solo ^= true); }
@@ -66,7 +73,8 @@ impl App {
         let m = &s.mixer[i];
         shade(ui.painter(), r, 0, t.panel, t.bg2);
         let name = if i == 0 { m.name.clone() } else { format!("{i} · {}", m.name) };
-        put_in(ui.painter(), Rect::from_min_size(r.min + vec2(9.0, 8.0), vec2(r.width() - 100.0, 24.0)), Align::Min, &name, bold(12.5), t.text);
+        put_in(ui.painter(), Rect::from_min_size(r.min + vec2(9.0, 8.0), vec2(r.width() - if i > 0 { 146.0 } else { 100.0 }, 24.0)), Align::Min, &name, bold(12.5), t.text);
+        if i > 0 && btn(ui, Rect::from_min_size(pos2(r.right() - 134.0, r.top() + 8.0), vec2(41.0, 23.0)), "arm", "Arm", m.armed).on_hover_text("Record the microphone into this mixer track, whichever is chosen").clicked() { self.arm(i); self.monitor(); }
         let hear = self.set.flag("monitor");
         let b = btn(ui, Rect::from_min_size(pos2(r.right() - 88.0, r.top() + 8.0), vec2(80.0, 23.0)), "hear", "Hear mic", hear && self.mic.is_some()).on_hover_text("Hear the microphone through this mixer track and its effects. Use headphones. Recordings go to the chosen track either way.");
         if b.clicked() { self.set.set("monitor", !hear); if !hear && self.mic.is_none() { self.want.mic_on = true; self.reopen(); } self.monitor(); }
@@ -111,6 +119,10 @@ impl App {
         if let Some(v) = knob(ui, Rect::from_center_size(pos2(box_.right() - 34.0, b.center().y), Vec2::splat(19.0)), ("fxmix", &id), f64::from(f.mix), &Range::new(0.0, 1.0, 1.0), "Mix", t.accent) { self.edit(|d| d.mixer[i].fx[k].mix = v as f32); }
         if x.clicked() { self.wins.open(&self.ctx.clone(), Win::Fx(id.clone())); }
         let more = |a: &mut App, ui: &mut Ui| {
+            crate::menus::header(ui, f.label());
+            if ui.button("Open").clicked() { a.wins.open(&a.ctx.clone(), Win::Fx(id.clone())); }
+            if ui.button(if f.enabled { "Bypass" } else { "Enable" }).clicked() { a.edit(|d| d.mixer[i].fx[k].enabled ^= true); }
+            if i > 0 && ui.button("Copy to the master").clicked() { let mut n = f.clone(); n.id = uid(); a.edit(|d| if d.mixer[0].fx.len() < SLOTS { d.mixer[0].fx.push(n); }); }
             ui.menu_button("Replace", |ui| if let Some(kd) = fx_menu(ui, &a.plugins(false)) { let nf = crate::app::new_fx(&kd); a.edit(|d| d.mixer[i].fx[k] = nf); });
             if k > 0 && ui.button("Move up").clicked() { a.edit(|d| d.mixer[i].fx.swap(k, k - 1)); }
             if k + 1 < n && ui.button("Move down").clicked() { a.edit(|d| d.mixer[i].fx.swap(k, k + 1)); }
@@ -123,7 +135,7 @@ impl App {
         x.context_menu(|ui| more(self, ui));
     }
 
-    fn chain(&mut self, i: usize, v: &serde_json::Value) {
+    pub fn chain(&mut self, i: usize, v: &serde_json::Value) {
         let list: Vec<Fx> = v.as_array().into_iter().flatten().filter_map(|x| {
             let mut f = Fx::new(x[0].as_str()?);
             f.params = x[1].as_object().cloned().unwrap_or_default();
@@ -136,7 +148,7 @@ impl App {
 }
 
 /// Whether track `a` already sends into `b`, straight or through others: sending back would make a loop.
-fn feeds(s: &Song, mut a: usize, b: usize) -> bool {
+pub fn feeds(s: &Song, mut a: usize, b: usize) -> bool {
     for _ in 0..s.mixer.len() { if a == b { return true; } if a == 0 { return false; } a = s.mixer[a].route.unwrap_or(0).min(s.mixer.len() - 1); }
     true
 }

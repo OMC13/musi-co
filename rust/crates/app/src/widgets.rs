@@ -32,8 +32,27 @@ impl Range {
 }
 
 /// Dragging and the wheel for knobs and faders. `travel`: points for the whole range. Returns the new value.
-fn turn(ui: &Ui, r: &Response, v: f64, rg: &Range, travel: f32) -> Option<f64> {
+fn turn(ui: &Ui, r: &Response, v: f64, rg: &Range, travel: f32, name: &str) -> Option<f64> {
     let id = r.id.with("x");
+    let mut typed = None;
+    r.context_menu(|ui| {
+        crate::menus::header(ui, name);
+        if ui.button("Reset").clicked() { typed = Some(rg.def); }
+        if ui.button("Minimum").clicked() { typed = Some(rg.min); }
+        if ui.button("Maximum").clicked() { typed = Some(rg.max); }
+        ui.horizontal(|ui| {
+            ui.label("Value");
+            let key = id.with("text");
+            // knobs that show percent are typed in percent
+            let k = if rg.show(rg.max).ends_with('%') { 100.0 } else { 1.0 };
+            let mut s = ui.data(|d| d.get_temp::<String>(key)).unwrap_or_else(|| { let s = format!("{:.3}", v * k); s.trim_end_matches('0').trim_end_matches('.').to_string() });
+            let e = ui.add(TextEdit::singleline(&mut s).desired_width(80.0));
+            if e.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) { if let Ok(x) = s.trim().trim_end_matches('%').parse::<f64>() && x.is_finite() { typed = Some((x / k).clamp(rg.min, rg.max)); } ui.close(); }
+            ui.data_mut(|d| d.insert_temp(key, s));
+        });
+    });
+    if !r.context_menu_opened() { ui.data_mut(|d| d.remove::<String>(id.with("text"))); }
+    if typed.is_some() { return typed.filter(|x| *x != v); }
     if r.double_clicked() { return (v != rg.def).then_some(rg.def); }
     if r.drag_started() { ui.data_mut(|d| d.insert_temp(id, rg.to01(v))); }
     if r.dragged() {
@@ -64,7 +83,7 @@ pub fn arc(p: &Painter, c: Pos2, rad: f32, a: f32, b: f32, s: Stroke) {
 pub fn knob(ui: &mut Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, v: f64, rg: &Range, name: &str, color: Color32) -> Option<f64> {
     let t = th();
     let resp = ui.interact(r, ui.scope_id().with(("knob", id)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
-    let new = turn(ui, &resp, v, rg, 200.0);
+    let new = turn(ui, &resp, v, rg, 200.0, name);
     let v = new.unwrap_or(v);
     let p = ui.painter();
     let (c, rad) = (r.center(), r.width().min(r.height()) / 2.0);
@@ -100,7 +119,7 @@ pub fn fader(ui: &mut Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, v
     let t = th();
     let resp = ui.interact(r, ui.scope_id().with(("fader", id)), Sense::click_and_drag()).on_hover_cursor(CursorIcon::ResizeVertical);
     let h = r.height() - 14.0;
-    let new = turn(ui, &resp, v, rg, h);
+    let new = turn(ui, &resp, v, rg, h, name);
     let v = new.unwrap_or(v);
     let p = ui.painter();
     let x = r.center().x;

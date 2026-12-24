@@ -139,15 +139,19 @@ impl App {
                 _ => {}
             }
         }
-        // what is being dragged goes along with the pointer
-        if let (Some(d), Some(p)) = (DragAndDrop::payload::<Drag>(ui.ctx()), ui.ctx().pointer_latest_pos()) {
+        Rect::from_min_max(pos2(r.right() + 1.0, area.top()), area.max)
+    }
+
+    /// What is being dragged goes along with the pointer.
+    pub fn drag_label(&self) {
+        let t = th();
+        if let (Some(d), Some(p)) = (DragAndDrop::payload::<Drag>(&self.ctx), self.ctx.pointer_latest_pos()) {
             let n = match &*d { Drag::Sound(s) => sound_name(s), Drag::Inst(k, p) => crate::vst::unkey(k).map_or_else(|| p.clone(), |x| x.0.into()), Drag::Fx(k) => crate::app::new_fx(k).label().to_string(), Drag::Pattern(id) => self.doc.song().pattern(id).map(|p| p.name.clone()).unwrap_or_default() };
-            let pt = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("drag")));
+            let pt = self.ctx.layer_painter(LayerId::new(Order::Tooltip, Id::unique("drag")));
             let g = pt.layout_no_wrap(n, bold(12.0), t.ink);
             let r = Rect::from_min_size(p + vec2(12.0, 8.0), g.size() + vec2(18.0, 10.0));
             pt.rect_filled(r, 6, t.accent);
             pt.galley(r.min + vec2(9.0, 5.0), g, t.ink);
         }
-        Rect::from_min_max(pos2(r.right() + 1.0, area.top()), area.max)
     }
 }
