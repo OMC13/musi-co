@@ -9,6 +9,7 @@ mod mixer;
 mod piano;
 mod playlist;
 mod rack;
+mod recorder;
 mod settings;
 mod top;
 mod widgets;

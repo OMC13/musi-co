@@ -18,6 +18,9 @@ enum Act {
 pub struct List { pub mark: f64, pub sel: HashSet<String>, pub clip: Vec<Clip>, zoom: f32, at: Vec2, act: Option<Act> }
 impl Default for List { fn default() -> Self { List { mark: 0.0, sel: HashSet::new(), clip: vec![], zoom: 22.0, at: Vec2::ZERO, act: None } } }
 
+impl List { /// Scrolls so that this beat is near the left edge.
+    pub fn show(&mut self, beat: f64) { self.at.x = (beat as f32 * self.zoom - 40.0).max(0.0); } }
+
 const PICK: f32 = 134.0;
 const HEADS: f32 = 132.0;
 const RULER: f32 = 24.0;

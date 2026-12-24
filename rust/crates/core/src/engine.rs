@@ -122,7 +122,7 @@ impl Engine {
         }
         let was = std::mem::replace(&mut self.plan, new);
         let _ = self.trash.push(was); // thrown away by the window
-        if self.playing { self.set_len(self.pos); if self.pos >= self.len { self.pos %= self.len; } }
+        if self.playing { self.set_len(self.pos); if !self.recording && self.pos >= self.len { self.pos %= self.len; } }
     }
     /// How far to play before starting over. Song mode plays on past its end to the next bar.
     fn set_len(&mut self, from: f64) {
@@ -135,7 +135,7 @@ impl Engine {
         while let Ok(c) = self.rx.pop() {
             match c {
                 Cmd::Plan(p) => self.swap(p),
-                Cmd::Play(b) => { self.quiet(); self.pos = b.max(0.0); self.set_len(self.pos); self.playing = true; self.fresh = true; }
+                Cmd::Play(b) => { self.quiet(); self.pos = b.max(0.0); if self.recording { self.shared.rec_at.store(self.pos.to_bits(), Relaxed); } self.set_len(self.pos); self.playing = true; self.fresh = true; }
                 Cmd::Stop => { self.playing = false; self.quiet(); }
                 Cmd::Seek(b) => { if self.playing { self.quiet(); } self.pos = b.max(0.0); self.set_len(self.pos); self.fresh = true; }
                 Cmd::On { ch, pitch, vel } => if let Some(c) = self.plan.chans.get_mut(ch as usize) {
@@ -194,11 +194,13 @@ impl Engine {
             let mut at = 0usize;
             while at < N {
                 let left = ((self.len - self.pos) / bps).ceil().max(0.0) as usize;
-                let n = if self.once { N - at } else { (N - at).min(left) };
+                // a take doesn't start over: it goes on past the end of the song
+                let on = self.once || self.recording;
+                let n = if on { N - at } else { (N - at).min(left) };
                 let (x0, x1) = (self.pos, self.pos + n as f64 * bps);
                 let from = self.plan.events.partition_point(|e| e.beat < x0 - 1e-9);
                 let mut k = from;
-                while let Some(&e) = self.plan.events.get(k).filter(|e| e.beat < x1 - 1e-9 && (self.once || e.beat < self.len)) {
+                while let Some(&e) = self.plan.events.get(k).filter(|e| e.beat < x1 - 1e-9 && (on || e.beat < self.len)) {
                     k += 1;
                     let c = &mut self.plan.chans[e.ch as usize];
                     if let (Some(p), Some(v)) = (&c.patch, c.rt.as_mut().and_then(|r| r.voices.as_mut())) {
@@ -212,7 +214,7 @@ impl Engine {
                     if b < x1 - 1e-9 { let strong = (b % self.plan.sig).abs() < 1e-6; self.click = (0.0, if strong { 1760.0 } else { 1320.0 } / sr, 0.25); }
                 }
                 self.pos = x1; at += n; self.fresh = false;
-                if !self.once && self.pos >= self.len - 1e-9 { self.pos = 0.0; self.set_len(0.0); self.fresh = true; }
+                if !on && self.pos >= self.len - 1e-9 { self.pos = 0.0; self.set_len(0.0); self.fresh = true; }
             }
         }
 

@@ -41,7 +41,7 @@ impl App {
             if x.clicked() { self.set_mode(s); }
         }
         let playing = self.playing();
-        for (i, (ic, hint)) in [("play", "Play (Space)"), ("stop", "Stop (Space)"), ("rec", "Record: the microphone if it is on, otherwise what you play")].into_iter().enumerate() {
+        for (i, (ic, hint)) in [("play", "Play (Space)"), ("stop", "Stop (Space)"), ("rec", "Record your voice, an instrument, or the notes you play")].into_iter().enumerate() {
             let c = pos2(tr.left() + 76.0 + 43.0 * i as f32, tr.center().y);
             let r = Rect::from_center_size(c, Vec2::splat(35.0));
             let x = ui.interact(r, ui.scope_id().with(("tr", i)), Sense::click()).on_hover_text(hint);
@@ -63,8 +63,8 @@ impl App {
         let mut next = |w: f32| { let r = Rect::from_min_size(pos2(x, cy - 13.0), vec2(w, 26.0)); x += w + 6.0; r };
         if icon_btn(ui, next(32.0), "met", "metronome", self.metro, "Metronome").clicked() { self.metro ^= true; let m = self.metro; self.send(Cmd::Metronome(m)); }
         if icon_btn(ui, next(32.0), "typ", "keyboard", self.typing, "Play notes with the computer's keys (Ctrl+T)").clicked() { self.set_typing(!self.typing); }
-        let mic_hint = match &self.mic { Some(m) => format!("Microphone: {m}"), None => "Microphone: off".into() };
-        if icon_btn(ui, next(32.0), "mic", "mic", self.mic.is_some(), &mic_hint).clicked() { self.want.mic_on = self.mic.is_none(); self.reopen(); }
+        let mic_hint = match &self.mic { Some(m) => format!("Recorder. The microphone is on: {m}"), None => "Recorder. The microphone is off".into() };
+        if icon_btn(ui, next(32.0), "mic", "mic", self.wins.is_open(&Win::Recorder), &mic_hint).clicked() { if self.wins.is_open(&Win::Recorder) { self.wins.close(&Win::Recorder); } else { self.open_recorder(); } }
         let o = next(74.0);
         raised(ui.painter(), o, 6, false);
         for (s, by, r) in [("−", -1, Rect::from_min_size(o.min, vec2(22.0, 26.0))), ("+", 1, Rect::from_min_size(o.right_top() - vec2(22.0, 0.0), vec2(22.0, 26.0)))] {

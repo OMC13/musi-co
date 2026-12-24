@@ -8,7 +8,7 @@ use musico_core::plan::Planner;
 use musico_core::sample::Bank;
 use rtrb::{Consumer, Producer};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,13 +20,15 @@ pub enum Pick { #[default] First, Second, Both }
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct Want { pub asio: bool, pub out: String, pub mic_on: bool, pub mic: String, pub pick: Pick, pub rate: u32, pub buffer: u32 }
 
-pub struct Opened { pub remote: Remote, pub sr: f32, pub device: String, pub buffer: u32, pub mic: Option<String>, pub trouble: Option<String>, pub silent: bool }
+pub struct Opened { pub remote: Remote, pub sr: f32, pub device: String, pub buffer: u32, pub mic: Option<String>, pub trouble: Option<String>, pub silent: bool,
+    /// The loudest of each input since last asked, before the gain.
+    pub inputs: Arc<[AtomicU32; 2]> }
 #[derive(Default, Clone, Debug)]
 pub struct Lists { pub outs: Vec<String>, pub mics: Vec<String>, pub asio: Vec<String> }
 
-enum Msg { Open(Want), List, Lost }
+enum Msg { Open(Want), List, Lost, Close }
 pub enum News { Opened(Box<Opened>), Lists(Lists) }
-pub struct Audio { tx: Sender<Msg>, pub news: Receiver<News> }
+pub struct Audio { tx: Sender<Msg>, pub news: Receiver<News>, closed: Receiver<()> }
 
 impl Audio {
     /// `wake` is called when there is news, so the window looks.
@@ -34,12 +36,15 @@ impl Audio {
         let (tx, rx) = mpsc::channel();
         let (ntx, news) = mpsc::channel();
         let back = tx.clone();
-        std::thread::Builder::new().name("sound card".into()).spawn(move || run(&rx, &back, &ntx, &wake)).expect("a thread");
-        Audio { tx, news }
+        let (ctx, closed) = mpsc::channel();
+        std::thread::Builder::new().name("sound card".into()).spawn(move || { run(&rx, &back, &ntx, &wake); let _ = ctx.send(()); }).expect("a thread");
+        Audio { tx, news, closed }
     }
     pub fn open(&self, w: Want) { let _ = self.tx.send(Msg::Open(w)); }
     pub fn list(&self) { let _ = self.tx.send(Msg::List); }
 }
+/// An ASIO driver that is still running when the program ends takes it down with a crash, and can stay busy.
+impl Drop for Audio { fn drop(&mut self) { let _ = self.tx.send(Msg::Close); let _ = self.closed.recv_timeout(Duration::from_secs(3)); } }
 
 /// What keeps the sound going: dropping it closes the device.
 #[derive(Default)]
@@ -53,6 +58,7 @@ fn run(rx: &Receiver<Msg>, back: &Sender<Msg>, news: &Sender<News>, wake: &(impl
     while let Ok(m) = rx.recv() {
         match m {
             Msg::List => { let _ = news.send(News::Lists(lists())); wake(); continue; }
+            Msg::Close => break,
             Msg::Open(w) => want = w,
             Msg::Lost => {
                 // one device can report its loss many times; give Windows a moment before trying again
@@ -130,10 +136,11 @@ fn open(w: &Want, back: &Sender<Msg>) -> Result<(Running, Opened), String> {
         let cfg = StreamConfig { channels: ch, sample_rate: rate, buffer_size: size };
         let (engine, mut remote) = empty_engine(rate as f32);
         let mut run = Running::default();
+        let inputs = Arc::new([AtomicU32::new(0), AtomicU32::new(0)]);
         let (mut mic, mut trouble) = (None, None);
         // ASIO: the microphone comes through the same driver, and has to be asked for first
         if w.mic_on {
-            match open_mic(w, &h, &dev, rate, size, remote.mic.take(), back) {
+            match open_mic(w, &h, &dev, rate, size, remote.mic.take(), &inputs, back) {
                 Ok((s, n)) => { run.streams.push(s); mic = Some(n); }
                 Err(e) => trouble = Some(format!("The microphone did not start. {e}")),
             }
@@ -143,7 +150,7 @@ fn open(w: &Want, back: &Sender<Msg>) -> Result<(Running, Opened), String> {
                 run.streams.push(s);
                 for s in &run.streams { s.play().map_err(err)?; }
                 let buffer = run.streams.last().and_then(|s| s.buffer_size().ok()).unwrap_or(match size { BufferSize::Fixed(n) => n, _ => 0 });
-                return Ok((run, Opened { remote, sr: rate as f32, device: dname, buffer, mic, trouble, silent: false }));
+                return Ok((run, Opened { remote, sr: rate as f32, device: dname, buffer, mic, trouble, silent: false, inputs }));
             }
             Err(e) => last = format!("{dname}: {e}"),
         }
@@ -180,7 +187,7 @@ fn output(dev: &Device, cfg: StreamConfig, f: SampleFormat, engine: Engine, back
     }
 }
 
-fn open_mic(w: &Want, h: &Host, out: &Device, rate: u32, size: BufferSize, to: Option<Producer<[f32; 2]>>, back: &Sender<Msg>) -> Result<(Stream, String), String> {
+fn open_mic(w: &Want, h: &Host, out: &Device, rate: u32, size: BufferSize, to: Option<Producer<[f32; 2]>>, inputs: &Arc<[AtomicU32; 2]>, back: &Sender<Msg>) -> Result<(Stream, String), String> {
     let to = to.ok_or("")?;
     let dev = if w.asio { out.clone() } else {
         let found = if w.mic.is_empty() { None } else { h.input_devices().map_err(|e| e.to_string())?.find(|d| name(d) == w.mic) };
@@ -188,29 +195,32 @@ fn open_mic(w: &Want, h: &Host, out: &Device, rate: u32, size: BufferSize, to: O
     };
     let n = name(&dev);
     let def = dev.default_input_config().map_err(|e| format!("{n}: {e}"))?;
-    let need = if w.pick == Pick::First { 1 } else { 2 };
-    let ch = if w.asio { def.channels().min(need) } else { def.channels() };
+    let ch = if w.asio { def.channels().min(2) } else { def.channels() };
     let r = if w.asio { rate } else { def.sample_rate() };
     let cfg = StreamConfig { channels: ch, sample_rate: r, buffer_size: if w.asio { size } else { BufferSize::Default } };
     let feed = Feed::new(to, r as f32, rate as f32, w.asio, w.pick);
+    let inputs = inputs.clone();
     let s = match def.sample_format() {
-        SampleFormat::I16 => input::<i16>(&dev, cfg, feed, back),
-        SampleFormat::I24 => input::<cpal::I24>(&dev, cfg, feed, back),
-        SampleFormat::I32 => input::<i32>(&dev, cfg, feed, back),
-        SampleFormat::F64 => input::<f64>(&dev, cfg, feed, back),
-        _ => input::<f32>(&dev, cfg, feed, back),
+        SampleFormat::I16 => input::<i16>(&dev, cfg, feed, inputs, back),
+        SampleFormat::I24 => input::<cpal::I24>(&dev, cfg, feed, inputs, back),
+        SampleFormat::I32 => input::<i32>(&dev, cfg, feed, inputs, back),
+        SampleFormat::F64 => input::<f64>(&dev, cfg, feed, inputs, back),
+        _ => input::<f32>(&dev, cfg, feed, inputs, back),
     };
     s.map(|s| (s, n.clone())).map_err(|e| format!("{n}: {e}"))
 }
-fn input<T: SizedSample>(dev: &Device, cfg: StreamConfig, mut feed: Feed, back: &Sender<Msg>) -> Result<Stream, cpal::Error> where f32: FromSample<T> {
+fn input<T: SizedSample>(dev: &Device, cfg: StreamConfig, mut feed: Feed, inputs: Arc<[AtomicU32; 2]>, back: &Sender<Msg>) -> Result<Stream, cpal::Error> where f32: FromSample<T> {
     let ch = usize::from(cfg.channels.max(1));
     dev.build_input_stream(cfg, move |data: &[T], _: &cpal::InputCallbackInfo| {
         feed.begin(data.len() / ch);
+        let mut top = [0f32; 2];
         for f in data.chunks_exact(ch) {
             let a = f[0].to_sample::<f32>();
             let b = f.get(1).map_or(a, |x| x.to_sample::<f32>());
+            top = [top[0].max(a.abs()), if ch > 1 { top[1].max(b.abs()) } else { 0.0 }];
             feed.push(match feed.pick { Pick::First => [a, a], Pick::Second => [b, b], Pick::Both => [a, b] });
         }
+        for (l, v) in inputs.iter().zip(top) { if v > f32::from_bits(l.load(Ordering::Relaxed)) { l.store(v.to_bits(), Ordering::Relaxed); } }
     }, lost(back), None)
 }
 
@@ -263,44 +273,47 @@ fn silent() -> (Running, Opened) {
             std::thread::sleep(Duration::from_millis(5));
         }
     });
-    (Running { streams: vec![], silent: Some(stop) }, Opened { remote, sr: 48000.0, device: "No sound device".into(), buffer: 480, mic: None, trouble: Some("No sound device was found: you can work, but you will hear nothing.".into()), silent: true })
+    (Running { streams: vec![], silent: Some(stop) }, Opened { remote, sr: 48000.0, device: "No sound device".into(), buffer: 480, mic: None, trouble: Some("No sound device was found: you can work, but you will hear nothing.".into()), silent: true, inputs: Default::default() })
 }
 
 enum RecMsg { Start { path: PathBuf, sr: u32, stereo: bool }, Stop }
 /// Writes the microphone to a WAV file as it comes in.
-pub struct Recorder { tx: Sender<RecMsg>, pub done: Receiver<Result<(PathBuf, f64), String>> }
+pub struct Recorder { tx: Sender<RecMsg>, 
+    /// The file, its seconds and its loudest sound.
+    pub done: Receiver<Result<(PathBuf, f64, f32), String>> }
 impl Recorder {
     pub fn new(mut from: Consumer<f32>, wake: impl Fn() + Send + 'static) -> Recorder {
         let (tx, rx) = mpsc::channel();
         let (dtx, done) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut file: Option<(hound::WavWriter<std::io::BufWriter<std::fs::File>>, PathBuf, u32, bool, u64)> = None;
+            let mut file: Option<(hound::WavWriter<std::io::BufWriter<std::fs::File>>, PathBuf, u32, f32, bool, u64)> = None;
             let mut ending = false;
             loop {
                 match rx.recv_timeout(Duration::from_millis(40)) {
                     Ok(RecMsg::Start { path, sr, stereo }) => {
                         while from.pop().is_ok() {}
                         let spec = hound::WavSpec { channels: 1 + u16::from(stereo), sample_rate: sr, bits_per_sample: 24, sample_format: hound::SampleFormat::Int };
-                        match hound::WavWriter::create(&path, spec) { Ok(w) => file = Some((w, path, sr, stereo, 0)), Err(e) => { let _ = dtx.send(Err(format!("The recording could not be written: {e}"))); wake(); } }
+                        match hound::WavWriter::create(&path, spec) { Ok(w) => file = Some((w, path, sr, 0.0, stereo, 0)), Err(e) => { let _ = dtx.send(Err(format!("The recording could not be written: {e}"))); wake(); } }
                     }
                     // the engine may still be handing over its last blocks: write once more, then close
                     Ok(RecMsg::Stop) => { std::thread::sleep(Duration::from_millis(80)); ending = true; }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Err(_) => ending = true,
                 }
-                if let Some((w, .., stereo, n)) = &mut file {
+                if let Some((w, _, _, top, stereo, n)) = &mut file {
                     let q = |x: f32| (x.clamp(-1.0, 1.0) * 8_388_607.0) as i32;
                     let mut bad = None;
                     while from.slots() >= 2 && bad.is_none() {
                         let (Ok(a), Ok(b)) = (from.pop(), from.pop()) else { break };
                         bad = w.write_sample(q(a)).and_then(|()| if *stereo { w.write_sample(q(b)) } else { Ok(()) }).err();
+                        *top = top.max(a.abs()).max(b.abs());
                         *n += 1;
                     }
                     if bad.is_none() { bad = w.flush().err(); } // what is recorded survives a crash
                     if let Some(e) = bad { let _ = dtx.send(Err(format!("The recording stopped: {e}"))); file = None; wake(); }
                 }
                 if std::mem::take(&mut ending) {
-                    if let Some((w, path, sr, _, n)) = file.take() { let _ = dtx.send(w.finalize().map(|()| (path, n as f64 / f64::from(sr))).map_err(|e| e.to_string())); wake(); }
+                    if let Some((w, path, sr, top, _, n)) = file.take() { let _ = dtx.send(w.finalize().map(|()| (path, n as f64 / f64::from(sr), top)).map_err(|e| e.to_string())); wake(); }
                     if matches!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected)) { break; }
                 }
             }
@@ -349,7 +362,8 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         for i in 0..48000 { let x = (i as f32 * 0.05).sin() * 0.5; p.push(x).unwrap(); p.push(x).unwrap(); }
         r.stop();
-        let (f, secs) = r.done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let (f, secs, top) = r.done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        assert!((top - 0.5).abs() < 1e-3);
         assert!((secs - 1.0).abs() < 1e-6);
         let s = musico_core::sample::decode(&f).unwrap();
         assert!(s.l.len() == 48000 && s.r.is_none() && (s.l[31] - (31.0f32 * 0.05).sin() * 0.5).abs() < 1e-3);
@@ -361,10 +375,18 @@ mod tests {
         use musico_core::engine::Cmd;
         let a = Audio::start(|| ());
         a.list();
-        a.open(Want { asio, mic_on: true, ..Default::default() });
-        let mut o = loop {
-            match a.news.recv_timeout(Duration::from_secs(30)).expect("the sound card answers") { News::Lists(l) => eprintln!("{l:?}"), News::Opened(o) => break o }
+        let open = |w: Want| {
+            a.open(w);
+            loop { match a.news.recv_timeout(Duration::from_secs(30)).expect("the sound card answers") { News::Lists(l) => eprintln!("{l:?}"), News::Opened(o) => break o } }
         };
+        // as a person does it: the speakers first, then the other driver by mistake, then the microphone
+        for w in [Want { asio, ..Default::default() }, Want { asio: !asio, mic_on: true, ..Default::default() }, Want { asio, mic_on: true, buffer: 512, ..Default::default() }] {
+            let o = open(w);
+            eprintln!("{} · {} Hz · {} samples · microphone {:?} · {:?}", o.device, o.sr, o.buffer, o.mic, o.trouble);
+            assert!(!o.silent && o.trouble.is_none());
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        let mut o = open(Want { asio, mic_on: true, ..Default::default() });
         eprintln!("{} · {} Hz · {} samples · microphone {:?} · {:?}", o.device, o.sr, o.buffer, o.mic, o.trouble);
         assert!(!o.silent && o.mic.is_some() && o.trouble.is_none());
         let r = Recorder::new(o.remote.rec.take().unwrap(), || ());
@@ -375,7 +397,7 @@ mod tests {
         std::thread::sleep(Duration::from_secs(4));
         o.remote.send(Cmd::Record(false));
         r.stop();
-        let (f, secs) = r.done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        let (f, secs, _) = r.done.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         let s = musico_core::sample::decode(&f).unwrap();
         let peak = |v: &[f32]| v.iter().fold(0f32, |m, x| m.max(x.abs()));
         let q = s.l.len() / 4;

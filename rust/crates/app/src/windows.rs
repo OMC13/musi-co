@@ -7,9 +7,9 @@ use musico_core::store::Settings;
 use serde_json::json;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Win { Playlist, Rack, Mixer, Piano, Songs, Settings, Pads, Keys, Inst(String), Fx(String) }
+pub enum Win { Playlist, Rack, Mixer, Piano, Songs, Settings, Pads, Keys, Recorder, Inst(String), Fx(String) }
 impl Win {
-    fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Songs => "songs", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", _ => return None }) }
+    fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Songs => "songs", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", Win::Recorder => "recorder", _ => return None }) }
     fn id(&self) -> Id { Id::unique(("win", format!("{self:?}"))) }
     fn layer(&self) -> LayerId { LayerId::new(Order::Middle, self.id()) }
     fn min(&self) -> Vec2 { match self { Win::Inst(_) => vec2(520.0, 300.0), Win::Fx(_) => vec2(300.0, 170.0), Win::Mixer => vec2(480.0, 280.0), _ => vec2(380.0, 200.0) } }
@@ -24,7 +24,7 @@ pub const HEAD: f32 = 32.0;
 impl Wins {
     pub fn load(set: &Settings) -> Wins {
         let mut w = Wins { all: vec![], fresh: true, snap: None, grab: None };
-        for k in [Win::Playlist, Win::Rack, Win::Mixer, Win::Piano, Win::Songs, Win::Settings, Win::Pads, Win::Keys] {
+        for k in [Win::Playlist, Win::Rack, Win::Mixer, Win::Piano, Win::Songs, Win::Settings, Win::Pads, Win::Keys, Win::Recorder] {
             let v = &set.v.get("windows").and_then(|v| v.get(k.save_name()?)).cloned().unwrap_or_default();
             let n = |i: usize| v["r"][i].as_f64().map(|x| x as f32);
             if let (Some(a), Some(b), Some(c), Some(d)) = (n(0), n(1), n(2), n(3)) {
@@ -49,7 +49,7 @@ impl Wins {
     }
     fn place(&self, w: &Win) -> Rect {
         let n = self.all.iter().filter(|o| o.open && matches!(o.win, Win::Inst(_) | Win::Fx(_))).count() as f32 % 6.0 * 26.0;
-        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Songs => (pos2(120.0, 40.0), vec2(700.0, 520.0)), Win::Settings => (pos2(160.0, 40.0), vec2(560.0, 560.0)), Win::Pads => (pos2(200.0, 60.0), vec2(440.0, 480.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
+        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Songs => (pos2(120.0, 40.0), vec2(700.0, 520.0)), Win::Settings => (pos2(160.0, 40.0), vec2(560.0, 560.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Pads => (pos2(200.0, 60.0), vec2(440.0, 480.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
             Win::Inst(_) => (pos2(90.0 + n, 40.0 + n), vec2(760.0, 470.0)), Win::Fx(_) => (pos2(260.0 + n, 70.0 + n), vec2(470.0, 250.0)), _ => (pos2(40.0, 40.0), vec2(800.0, 420.0)) };
         Rect::from_min_size(p, s)
     }
@@ -201,7 +201,7 @@ impl App {
         let x = |a: &str, b: &str, c| (a.to_string(), b.to_string(), c);
         match w {
             Win::Playlist => x("Playlist · Arrangement", "playlist", hex("#5BC0F8")), Win::Rack => (format!("Channel rack · {}", s.cur().name), "rack".into(), hex("#9BD36A")), Win::Mixer => x("Mixer", "faders", t.amber),
-            Win::Piano => (format!("Piano roll · {}", s.channel(&self.ch).map_or("", |c| c.name.as_str())), "roll".into(), t.accent), Win::Songs => x("Songs", "files", t.amber), Win::Settings => x("Settings", "gear", t.muted), Win::Pads => x("Drum pad", "pads", t.pulse), Win::Keys => x("Shortcuts", "keyboard", t.muted),
+            Win::Piano => (format!("Piano roll · {}", s.channel(&self.ch).map_or("", |c| c.name.as_str())), "roll".into(), t.accent), Win::Songs => x("Songs", "files", t.amber), Win::Settings => x("Settings", "gear", t.muted), Win::Recorder => x("Recorder", "mic", t.accent), Win::Pads => x("Drum pad", "pads", t.pulse), Win::Keys => x("Shortcuts", "keyboard", t.muted),
             Win::Inst(id) => s.channel(id).map_or(x("", "note", t.muted), |c| { let u = musico_core::defs::instrument(c.synth.as_deref().unwrap_or("sampler")); (c.name.clone(), u.map_or("note", |u| &u.glyph).into(), hex(&c.color)) }),
             Win::Fx(id) => s.mixer.iter().enumerate().find_map(|(i, m)| m.fx.iter().find(|f| f.id == *id).map(|f| (format!("{} · {}", fx_label(&f.kind), if i == 0 { "Master".into() } else { format!("{i} {}", m.name) }), "knob".to_string(), t.accent))).unwrap_or(x("", "knob", t.muted)),
         }
@@ -209,7 +209,7 @@ impl App {
     fn view(&mut self, ui: &mut Ui, w: &Win, head: Rect, body: Rect) {
         match w {
             Win::Playlist => self.playlist_ui(ui, head, body), Win::Rack => self.rack_ui(ui, head, body), Win::Mixer => self.mixer_ui(ui, body), Win::Piano => self.piano_ui(ui, head, body),
-            Win::Songs => self.songs_ui(ui, body), Win::Settings => self.settings_ui(ui, body), Win::Pads => self.pads_ui(ui, body), Win::Keys => self.keys_ui(ui, body),
+            Win::Songs => self.songs_ui(ui, body), Win::Settings => self.settings_ui(ui, body), Win::Recorder => self.recorder_ui(ui, body), Win::Pads => self.pads_ui(ui, body), Win::Keys => self.keys_ui(ui, body),
             Win::Inst(id) => self.inst_ui(ui, head, body, id), Win::Fx(id) => self.fx_ui(ui, head, body, id),
         }
     }
