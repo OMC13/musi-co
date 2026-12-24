@@ -127,8 +127,12 @@ jobs:
           if ($LASTEXITCODE) { exit 1 }
           Start-Process -Wait $setup -ArgumentList "/S"
           $dir = "$env:LOCALAPPDATA\Programs\Musi-Co Rust"
-          $said = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & "$dir\Musi-Co.exe" --mcp
-          if ("$said" -notmatch "write_notes") { throw "the installed program does not answer" }
+          Get-ChildItem $dir | Format-Table Name, Length
+          if (!(Test-Path "$dir\Musi-Co.exe")) { throw "the installer put nothing there" }
+          # a pipe of PowerShell does not wait for a program without a console: files do
+          '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | Set-Content ask.txt
+          $p = Start-Process -Wait -PassThru "$dir\Musi-Co.exe" -ArgumentList "--mcp" -RedirectStandardInput ask.txt -RedirectStandardOutput said.txt
+          if (!(Select-String -Quiet -Path said.txt -Pattern "write_notes")) { throw "the installed program does not answer (it ended with $($p.ExitCode)): $(Get-Content said.txt -Raw)" }
           if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Musi-Co Rust.lnk")) { throw "no shortcut" }
           Start-Process -Wait "$dir\Uninstall.exe" -ArgumentList "/S", "_?=$dir"
           if (Test-Path "$dir\Musi-Co.exe") { throw "it is still there" }
