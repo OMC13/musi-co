@@ -1,0 +1,55 @@
+# Builds and tests the Rust version on Windows, with ASIO, for branches and pull requests.
+# It publishes nothing: the program is only kept with the run, to try it. Releases are made by release.yml.
+name: Rust
+on:
+  push:
+    branches-ignore: [main]
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  pull_request:
+    paths: ["rust/**", ".github/workflows/rust.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: rust-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: rust
+        shell: bash
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # the program must start on a computer that has no Visual C++ files installed
+      RUSTFLAGS: -C target-cpu=x86-64-v2 -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      - name: Test
+        run: cargo test --release --workspace
+      - name: Build
+        run: cargo build --release -p musico
+      - name: Start it and take a picture
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          export MUSICO_HOME="$RUNNER_TEMP/home" MUSICO_SHOT="$RUNNER_TEMP/window.png" MUSICO_SHOT_AFTER=90
+          ./target/release/musico.exe
+          cat "$RUNNER_TEMP/home/crash.txt" 2>/dev/null || true
+          test -f "$RUNNER_TEMP/window.png"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Musi-Co-Rust
+          path: |
+            rust/target/release/musico.exe
+            ${{ runner.temp }}/window.png

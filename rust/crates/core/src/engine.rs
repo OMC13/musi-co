@@ -13,16 +13,18 @@ pub const SCOPE: usize = 2048;
 
 /// What the engine tells the window, read without waiting.
 pub struct Shared {
-    pub playing: AtomicBool, pub recording: AtomicBool, pos: AtomicU64, load: AtomicU32,
+    pub playing: AtomicBool, pub recording: AtomicBool, pos: AtomicU64, rec_at: AtomicU64, load: AtomicU32,
     peaks: Vec<[AtomicU32; 2]>, chans: Vec<AtomicU32>, scope: Vec<AtomicU32>, at: AtomicU32, pub input: [AtomicU32; 2], pub voices: AtomicU32,
 }
 impl Shared {
     fn new() -> Shared {
         let z = || AtomicU32::new(0);
-        Shared { playing: AtomicBool::new(false), recording: AtomicBool::new(false), pos: AtomicU64::new(0), load: z(), peaks: (0..METERS).map(|_| [z(), z()]).collect(), chans: (0..METERS).map(|_| z()).collect(),
+        Shared { playing: AtomicBool::new(false), recording: AtomicBool::new(false), pos: AtomicU64::new(0), rec_at: AtomicU64::new(0), load: z(), peaks: (0..METERS).map(|_| [z(), z()]).collect(), chans: (0..METERS).map(|_| z()).collect(),
             scope: (0..SCOPE).map(|_| z()).collect(), at: z(), input: [z(), z()], voices: z() }
     }
     pub fn pos(&self) -> f64 { f64::from_bits(self.pos.load(Relaxed)) }
+    /// The beat where the last recording began.
+    pub fn rec_at(&self) -> f64 { f64::from_bits(self.rec_at.load(Relaxed)) }
     pub fn set_pos(&self, p: f64) { self.pos.store(p.to_bits(), Relaxed) }
     /// Share of the available time the engine needs, 0 to 1.
     pub fn load(&self) -> f32 { f32::from_bits(self.load.load(Relaxed)) }
@@ -147,7 +149,7 @@ impl Engine {
                 Cmd::Metronome(on) => self.metro = on,
                 Cmd::Monitor(m) => self.monitor = m,
                 Cmd::InputGain(g) => self.in_gain = g,
-                Cmd::Record(on) => { self.recording = on; self.shared.recording.store(on, Relaxed); }
+                Cmd::Record(on) => { self.recording = on; if on { self.shared.rec_at.store(self.pos.to_bits(), Relaxed); } self.shared.recording.store(on, Relaxed); }
             }
         }
     }

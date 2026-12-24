@@ -1,0 +1,192 @@
+//! Colours, fonts, icons and the few drawing helpers everything else uses.
+use eframe::egui::{self, *};
+use musico_core::defs::defs;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+pub fn hex(s: &str) -> Color32 { Color32::from_hex(s).unwrap_or(Color32::GRAY) }
+pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 { a.lerp_to_gamma(b, t) }
+pub fn alpha(c: Color32, a: f32) -> Color32 { c.gamma_multiply(a) }
+
+macro_rules! theme { ($($f:ident = $k:literal),* $(,)?) => {
+    pub struct Theme { pub dark: bool, $(pub $f: Color32),* }
+    impl Theme {
+        fn read(v: &serde_json::Value) -> Theme { Theme { dark: v["dark"].as_bool().unwrap_or(true), $($f: hex(v[$k].as_str().unwrap_or("#888888"))),* } }
+    }
+} }
+theme!(bg = "bg", bg2 = "bg2", panel = "panel", panel2 = "panel2", panel3 = "panel3", line = "line", line2 = "line2", text = "text", muted = "muted", dim = "dim",
+    accent = "accent", accent2 = "accent2", ink = "ink", pulse = "pulse", amber = "amber", top1 = "top1", top2 = "top2", raise1 = "raise1", raise2 = "raise2", sink1 = "sink1", sink2 = "sink2",
+    win = "win", whead1 = "whead1", whead2 = "whead2", ws1 = "ws1", ws2 = "ws2", step1 = "step1", step2 = "step2", step_alt1 = "stepAlt1", step_alt2 = "stepAlt2", step_on1 = "stepOn1", step_on2 = "stepOn2",
+    cv_bg = "cvBg", row_a = "rowA", row_b = "rowB", grid_bar = "gridBar", grid_beat = "gridBeat", grid_line = "gridLine", ruler = "ruler", key_w = "keyW", key_b = "keyB", pr_black = "prBlack", pr_white = "prWhite", meter = "meter", lcd = "lcd");
+
+thread_local! {
+    static NOW: Cell<Option<&'static Theme>> = const { Cell::new(None) };
+    static GRADS: RefCell<HashMap<(Color32, Color32), TextureHandle>> = RefCell::default();
+    static ICONS: RefCell<HashMap<(String, u32), TextureHandle>> = RefCell::default();
+}
+
+/// The colours in use.
+pub fn th() -> &'static Theme { NOW.get().expect("a theme is set at start") }
+
+pub fn set_theme(ctx: &Context, name: &str) {
+    let all = &defs().themes;
+    let v = all.get(name).or_else(|| all.values().next()).expect("defs.json has themes");
+    // a handful of small themes for the life of the app
+    let t: &'static Theme = Box::leak(Box::new(Theme::read(v)));
+    NOW.set(Some(t));
+    ctx.set_theme(if t.dark { egui::Theme::Dark } else { egui::Theme::Light });
+    ctx.all_styles_mut(|s| {
+        let v = &mut s.visuals;
+        v.dark_mode = t.dark;
+        v.override_text_color = Some(t.text);
+        v.panel_fill = t.bg; v.window_fill = t.panel; v.extreme_bg_color = t.sink1; v.faint_bg_color = t.bg2;
+        v.window_stroke = Stroke::new(1.0, t.line2); v.window_corner_radius = 10.into(); v.menu_corner_radius = 8.into();
+        v.window_shadow = Shadow { offset: [0, 8], blur: 26, spread: 0, color: Color32::from_black_alpha(110) }; v.popup_shadow = v.window_shadow;
+        v.selection.bg_fill = alpha(t.accent, 0.55); v.selection.stroke = Stroke::new(1.0, t.accent);
+        v.hyperlink_color = t.accent2;
+        for (w, bg, line) in [(&mut v.widgets.noninteractive, t.panel, t.line2), (&mut v.widgets.inactive, t.raise2, t.line2), (&mut v.widgets.hovered, t.panel3, t.dim), (&mut v.widgets.active, t.accent, t.accent), (&mut v.widgets.open, t.panel3, t.dim)] {
+            w.bg_fill = bg; w.weak_bg_fill = bg; w.bg_stroke = Stroke::new(1.0, line); w.fg_stroke = Stroke::new(1.0, t.text); w.corner_radius = 6.into(); w.expansion = 0.0;
+        }
+        s.spacing.button_padding = vec2(10.0, 5.0); s.spacing.item_spacing = vec2(8.0, 6.0); s.spacing.menu_margin = Margin::same(6);
+        s.spacing.scroll = style::ScrollStyle { bar_width: 9.0, ..style::ScrollStyle::solid() };
+        s.interaction.selectable_labels = false; s.interaction.tooltip_delay = 0.4;
+        for (st, f) in &mut s.text_styles { f.size = match st { TextStyle::Heading => 18.0, TextStyle::Small => 11.0, _ => 13.0 }; }
+    });
+}
+
+pub fn fonts(ctx: &Context) {
+    let mut f = FontDefinitions::empty();
+    for (n, b) in [("ui", &include_bytes!("../assets/Inter-Medium.ttf")[..]), ("bold", include_bytes!("../assets/Inter-Bold.ttf")), ("mono", include_bytes!("../assets/JetBrainsMono-SemiBold.ttf")), ("arabic", include_bytes!("../assets/IBMPlexSansArabic-Medium.ttf"))] {
+        f.font_data.insert(n.into(), Arc::new(FontData::from_static(b)));
+    }
+    // names in other scripts fall back to what Windows has
+    let mut rest = vec!["arabic".to_string()];
+    for file in ["segoeui.ttf", "msyh.ttc", "malgun.ttf", "seguisym.ttf"] {
+        if let Some(b) = std::env::var_os("WINDIR").and_then(|w| std::fs::read(std::path::Path::new(&w).join("Fonts").join(file)).ok()) { f.font_data.insert(file.into(), Arc::new(FontData::from_owned(b))); rest.push(file.into()); }
+    }
+    let list = |first: &[&str]| first.iter().map(|s| s.to_string()).chain(rest.clone()).collect::<Vec<_>>();
+    f.families.insert(FontFamily::Proportional, list(&["ui"]));
+    f.families.insert(FontFamily::Monospace, list(&["mono", "ui"]));
+    f.families.insert(FontFamily::Name("bold".into()), list(&["bold"]));
+    ctx.set_fonts(f);
+}
+pub fn ui_font(s: f32) -> FontId { FontId::proportional(s) }
+pub fn bold(s: f32) -> FontId { FontId::new(s, FontFamily::Name("bold".into())) }
+pub fn mono(s: f32) -> FontId { FontId::monospace(s) }
+
+/// One line of text, cut with "…" at `max` points.
+pub fn line(p: &Painter, s: &str, font: FontId, c: Color32, max: f32) -> Arc<Galley> {
+    let mut j = text::LayoutJob::single_section(s.into(), TextFormat::simple(font, c));
+    j.wrap = text::TextWrapping { max_width: max.max(1.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    p.layout_job(j)
+}
+pub fn put(p: &Painter, pos: Pos2, a: Align2, s: &str, font: FontId, c: Color32) -> Rect { p.text(pos, a, s, font, c) }
+/// Text inside `r`, held left, centre or right, and in the middle vertically.
+pub fn put_in(p: &Painter, r: Rect, a: Align, s: &str, font: FontId, c: Color32) {
+    let g = line(p, s, font, c, r.width());
+    let at = Align2([a, Align::Center]).align_size_within_rect(g.size(), r).min;
+    p.galley(at, g, c);
+}
+
+/// A box shaded from `a` at the top to `b` at the bottom.
+pub fn shade(p: &Painter, r: Rect, radius: impl Into<CornerRadius>, a: Color32, b: Color32) { p.add(shaded(p.ctx(), r, radius, a, b)); }
+pub fn shaded(ctx: &Context, r: Rect, radius: impl Into<CornerRadius>, a: Color32, b: Color32) -> epaint::RectShape {
+    let id = GRADS.with_borrow_mut(|g| g.entry((a, b)).or_insert_with(|| {
+        let img = ColorImage::new([1, 32], (0..32).map(|i| mix(a, b, i as f32 / 31.0)).collect());
+        ctx.load_texture("shade", img, TextureOptions::LINEAR)
+    }).id());
+    let uv = Rect::from_min_max(pos2(0.0, 0.5 / 32.0), pos2(1.0, 31.5 / 32.0));
+    epaint::RectShape::filled(r, radius, Color32::WHITE).with_texture(id, uv)
+}
+/// A raised box (buttons, names) or a sunken one (displays, slots).
+pub fn raised(p: &Painter, r: Rect, radius: u8, hot: bool) {
+    let t = th();
+    let (a, b) = if hot { (mix(t.raise1, t.text, 0.1), mix(t.raise2, t.text, 0.08)) } else { (t.raise1, t.raise2) };
+    shade(p, r, radius, a, b);
+    p.rect_stroke(r, radius, Stroke::new(1.0, t.line), StrokeKind::Outside);
+    p.hline(r.left() + f32::from(radius) * 0.6..=r.right() - f32::from(radius) * 0.6, r.top() + 0.5, Stroke::new(1.0, alpha(t.text, 0.09)));
+}
+pub fn sunken(p: &Painter, r: Rect, radius: u8) {
+    let t = th();
+    shade(p, r, radius, t.sink1, t.sink2);
+    p.rect_stroke(r, radius, Stroke::new(1.0, t.line), StrokeKind::Inside);
+}
+
+fn raster(name: &str, px: u32) -> Option<ColorImage> {
+    use tiny_skia as sk;
+    let g = defs().glyphs.get(name).map(|g| (g.d.as_str(), g.s)).or_else(|| EXTRA.iter().find(|x| x.0 == name).map(|x| (x.1, x.2)))?;
+    let mut b = sk::PathBuilder::new();
+    for s in svgtypes::SimplifyingPathParser::from(g.0).flatten() {
+        use svgtypes::SimplePathSegment::*;
+        match s {
+            MoveTo { x, y } => b.move_to(x as f32, y as f32),
+            LineTo { x, y } => b.line_to(x as f32, y as f32),
+            CurveTo { x1, y1, x2, y2, x, y } => b.cubic_to(x1 as f32, y1 as f32, x2 as f32, y2 as f32, x as f32, y as f32),
+            Quadratic { x1, y1, x, y } => b.quad_to(x1 as f32, y1 as f32, x as f32, y as f32),
+            ClosePath => b.close(),
+        }
+    }
+    let path = b.finish()?;
+    let mut pm = sk::Pixmap::new(px, px)?;
+    let k = sk::Transform::from_scale(px as f32 / 24.0, px as f32 / 24.0);
+    let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
+    paint.set_color(sk::Color::WHITE);
+    if g.1 { pm.stroke_path(&path, &paint, &sk::Stroke { width: 1.9, line_cap: sk::LineCap::Round, line_join: sk::LineJoin::Round, ..Default::default() }, k, None); }
+    else { pm.fill_path(&path, &paint, sk::FillRule::EvenOdd, k, None); }
+    Some(ColorImage::new([px as usize; 2], pm.pixels().iter().map(|c| Color32::from_white_alpha(c.alpha())).collect()))
+}
+/// Icons the old interface drew with its own markup.
+const EXTRA: &[(&str, &str, bool)] = &[
+    ("files", "M2.5 4.5h7.2l2 2.8h9.8v12.2h-19z", false), ("play", "M7 4.5v15l12.5-7.5z", false), ("stop", "M6 6h12v12H6z", false), ("rec", "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z", false), ("prev", "M16 5v14l-10-7z", false), ("next", "M8 5v14l10-7z", false),
+    ("gear", "M12 8.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8zM10.4 2.5h3.2l.5 2.6l1.9.8l2.2-1.5l2.3 2.3l-1.5 2.2l.8 1.9l2.6.5v3.2l-2.6.5l-.8 1.9l1.5 2.2l-2.3 2.3l-2.2-1.5l-1.9.8l-.5 2.6h-3.2l-.5-2.6l-1.9-.8l-2.2 1.5l-2.3-2.3l1.5-2.2l-.8-1.9l-2.6-.5v-3.2l2.6-.5l.8-1.9l-1.5-2.2l2.3-2.3l2.2 1.5l1.9-.8z", true),
+    ("keyboard", "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M8 14h8", true), ("metronome", "M9 3h6l3.5 17h-13zM12 16L18 6M7 16h10", true), ("playlist", "M3 5h10v3.5H3zM8 10.2h13v3.5H8zM3 15.5h9V19H3z", false),
+    ("rack", "M3 4h4v3.6H3zM9 4h3v3.6H9zM13.5 4h3v3.6h-3zM18 4h3v3.6h-3zM3 10h4v3.6H3zM9 10h3v3.6H9zM13.5 10h3v3.6h-3zM18 10h3v3.6h-3zM3 16h4v3.6H3zM9 16h3v3.6H9zM13.5 16h3v3.6h-3zM18 16h3v3.6h-3z", false),
+    ("roll", "M3 3h4v18H3zM9 5h6v3H9zM14 10h7v3h-7zM9 15h5v3H9z", false), ("faders", "M5 3v18M12 3v18M19 3v18M2.8 8h4.4M9.8 15h4.4M16.8 6h4.4", true), ("pads", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", false),
+    ("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", true), ("plus", "M12 5v14M5 12h14", true), ("max", "M5 5h14v14H5z", true), ("close", "M6 6l12 12M18 6L6 18", true),
+];
+/// Draws an icon, sharp at any scale.
+pub fn icon(p: &Painter, center: Pos2, size: f32, name: &str, c: Color32) {
+    let ctx = p.ctx();
+    let px = (size * ctx.pixels_per_point()).round().max(1.0) as u32;
+    let id = ICONS.with_borrow_mut(|m| m.entry((name.to_string(), px)).or_insert_with(|| ctx.load_texture("icon", raster(name, px).unwrap_or_else(|| ColorImage::filled([1, 1], Color32::TRANSPARENT)), TextureOptions::LINEAR)).id());
+    let ppp = ctx.pixels_per_point();
+    let min = ((center - Vec2::splat(size / 2.0)) .to_vec2() * ppp).round() / ppp;
+    p.image(id, Rect::from_min_size(min.to_pos2(), Vec2::splat(px as f32 / ppp)), Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), c);
+}
+/// A folder with an icon on it, as in the browser.
+pub fn folder(p: &Painter, r: Rect, c: Color32, glyph: &str) {
+    let tab = Rect::from_min_size(r.min, vec2(r.width() * 0.45, 6.0));
+    p.rect_filled(tab, 2, mix(c, Color32::BLACK, 0.18));
+    shade(p, Rect::from_min_max(r.min + vec2(0.0, 3.0), r.max), 3, mix(c, Color32::WHITE, 0.12), mix(c, Color32::BLACK, 0.12));
+    icon(p, r.center() + vec2(0.0, 1.5), 10.0, glyph, Color32::from_white_alpha(235));
+}
+pub fn logo(p: &Painter, r: Rect) {
+    let k = r.width() / 120.0;
+    p.rect_filled(r, (28.0 * k) as u8, hex("#0E0F13"));
+    for (x, y, h) in [(9.0, 20.0, 84.0), (31.0, 48.0, 56.0), (53.0, 68.0, 36.0), (75.0, 48.0, 56.0), (97.0, 20.0, 84.0)] {
+        let s = k * 0.766;
+        p.rect_filled(Rect::from_min_size(r.min + vec2(14.0 * k + x * s, 14.0 * k + y * s), vec2(14.0 * s, h * s)), (7.0 * s) as u8, hex("#F3F1EC"));
+    }
+    p.circle_filled(r.min + vec2(14.0 + 60.0 * 0.766, 14.0 + 46.0 * 0.766) * k, 9.0 * 0.766 * k, hex("#FF5A3C"));
+}
+/// The logo as pixels, for the window's icon.
+pub fn logo_pixels(n: u32) -> Vec<u8> {
+    use tiny_skia as sk;
+    let mut pm = sk::Pixmap::new(n, n).expect("a size above zero");
+    let k = n as f32 / 120.0;
+    let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
+    let mut round = |x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 3]| {
+        let mut b = sk::PathBuilder::new();
+        let q = r * 0.5523;
+        b.move_to(x + r, y); b.line_to(x + w - r, y); b.cubic_to(x + w - r + q, y, x + w, y + r - q, x + w, y + r); b.line_to(x + w, y + h - r); b.cubic_to(x + w, y + h - r + q, x + w - r + q, y + h, x + w - r, y + h);
+        b.line_to(x + r, y + h); b.cubic_to(x + r - q, y + h, x, y + h - r + q, x, y + h - r); b.line_to(x, y + r); b.cubic_to(x, y + r - q, x + r - q, y, x + r, y); b.close();
+        paint.set_color_rgba8(c[0], c[1], c[2], 255);
+        if let Some(p) = b.finish() { pm.fill_path(&p, &paint, sk::FillRule::Winding, sk::Transform::from_scale(k, k), None); }
+    };
+    round(0.0, 0.0, 120.0, 120.0, 28.0, [0x0E, 0x0F, 0x13]);
+    let s = 0.766;
+    for (x, y, h) in [(9.0, 20.0, 84.0), (31.0, 48.0, 56.0), (53.0, 68.0, 36.0), (75.0, 48.0, 56.0), (97.0, 20.0, 84.0)] { round(14.0 + x * s, 14.0 + y * s, 14.0 * s, h * s, 7.0 * s, [0xF3, 0xF1, 0xEC]); }
+    round(14.0 + 51.0 * s, 14.0 + 37.0 * s, 18.0 * s, 18.0 * s, 9.0 * s, [0xFF, 0x5A, 0x3C]);
+    pm.pixels().iter().flat_map(|c| { let c = c.demultiply(); [c.red(), c.green(), c.blue(), c.alpha()] }).collect()
+}
