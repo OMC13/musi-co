@@ -56,7 +56,7 @@ fn turn(ui: &Ui, r: &Response, v: f64, rg: &Range, travel: f32) -> Option<f64> {
     None
 }
 
-fn arc(p: &Painter, c: Pos2, rad: f32, a: f32, b: f32, s: Stroke) {
+pub fn arc(p: &Painter, c: Pos2, rad: f32, a: f32, b: f32, s: Stroke) {
     let n = (((b - a).abs() * rad / 2.5) as usize).clamp(2, 48);
     p.line((0..=n).map(|i| { let x = a + (b - a) * i as f32 / n as f32; c + vec2(x.cos(), x.sin()) * rad }).collect(), s);
 }

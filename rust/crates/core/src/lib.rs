@@ -4,6 +4,8 @@ pub mod dsp;
 pub mod engine;
 pub mod fx;
 pub mod live;
+pub mod looper;
+pub mod loopfx;
 pub mod model;
 pub mod packs;
 pub mod plan;

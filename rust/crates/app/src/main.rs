@@ -11,6 +11,7 @@ mod playlist;
 mod rack;
 mod recorder;
 mod voice;
+mod looper;
 mod settings;
 mod top;
 mod vst;

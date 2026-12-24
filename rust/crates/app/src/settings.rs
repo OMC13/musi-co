@@ -154,7 +154,7 @@ impl App {
         let t = th();
         let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(16.0, 10.0))));
         ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| for (k, s) in [
-            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("F3 · Shift+F3", "Drum pad, Voice Live"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
+            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("F3 · Shift+F3", "Drum pad, Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
             ("Z to M, Q to O", "Play notes (Ctrl+T turns it on and off)"), ("Alt+↑ ↓", "Octave of those keys"), ("Ctrl+S · Ctrl+O · Ctrl+N", "Save, my songs, new song"), ("Ctrl+Shift+S · Ctrl+Shift+O", "Save or open a .musico file"), ("Ctrl+R", "Export WAV"),
             ("Ctrl+Z · Ctrl+Y", "Undo, redo"), ("Ctrl+A · Ctrl+C · Ctrl+V · Delete", "Select all, copy, paste, delete"), ("Ctrl+B", "Repeat what is selected right after itself"), ("Ctrl+Q", "Quantize notes"), ("Arrow keys", "Move the selected notes or clips (Shift: an octave)"),
             ("Ctrl+wheel · Shift+wheel", "Zoom, scroll sideways"), ("Ctrl+drag", "Select in a box"), ("Shift+drag", "Copy while moving"), ("Alt while dragging", "Ignore the grid"), ("Shift on a knob", "Finer; double-click puts it back"),

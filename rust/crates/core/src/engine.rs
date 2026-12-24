@@ -2,6 +2,7 @@
 //! or sing passes straight through. It never allocates, locks or waits.
 use crate::fx::Ctx;
 use crate::live::{Do, Listener, News, Setup};
+use crate::looper::{self, Looper};
 use crate::plan::{Plan, Planner};
 use crate::sample::{Bank, Sample};
 use crate::plug::{Plug, PlugVoice, When};
@@ -49,6 +50,8 @@ pub enum Cmd {
     Record(bool),
     /// Voice Live: a listener to start with, or none to stop; then its settings as they change.
     Live(Option<Box<Listener>>), LiveSet(Box<Setup>),
+    /// The looper, and what its buttons do.
+    Looper(Box<Looper>), Loop(looper::Do),
 }
 
 pub struct ChanRt { pub voices: Option<Voices>, pub plug: Option<PlugVoice>, gain: f32, pan: f32 }
@@ -57,17 +60,19 @@ impl ChanRt { pub fn new(p: Option<&Patch>, plug: Option<Box<dyn Plug>>, sr: f32
 struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], l: [f32; BLOCK], r: [f32; BLOCK], gain: f32, pan: f32, idle: u32 }
 
 /// What the audio thread is done with. The window throws it away, because that can take time.
-pub enum Old { Plan(#[allow(dead_code)] Box<Plan>), Live(#[allow(dead_code)] Box<Listener>), Set(#[allow(dead_code)] Box<Setup>) }
+pub enum Old { Plan(#[allow(dead_code)] Box<Plan>), Live(#[allow(dead_code)] Box<Listener>), Set(#[allow(dead_code)] Box<Setup>), Looper(Box<Looper>), Loop(#[allow(dead_code)] looper::Do) }
 
 /// The window's end of the wire.
 pub struct Remote { pub tx: Producer<Cmd>, trash: Consumer<Old>, pub live: Consumer<News>, pub shared: Arc<Shared>, pub rec: Option<Consumer<f32>>, pub mic: Option<Producer<[f32; 2]>> }
 impl Remote {
     /// False when the engine is not listening (no device runs).
     pub fn send(&mut self, c: Cmd) -> bool { while self.trash.pop().is_ok() {} self.tx.push(c).is_ok() }
+    /// The looper with its loops, after the engine has ended.
+    pub fn rescue(&mut self) -> Option<Box<Looper>> { std::iter::from_fn(|| self.trash.pop().ok()).find_map(|o| if let Old::Looper(l) = o { Some(l) } else { None }) }
 }
 
 pub struct Engine {
-    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, news: Producer<News>, shared: Arc<Shared>,
+    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, looper: Option<Box<Looper>>, news: Producer<News>, shared: Arc<Shared>,
     bus: Vec<Bus>, playing: bool, pos: f64, len: f64, once: bool, fresh: bool,
     preview: Option<(Arc<Sample>, f64, f32)>, old_preview: Option<Arc<Sample>>,
     metro: bool, click: (f32, f32, f32), // phase, step, level
@@ -102,6 +107,7 @@ impl Drop for QuickMath {
     }
 }
 
+impl Drop for Engine { fn drop(&mut self) { if let Some(l) = self.looper.take() { let _ = self.trash.push(Old::Looper(l)); } } }
 impl Engine {
     pub fn new(sr: f32, plan: Plan) -> (Engine, Remote) {
         let (tx, rx) = RingBuffer::new(1024);
@@ -111,7 +117,7 @@ impl Engine {
         let (rp, rc) = RingBuffer::new((sr * 20.0) as usize);
         let shared = Arc::new(Shared::new());
         let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
-        let e = Engine { sr, plan: Box::new(plan), rx, trash: tt, live: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
+        let e = Engine { sr, plan: Box::new(plan), rx, trash: tt, live: None, looper: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
             mic: mc, rec: rp, recording: false, monitor: None, in_gain: 1.0, carry: BLOCK, outl: [0.0; BLOCK], outr: [0.0; BLOCK] };
         (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp) })
     }
@@ -169,6 +175,8 @@ impl Engine {
                 Cmd::InputGain(g) => self.in_gain = g,
                 Cmd::Live(l) => { self.release(); if let Some(o) = std::mem::replace(&mut self.live, l) { let _ = self.trash.push(Old::Live(o)); } }
                 Cmd::LiveSet(s) => { if self.live.as_ref().is_some_and(|l| l.set.melody != s.melody) { self.release(); } let o = match &mut self.live { Some(l) => l.change(s), None => s }; let _ = self.trash.push(Old::Set(o)); }
+                Cmd::Looper(l) => if let Some(o) = self.looper.replace(l) { let _ = self.trash.push(Old::Looper(o)); },
+                Cmd::Loop(d) => match &mut self.looper { Some(l) => l.act(d), None => { let _ = self.trash.push(Old::Loop(d)); } },
                 Cmd::Record(on) => { self.recording = on; if on { self.shared.rec_at.store(self.pos.to_bits(), Relaxed); } self.shared.recording.store(on, Relaxed); }
             }
         }
@@ -204,7 +212,9 @@ impl Engine {
         if have > 0 {
             Shared::up(&self.shared.input[0], ml.iter().fold(0.0, |m, x| m.max(x.abs())));
             Shared::up(&self.shared.input[1], mr.iter().fold(0.0, |m, x| m.max(x.abs())));
-            if let Some(b) = self.monitor.filter(|m| *m < n_ins).map(|m| &mut self.bus[m]) { for i in 0..N { b.inl[i] += ml[i]; b.inr[i] += mr[i]; } }
+            // the looper plays the voice itself, through its effects
+            let mine = self.looper.as_ref().is_some_and(|l| l.cfg.monitor && !l.cfg.asleep);
+            if let Some(b) = self.monitor.filter(|m| *m < n_ins && !mine).map(|m| &mut self.bus[m]) { for i in 0..N { b.inl[i] += ml[i]; b.inr[i] += mr[i]; } }
         }
         if let Some(l) = self.live.as_mut().filter(|_| have > 0) {
             let mut x = [0f32; N];
@@ -324,6 +334,7 @@ impl Engine {
 
         // out: the master, a sound being tried, the metronome
         (self.outl, self.outr) = (self.bus[0].l, self.bus[0].r);
+        if let Some(l) = &mut self.looper { l.song = self.playing.then(|| self.pos / self.plan.sig); l.run((&ml, &mr), (&self.bus[0].l, &self.bus[0].r), (&mut self.outl, &mut self.outr)); }
         let mut over = false;
         if let Some((s, pos, g)) = &mut self.preview {
             let step = f64::from(s.sr) / f64::from(sr);

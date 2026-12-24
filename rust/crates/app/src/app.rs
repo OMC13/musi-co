@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, quitting: bool,
 }
 
@@ -82,7 +82,7 @@ impl App {
         let vst = { let c = ctx.clone(); crate::vst::Host::new(dirs.own.join("plugins.json"), folders(&set), move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.opened();
         a
@@ -267,7 +267,7 @@ impl App {
             };
             // the place of the key, so everything works on an Arabic or French layout too
             let k = physical_key.unwrap_or(*key);
-            if !pressed { if let Some((_, p)) = self.held.remove(&k) { self.key_off(p); } continue; }
+            if !pressed { self.looper_key_up(k); if let Some((_, p)) = self.held.remove(&k) { self.key_off(p); } continue; }
             if writing || self.ask.is_some() { continue; }
             if m.command {
                 match k {
@@ -278,9 +278,10 @@ impl App {
                 }
                 continue;
             }
+            if !m.alt && self.wins.top(&ctx) == Some(Win::Looper) { if *repeat || self.looper_key(k, m.shift) { continue; } }
             match k {
                 Key::Space if !repeat => self.toggle_play(),
-                Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
+                Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 if m.shift => if self.wins.is_open(&Win::Looper) { self.wins.close(&Win::Looper); } else { self.open_looper(); }, Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
                 Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 => self.browser.open ^= true, Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
                 Key::Delete | Key::Backspace => self.delete(), Key::Escape => { self.roll.sel.clear(); self.list.sel.clear(); }
                 Key::ArrowUp | Key::ArrowDown => { let up = if k == Key::ArrowUp { 1 } else { -1 }; if m.alt { self.octave = (self.octave + up).clamp(0, 8); } else { self.nudge(0.0, up * if m.shift { 12 } else { 1 }); } }
@@ -439,7 +440,8 @@ impl App {
                     if let Some(old) = std::mem::replace(&mut self.rec, rec) { while let Ok(Ok((p, s, k))) = old.done.recv_timeout(Duration::from_millis(200)) { self.recorded(&p, s, k); } }
                     (self.sr, self.device, self.buffer, self.mic, self.trouble) = (o.sr, o.device, o.buffer, o.mic, o.trouble);
                     (self.opening, self.inputs, self.in_peaks) = (false, Some(o.inputs), [0.0; 2]);
-                    self.remote = Some(o.remote);
+                    let mut was = self.remote.replace(o.remote);
+                    self.looper_moves(was.as_mut());
                     self.planner = Planner::new(self.sr);
                     self.synced = (0, 0);
                     self.voice.lost();
@@ -484,8 +486,8 @@ impl App {
                 Ask::Name(t, s, _) => {
                     title(ui, t);
                     let r = ui.add(TextEdit::singleline(s).desired_width(f32::INFINITY).margin(vec2(8.0, 7.0)));
-                    if ui.memory(|m| m.focused().is_none()) { r.request_focus(); }
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) { done = Some(0); }
+                    else if ui.memory(|m| m.focused().is_none()) { r.request_focus(); }
                     row(ui, &["OK", "Cancel"], &mut done);
                 }
                 Ask::Unsaved(_) => { title(ui, "Save the changes to this song?"); row(ui, &["Save", "Cancel", "Don't save"], &mut done); }
@@ -606,6 +608,7 @@ impl eframe::App for App {
         if self.doc.in_gesture() && !ctx.input(|i| i.pointer.any_down()) { self.doc.end(); }
         self.sync();
         self.voice_frame();
+        self.looper_frame();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); } }
         if self.shot.is_some() && let Some(s) = frame.info().cpu_usage { self.cost.push(s * 1000.0); }
         self.shoot();

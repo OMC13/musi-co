@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Draws the controls of an instrument or effect, group by group. Returns what was changed.
-    fn controls(&mut self, ui: &mut Ui, r: Rect, u: &Unit, p: &Params, color: Color32) -> Vec<(String, Value)> {
+    pub fn controls(&mut self, ui: &mut Ui, r: Rect, u: &Unit, p: &Params, color: Color32) -> Vec<(String, Value)> {
         let t = th();
         let mut out = vec![];
         let mut groups: Vec<&str> = vec![];

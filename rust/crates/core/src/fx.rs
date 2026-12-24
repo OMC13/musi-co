@@ -15,6 +15,8 @@ pub trait Proc: Send {
     /// New knob positions. Must not allocate.
     fn set(&mut self, p: &Params, bpm: f32);
     fn run(&mut self, l: &mut [f32], r: &mut [f32], cx: &Ctx);
+    /// Its button was pressed (the looper's effects).
+    fn start(&mut self) {}
     /// Decibels taken away right now, for the meters.
     fn reduction(&self) -> f32 { 0.0 }
 }
