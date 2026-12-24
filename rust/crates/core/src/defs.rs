@@ -104,7 +104,9 @@ pub fn defs() -> &'static Defs {
     static D: OnceLock<Defs> = OnceLock::new();
     D.get_or_init(|| {
         let r: Raw = serde_json::from_str(include_str!("../data/defs.json")).expect("defs.json");
-        Defs { instruments: units(r.instruments), effects: units(r.effects), chains: r.chains, themes: r.themes, glyphs: r.glyphs, pack_icons: r.pack_icons, templates: r.templates }
+        let mut instruments = units(r.instruments);
+        instruments.push(("real".into(), crate::real::unit()));
+        Defs { instruments, effects: units(r.effects), chains: r.chains, themes: r.themes, glyphs: r.glyphs, pack_icons: r.pack_icons, templates: r.templates }
     })
 }
 

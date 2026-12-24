@@ -12,14 +12,14 @@ const MAX_OSC: usize = 30;
 const CTL: usize = 16; // filters and vibrato move every 16 samples
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Sampler, Osc3, Bass808, Keys, Supersaw, Pluck, Organ, Winds, Brass, Strings, Mallets, Membrane, Mezwed, Citra }
+pub enum Kind { Sampler, Osc3, Bass808, Keys, Supersaw, Pluck, Organ, Winds, Brass, Strings, Mallets, Membrane, Mezwed, Citra, Real }
 
 impl Kind {
     pub fn named(s: &str) -> Option<Kind> {
         use Kind::*;
         Some(match s {
             "sampler" => Sampler, "osc3" => Osc3, "bass808" => Bass808, "keys" => Keys, "supersaw" => Supersaw, "pluck" => Pluck, "organ" => Organ,
-            "winds" => Winds, "brass" => Brass, "strings" => Strings, "mallets" => Mallets, "membrane" => Membrane, "mezwed" => Mezwed, "citra" => Citra,
+            "winds" => Winds, "brass" => Brass, "strings" => Strings, "mallets" => Mallets, "membrane" => Membrane, "mezwed" => Mezwed, "citra" => Citra, "real" => Real,
             _ => return None,
         })
     }
@@ -31,6 +31,8 @@ pub struct Patch {
     pub p: Params,
     pub root: f32,
     pub sample: Option<Arc<Sample>>,
+    /// The recordings of a real instrument.
+    pub keys: Option<crate::real::Keys>,
     /// The wave of instruments whose shape depends on their knobs (winds, organ).
     pub wave: Option<Arc<Wave>>,
     pub layers: Vec<Layer>,
@@ -59,19 +61,20 @@ impl Patch {
                 let k = |s: &str| format!("l{i}_{s}");
                 let eng = text(&p, &k("engine"));
                 let (Some(lk), Some(u)) = (Kind::named(eng), crate::defs::instrument(eng)) else { continue };
-                if g(&k("on")) < 0.5 || matches!(lk, Kind::Citra | Kind::Sampler) { continue; }
+                if g(&k("on")) < 0.5 || matches!(lk, Kind::Citra | Kind::Sampler | Kind::Real) { continue; }
                 let pr = Some(text(&p, &k("preset"))).filter(|n| u.presets.contains_key(*n)).or_else(|| u.presets.keys().next().map(|s| s.as_str()));
                 let patch = Patch::new(lk, crate::defs::resolve(u, pr, &Params::new()), root, None);
                 layers.push(Layer { patch, vol: g(&k("vol")), pan: g(&k("pan")), oct: g(&k("oct")) as i32 });
             }
         }
-        Patch { kind, p, root: root as f32, sample, wave, layers }
+        Patch { kind, p, root: root as f32, sample, keys: None, wave, layers }
     }
     /// One-channel sounds sit in the middle at -3 dB, as they do in Web Audio.
     pub fn mono(&self) -> bool {
         match self.kind {
             Kind::Supersaw | Kind::Pluck | Kind::Brass | Kind::Strings | Kind::Citra => false,
             Kind::Sampler => self.sample.as_ref().is_none_or(|s| s.r.is_none()),
+            Kind::Real => self.keys.as_ref().is_none_or(|k| k.zones.iter().filter_map(|z| z.1.as_ref()).all(|s| s.r.is_none())),
             _ => true,
         }
     }
@@ -440,6 +443,17 @@ impl Voices {
                 v.amp = Adsr::new(g("attack").max(0.0015), g("decay"), g("sustain"), vel.powf(g("vel_sens")) * g("gain"), sr);
                 v.rel = g("release");
                 if g("hold") < 0.5 && looped.is_none() { v.hold = v.hold.map(|_| u32::MAX); }
+            }
+            Kind::Real => {
+                let Some((n, s)) = patch.keys.as_ref().and_then(|k| k.pick(pitch)).filter(|k| k.1.l.len() > 1) else { v.on = false; return };
+                let kit = patch.keys.as_ref().is_some_and(|k| k.kit);
+                let semis = if kit { 0.0 } else { pf - n as f32 } + g("pitch") + g("fine") / 100.0;
+                let off = (f64::from(g("start")) * f64::from(s.sr)).min(s.l.len() as f64 * 0.5);
+                v.ply = Player { smp: Some(s.clone()), pos: off, rate: 2f64.powf(f64::from(semis) / 12.0) * f64::from(s.sr) / f64::from(sr), reverse: false, looped: None };
+                if g("tone") < 0.995 { v.filter(Shape::Low, 200.0 * 100f32.powf(g("tone")), 0.5, 0.0, sr); }
+                v.amp = Adsr::new(g("attack").max(0.002), 1.0, 1.0, vel.powf(1.0 + g("velsens") * 1.5) * g("volume"), sr);
+                v.rel = if kit { g("release").max(0.6) } else { g("release") };
+                if kit || g("hold") < 0.5 { v.hold = v.hold.map(|_| u32::MAX); }
             }
             Kind::Osc3 => {
                 let f = mtof(pf + 12.0 * g("octave"));

@@ -52,7 +52,9 @@ pub fn decode(path: &Path) -> Result<Sample, String> {
 
 enum State { Loading, Ready(Arc<Sample>), Failed(String) }
 
-struct Inner { map: Mutex<HashMap<String, State>>, done: Condvar, rev: AtomicU64, roots: Mutex<Roots> }
+/// Brings a file from the internet: from this address, to this place.
+pub type Fetch = Arc<dyn Fn(&str, &Path) -> Result<(), String> + Send + Sync>;
+struct Inner { map: Mutex<HashMap<String, State>>, done: Condvar, rev: AtomicU64, roots: Mutex<Roots>, fetch: Mutex<Option<Fetch>> }
 
 /// Where sounds live.
 #[derive(Clone, Default, Debug)]
@@ -65,28 +67,35 @@ pub struct Roots {
 
 /// Sounds are decoded in the background and kept until Musi-Co closes: the audio thread can hold on to them safely.
 #[derive(Clone)]
-pub struct Bank { inner: Arc<Inner>, jobs: mpsc::Sender<(String, String)> }
+pub struct Bank { inner: Arc<Inner>, jobs: mpsc::Sender<(String, String)>, /** sounds that may come from the internet: they must not hold up the others */ far: mpsc::Sender<(String, String)> }
 
 impl Default for Bank { fn default() -> Self { Self::new() } }
 
 impl Bank {
     pub fn new() -> Bank {
-        let inner = Arc::new(Inner { map: Mutex::default(), done: Condvar::new(), rev: AtomicU64::new(0), roots: Mutex::default() });
-        let (tx, rx) = mpsc::channel::<(String, String)>();
-        let rx = Arc::new(Mutex::new(rx));
-        for _ in 0..3 {
-            let (rx, inner) = (rx.clone(), inner.clone());
-            std::thread::spawn(move || loop {
-                let Ok((key, src)) = rx.lock().unwrap().recv() else { break };
-                let roots = inner.roots.lock().unwrap().clone();
-                let got = std::panic::catch_unwind(|| load(&src, &roots)).unwrap_or_else(|_| Err("this file could not be read".into()));
-                inner.map.lock().unwrap().insert(key, match got { Ok(s) => State::Ready(Arc::new(s)), Err(e) => State::Failed(e) });
-                inner.rev.fetch_add(1, Ordering::Release);
-                inner.done.notify_all();
-            });
-        }
-        Bank { inner, jobs: tx }
+        let inner = Arc::new(Inner { map: Mutex::default(), done: Condvar::new(), rev: AtomicU64::new(0), roots: Mutex::default(), fetch: Mutex::default() });
+        let crew = |n: usize| {
+            let (tx, rx) = mpsc::channel::<(String, String)>();
+            let rx = Arc::new(Mutex::new(rx));
+            for _ in 0..n {
+                let (rx, inner) = (rx.clone(), inner.clone());
+                std::thread::spawn(move || loop {
+                    let Ok((key, src)) = rx.lock().unwrap().recv() else { break };
+                    let (roots, fetch) = (inner.roots.lock().unwrap().clone(), inner.fetch.lock().unwrap().clone());
+                    let got = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| load(&src, &roots, fetch.as_ref()))).unwrap_or_else(|_| Err("this file could not be read".into()));
+                    inner.map.lock().unwrap().insert(key, match got { Ok(s) => State::Ready(Arc::new(s)), Err(e) => State::Failed(e) });
+                    inner.rev.fetch_add(1, Ordering::Release);
+                    inner.done.notify_all();
+                });
+            }
+            tx
+        };
+        let (jobs, far) = (crew(3), crew(6));
+        Bank { inner, jobs, far }
     }
+    pub fn set_fetch(&self, f: Fetch) { *self.inner.fetch.lock().unwrap() = Some(f); }
+    /// Sounds that could not be had are asked for again.
+    pub fn retry(&self) { let mut m = self.inner.map.lock().unwrap(); let n = m.len(); m.retain(|_, s| !matches!(s, State::Failed(_))); if m.len() != n { self.inner.rev.fetch_add(1, Ordering::Release); } }
     pub fn set_roots(&self, r: Roots) { *self.inner.roots.lock().unwrap() = r; }
     pub fn roots(&self) -> Roots { self.inner.roots.lock().unwrap().clone() }
     /// Goes up each time a sound finishes loading.
@@ -102,7 +111,7 @@ impl Bank {
         match m.get(&key) {
             Some(State::Ready(s)) => Some(s.clone()),
             Some(_) => None,
-            None => { m.insert(key.clone(), State::Loading); let _ = self.jobs.send((key, src.to_string())); None }
+            None => { m.insert(key.clone(), State::Loading); let _ = if src.starts_with("real:") { &self.far } else { &self.jobs }.send((key, src.to_string())); None }
         }
     }
     pub fn error(&self, src: &str) -> Option<String> {
@@ -129,13 +138,18 @@ pub fn file_of(src: &str, roots: &Roots) -> Option<PathBuf> {
     let safe = |s: &str| !s.split(['/', '\\']).any(|p| p == "..") && !Path::new(s).is_absolute() && !s.contains(':');
     if let Some(p) = src.strip_prefix("user:") { return Some(PathBuf::from(p)); }
     if let Some(p) = src.strip_prefix("media:") { return safe(p).then(|| roots.song.join("media").join(p)); }
+    if let Some((i, k)) = crate::real::named(src) { return roots.data.iter().map(|d| d.join(i.file(k))).find(|p| p.is_file()); }
     for (pre, dir) in [("pack:", "packs"), ("sound:", "sounds")] {
         if let Some(p) = src.strip_prefix(pre) { return safe(p).then(|| roots.data.iter().map(|d| d.join(dir).join(p)).find(|p| p.is_file())).flatten(); }
     }
     None
 }
 
-fn load(src: &str, roots: &Roots) -> Result<Sample, String> {
+fn load(src: &str, roots: &Roots, fetch: Option<&Fetch>) -> Result<Sample, String> {
+    if let Some((i, k)) = crate::real::named(src) && file_of(src, roots).is_none() {
+        let (Some(f), Some(d)) = (fetch, roots.data.first()) else { return Err(format!("{} is not on this computer", i.label)) };
+        f(&i.url(k), &d.join(i.file(k)))?;
+    }
     if let Some(f) = file_of(src, roots) { return decode(&f); }
     if let Some((pack, name)) = src.strip_prefix("pack:").and_then(|p| p.split_once('/')) {
         if let Some(s) = crate::packs::make(pack, name.strip_suffix(".wav").unwrap_or(name)) { return Ok(s); }

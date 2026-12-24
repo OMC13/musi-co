@@ -33,7 +33,7 @@ impl App {
         // its window comes up by itself the first time, as in FL Studio
         if !self.shown.contains(id) && let How::On { editor, .. } = how { self.shown.insert(id.into()); if editor { self.vst.open(id); } else { self.vst.ask_params(id); } }
         match how {
-            How::Missing => { line(&mut c, "This plugin is not installed on this computer. Install it, then look again. Until then it stays silent in the song.", t.amber); if c.button("Look again").clicked() { let d = crate::app::folders(&self.set); self.vst.rescan(d, true); } }
+            How::Missing => { line(&mut c, "This plugin is not installed on this computer. Install it, then look again. Until then it stays silent in the song.", t.amber); if c.button("Look again").clicked() { self.scan_plugins(); } }
             How::Starting => { line(&mut c, "Starting…", t.muted); ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
             How::Failed(e) => { line(&mut c, &e, t.amber); if c.button("Start it again").clicked() { self.shown.remove(id); self.vst.again(id); } }
             How::On { editor: true, open } => {
@@ -170,6 +170,7 @@ impl App {
         const KH: f32 = 76.0;
         let area = Rect::from_min_max(body.min + vec2(10.0, 8.0), pos2(body.right() - 4.0, body.bottom() - KH - 6.0));
         let p = resolve(u, c.preset.as_deref(), &c.params);
+        let area = if kind == "real" { self.real_line(ui, area, musico_core::defs::text(&p, "lib")) } else { area };
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
         let mut out = vec![];
         ScrollArea::vertical().auto_shrink(false).show(&mut inner, |ui| {
@@ -180,7 +181,7 @@ impl App {
             if kind == "sampler" { self.sample_view(ui, id, c, &p, w, color); }
             let (at, _) = ui.allocate_exact_size(vec2(w, 0.0), Sense::hover());
             out = self.controls(ui, Rect::from_min_size(at.min, vec2(w, 10.0)), u, &p, color);
-            self.wins.fit(&Win::Inst(id.into()), ui.min_rect().height() + KH + 22.0);
+            self.wins.fit(&Win::Inst(id.into()), ui.min_rect().height() + KH + if kind == "real" { 52.0 } else { 22.0 });
         });
         if !out.is_empty() { self.edit(|d| if let Some(c) = d.channel_mut(id) { for (k, v) in out { c.params.insert(k, v); } }); }
         self.keys_strip(ui, Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0)), id);

@@ -10,6 +10,7 @@ pub mod model;
 pub mod packs;
 pub mod plan;
 pub mod plug;
+pub mod real;
 pub mod sample;
 pub mod store;
 pub mod voice;

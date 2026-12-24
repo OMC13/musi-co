@@ -15,6 +15,8 @@ enum Leaf { Pattern(String), Channel(String), Track(usize), Drag(Drag) }
 struct Row { depth: u8, key: Option<String>, name: String, glyph: String, color: Color32, count: usize, leaf: Option<Leaf>, tip: String }
 
 impl Browser {
+    /// After a sound was added on disk.
+    pub fn look(&mut self, dirs: &Dirs) { self.packs = Browser::new(dirs).packs; }
     pub fn new(dirs: &Dirs) -> Browser {
         let mut m: BTreeMap<String, Vec<String>> = packs::list().into_iter().collect();
         // packs and downloaded sounds that are already on this computer

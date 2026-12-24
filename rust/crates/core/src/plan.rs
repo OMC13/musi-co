@@ -45,7 +45,8 @@ impl Planner {
             let patch = kind.map(|kd| {
                 let u = instrument(if kd == Kind::Sampler { "sampler" } else { c.synth.as_deref().unwrap_or("") });
                 let p = u.map(|u| resolve(u, c.preset.as_deref(), &c.params)).unwrap_or_default();
-                Patch::new(kd, p, c.root, if kd == Kind::Sampler { c.sample.as_deref().and_then(get) } else { None })
+                let keys = if kd == Kind::Real { crate::real::Keys::get(crate::defs::text(&p, "lib"), get) } else { None };
+                Patch { keys, ..Patch::new(kd, p, c.root, if kd == Kind::Sampler { c.sample.as_deref().and_then(get) } else { None }) }
             });
             let from = self.plugs.as_ref().filter(|_| c.kind == "vst");
             let sig = format!("{kind:?} {}", from.map_or(0, |p| p.rev(&c.id)));

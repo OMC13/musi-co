@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, quitting: bool,
 }
 
@@ -79,11 +79,12 @@ impl App {
         audio.list();
         let wins = Wins::load(&set);
         let shot = std::env::var_os("MUSICO_SHOT").map(|p| (PathBuf::from(p), std::env::var("MUSICO_SHOT_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(60)));
-        let vst = { let c = ctx.clone(); crate::vst::Host::new(dirs.own.join("plugins.json"), folders(&set), move || c.request_repaint()) };
+        let vst = { let c = ctx.clone(); let mut f = folders(&set); f.push(dirs.own.join("plugins")); crate::vst::Host::new(dirs.own.join("plugins.json"), f, move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
+        a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
         a
     }
@@ -108,6 +109,7 @@ impl App {
     /// After another song was opened.
     fn opened(&mut self) {
         self.bank.set_roots(self.dirs.roots(&self.doc.folder));
+        self.bank.retry();
         let f = self.doc.folder.to_string_lossy().into_owned();
         self.set.set("last", f);
         let s = self.song();
@@ -148,12 +150,17 @@ impl App {
         let Some(f) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_directory(self.doc.folder.join("exports")).set_file_name(format!("{}.wav", s.name)).save_file() else { return };
         let (tx, rx) = mpsc::channel();
         let part = Arc::new(AtomicU32::new(0));
+        self.bank.retry();
         let mut plugs = self.vst.for_export(&s, &self.doc.folder, 48000.0);
         let (bank, ctx, p) = (self.bank.clone(), self.ctx.clone(), part.clone());
         std::thread::spawn(move || {
-            let (table, without) = plugs.ready();
+            let (table, mut without) = plugs.ready();
             let r = musico_core::engine::render(&s, &bank, table, 48000.0, 3.0, |x| { p.store((x * 1000.0) as u32, Ordering::Relaxed); p.load(Ordering::Relaxed) != u32::MAX }).ok_or("stopped".to_string())
-                .and_then(|(l, r)| musico_core::sample::write_wav(&f, &l, Some(&r), 48000)).map(|()| (f, without));
+                .and_then(|(l, r)| musico_core::sample::write_wav(&f, &l, Some(&r), 48000)).map(|()| {
+                    // recorded instruments whose sounds are neither here nor could be had
+                    without.extend(s.channels.iter().filter(|c| c.synth.as_deref() == Some("real")).filter(|c| musico_core::real::of(c).is_some_and(|i| (0..i.zones.len()).any(|k| bank.error(&i.sound(k)).is_some()))).map(|c| c.name.clone()));
+                    (f, without)
+                });
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -282,7 +289,7 @@ impl App {
             match k {
                 Key::Space if !repeat => self.toggle_play(),
                 Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 if m.shift => if self.wins.is_open(&Win::Looper) { self.wins.close(&Win::Looper); } else { self.open_looper(); }, Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
-                Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 => self.browser.open ^= true, Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
+                Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 if m.shift => if self.wins.is_open(&Win::Sounds) { self.wins.close(&Win::Sounds); } else { self.open_sounds(); }, Key::F8 => self.browser.open ^= true, Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
                 Key::Delete | Key::Backspace => self.delete(), Key::Escape => { self.roll.sel.clear(); self.list.sel.clear(); }
                 Key::ArrowUp | Key::ArrowDown => { let up = if k == Key::ArrowUp { 1 } else { -1 }; if m.alt { self.octave = (self.octave + up).clamp(0, 8); } else { self.nudge(0.0, up * if m.shift { 12 } else { 1 }); } }
                 Key::ArrowLeft => self.nudge(-1.0, 0), Key::ArrowRight => self.nudge(1.0, 0),
@@ -455,7 +462,7 @@ impl App {
             }
         }
         while let Some(d) = self.rec.as_ref().and_then(|r| r.done.try_recv().ok()) { match d { Ok((p, s, k)) => self.recorded(&p, s, k), Err(e) => self.fail(e) } }
-        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w)) => { self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without {}: it did not start.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
+        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w)) => { self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without some sounds of {}: not everything could be loaded.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
     }
     pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then_some(self.ins); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
 
@@ -609,6 +616,7 @@ impl eframe::App for App {
         self.sync();
         self.voice_frame();
         self.looper_frame();
+        self.sounds_frame();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); } }
         if self.shot.is_some() && let Some(s) = frame.info().cpu_usage { self.cost.push(s * 1000.0); }
         self.shoot();

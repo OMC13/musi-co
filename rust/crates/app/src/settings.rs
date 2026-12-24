@@ -74,7 +74,7 @@ impl App {
                 if ui.add_enabled(!running, Button::new("Look again")).clicked() { look = true; }
                 if ui.add_enabled(!running, Button::new("Add a folder…")).clicked() && let Some(d) = rfd::FileDialog::new().pick_folder() { dirs.push(d); look = true; }
             });
-            if look || dirs.len() != had { self.set.set("plugin_folders", dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>()); self.vst.rescan(dirs, true); }
+            if look || dirs.len() != had { self.set.set("plugin_folders", dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>()); self.scan_plugins(); }
             if !bad.is_empty() { ui.collapsing(format!("{} could not be opened", bad.len()), |ui| for (p, e) in &bad { ui.label(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(12.0)); ui.label(RichText::new(e).color(t.amber).size(11.5)); }); }
             title(ui, "Look");
             let now = self.set.get("theme").to_string();
@@ -154,7 +154,7 @@ impl App {
         let t = th();
         let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(16.0, 10.0))));
         ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| for (k, s) in [
-            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("F3 · Shift+F3", "Drum pad, Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
+            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("Shift+F8", "Sound library"), ("F3 · Shift+F3", "Drum pad, Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
             ("Z to M, Q to O", "Play notes (Ctrl+T turns it on and off)"), ("Alt+↑ ↓", "Octave of those keys"), ("Ctrl+S · Ctrl+O · Ctrl+N", "Save, my songs, new song"), ("Ctrl+Shift+S · Ctrl+Shift+O", "Save or open a .musico file"), ("Ctrl+R", "Export WAV"),
             ("Ctrl+Z · Ctrl+Y", "Undo, redo"), ("Ctrl+A · Ctrl+C · Ctrl+V · Delete", "Select all, copy, paste, delete"), ("Ctrl+B", "Repeat what is selected right after itself"), ("Ctrl+Q", "Quantize notes"), ("Arrow keys", "Move the selected notes or clips (Shift: an octave)"),
             ("Ctrl+wheel · Shift+wheel", "Zoom, scroll sideways"), ("Ctrl+drag", "Select in a box"), ("Shift+drag", "Copy while moving"), ("Alt while dragging", "Ignore the grid"), ("Shift on a knob", "Finer; double-click puts it back"),

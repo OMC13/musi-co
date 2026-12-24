@@ -5,6 +5,8 @@ mod audio;
 mod browser;
 mod device;
 mod look;
+mod net;
+mod sounds;
 mod mixer;
 mod piano;
 mod playlist;
