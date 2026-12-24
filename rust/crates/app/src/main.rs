@@ -18,6 +18,7 @@ mod voice;
 mod looper;
 mod settings;
 mod top;
+mod update;
 mod vst;
 mod widgets;
 mod windows;
@@ -45,5 +46,9 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default().with_title("Musi-Co").with_app_id("Musi-Co").with_inner_size([1600.0, 940.0]).with_min_inner_size([960.0, 600.0]).with_maximized(std::env::var_os("MUSICO_SHOT").is_none()).with_icon(icon),
         ..Default::default()
     };
-    eframe::run_native("Musi-Co", opts, Box::new(move |cc| Ok(Box::new(app::App::new(cc, dirs)))))
+    // a song that was double-clicked
+    let song = args.get(1).map(std::path::PathBuf::from).filter(|p| p.is_file());
+    let r = eframe::run_native("Musi-Co", opts, Box::new(move |cc| { let mut a = app::App::new(cc, dirs); if let Some(p) = song { a.import(&p); } Ok(Box::new(a)) }));
+    update::finish();
+    r
 }

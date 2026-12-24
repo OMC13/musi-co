@@ -83,6 +83,8 @@ impl App {
             let zs = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
             let z = self.set.num("zoom").unwrap_or(1.0);
             if let Some(i) = row(ui, "Size", &format!("{:.0}%", z * 100.0), zs.iter().map(|z| format!("{:.0}%", z * 100.0)).collect()) { self.set.set("zoom", zs[i]); self.ctx.set_zoom_factor(zs[i] as f32); }
+            title(ui, "Updates");
+            self.update_ui(ui);
         });
         if w != self.want { self.want = w; self.reopen(); }
     }

@@ -1,4 +1,4 @@
-//! Files from the internet: recordings, sounds and free plugins. Only when something is asked for; nothing is sent but the request.
+//! Files from the internet: recordings, sounds and free plugins. Only when something is asked for, and once at the start to see if there is a newer version; nothing is sent but the request.
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;

@@ -114,9 +114,29 @@ jobs:
           echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/musico.exe --mcp | tee mcp.txt | head -c 300
           grep -q write_notes mcp.txt
           cargo test --release -p musico -- --ignored a_real_recording
+      # install it as a person would, start the installed program, and take it off again
+      - name: Installer
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $env:PATH += ";C:\Program Files (x86)\NSIS"
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress | Out-Null }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $setup = "$PWD\target\release\Musi-Co-Rust-Setup.exe"
+          makensis -V2 "-DVERSION=$v" "-DEXE=$PWD\target\release\musico.exe" "-DOUT=$setup" installer\musico.nsi
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process -Wait $setup -ArgumentList "/S"
+          $dir = "$env:LOCALAPPDATA\Programs\Musi-Co Rust"
+          $said = '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & "$dir\Musi-Co.exe" --mcp
+          if ("$said" -notmatch "write_notes") { throw "the installed program does not answer" }
+          if (!(Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Musi-Co Rust.lnk")) { throw "no shortcut" }
+          Start-Process -Wait "$dir\Uninstall.exe" -ArgumentList "/S", "_?=$dir"
+          if (Test-Path "$dir\Musi-Co.exe") { throw "it is still there" }
+          if (Test-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Musi-Co Rust") { throw "Windows still lists it" }
       - uses: actions/upload-artifact@v4
         with:
           name: Musi-Co-Rust
           path: |
             rust/target/release/musico.exe
+            rust/target/release/Musi-Co-Rust-Setup.exe
             ${{ runner.temp }}/window.png

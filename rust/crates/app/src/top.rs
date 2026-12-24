@@ -244,6 +244,8 @@ impl App {
             if it(ui, "AI agents (MCP)", "") { self.open_agents(); }
             if it(ui, "Settings", "F10") { self.wins.open(&ctx, Win::Settings); }
             ui.separator();
+            if let Some(v) = self.update_waits().map(String::from) { if it(ui, &format!("Update to Musi-Co {v}…"), "") { self.wins.open(&ctx, Win::Settings); } }
+            else if it(ui, "Look for a newer version", "") { self.look_for_update(true); self.wins.open(&ctx, Win::Settings); }
             ui.label(RichText::new(format!("Musi-Co {} (Rust)", musico_core::VERSION)).color(th().dim).size(11.0));
         });
     }
