@@ -35,6 +35,15 @@ jobs:
             rust/target
           key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock') }}
           restore-keys: rust-${{ runner.os }}-
+      # asio-sys can fetch the SDK itself, but the headers of the current one include each other
+      # from the SDK's own folder, which asio-sys doesn't pass to the compiler
+      - name: ASIO SDK
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/asio.zip" https://www.steinberg.net/asiosdk
+          unzip -q "$RUNNER_TEMP/asio.zip" -d "$RUNNER_TEMP/asio"
+          sdk=$(cygpath -m "$(dirname "$(dirname "$(find "$RUNNER_TEMP/asio" -name asiodrivers.h | head -1)")")")
+          ls "$sdk" "$sdk/host/pc"
+          { echo "CPAL_ASIO_DIR=$sdk"; echo "CXXFLAGS=-I$sdk"; echo "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk"; } >> "$GITHUB_ENV"
       - name: Test
         run: cargo test --release --workspace
       - name: Build

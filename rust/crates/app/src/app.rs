@@ -41,7 +41,7 @@ pub struct App {
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
     pub rec: Option<Recorder>, pub recording: bool, rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>,
-    pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, quitting: bool,
+    pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, quitting: bool,
 }
 
 pub const SNAPS: [(&str, f64); 7] = [("Bar", 4.0), ("Beat", 1.0), ("1/2 beat", 0.5), ("1/4 beat (step)", 0.25), ("1/8 beat", 0.125), ("1/3 beat", 1.0 / 3.0), ("None", 0.0)];
@@ -74,7 +74,7 @@ impl App {
         let mut a = App { ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
             ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_notes: HashMap::new(), export: None, songs: vec![],
-            shot_done: Default::default(), peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
+            shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.opened();
         a
     }
@@ -515,7 +515,10 @@ impl App {
                     done.store(true, Ordering::Relaxed);
                 })));
             }
-        } else if self.shot_done.load(Ordering::Relaxed) { self.quitting = true; self.ctx.send_viewport_cmd(ViewportCommand::Close); }
+        } else if self.shot_done.load(Ordering::Relaxed) && !self.quitting {
+            self.cost.sort_by(f32::total_cmp);
+            eprintln!("a frame takes {:.1} ms of the processor (the slowest {:.1})", self.cost[self.cost.len() / 2], self.cost[self.cost.len() - 1]);
+            self.quitting = true; self.ctx.send_viewport_cmd(ViewportCommand::Close); }
     }
 }
 
@@ -527,7 +530,7 @@ pub fn sound_name(src: &str) -> String {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.news();
         self.keyboard();
         let ctx = self.ctx.clone();
@@ -555,6 +558,7 @@ impl eframe::App for App {
         if self.doc.in_gesture() && !ctx.input(|i| i.pointer.any_down()) { self.doc.end(); }
         self.sync();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); } }
+        if self.shot.is_some() && let Some(s) = frame.info().cpu_usage { self.cost.push(s * 1000.0); }
         self.shoot();
         // pictures only when something moves: playing, sounding, or a message that will fade
         let moving = self.playing() || self.levels[0].iter().any(|x| *x > 1e-4) || self.want.mic_on;

@@ -115,7 +115,7 @@ pub fn sunken(p: &Painter, r: Rect, radius: u8) {
 
 fn raster(name: &str, px: u32) -> Option<ColorImage> {
     use tiny_skia as sk;
-    let g = defs().glyphs.get(name).map(|g| (g.d.as_str(), g.s)).or_else(|| EXTRA.iter().find(|x| x.0 == name).map(|x| (x.1, x.2)))?;
+    let g = EXTRA.iter().find(|x| x.0 == name).map(|x| (x.1, x.2)).or_else(|| defs().glyphs.get(name).map(|g| (g.d.as_str(), g.s)))?;
     let mut b = sk::PathBuilder::new();
     for s in svgtypes::SimplifyingPathParser::from(g.0).flatten() {
         use svgtypes::SimplePathSegment::*;
@@ -138,6 +138,7 @@ fn raster(name: &str, px: u32) -> Option<ColorImage> {
 }
 /// Icons the old interface drew with its own markup.
 const EXTRA: &[(&str, &str, bool)] = &[
+    ("crescent", "M15 4.2a8.5 8.5 0 1 0 0 15.6a7.9 7.9 0 1 1 0-15.6zM17 8.4l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z", false),
     ("files", "M2.5 4.5h7.2l2 2.8h9.8v12.2h-19z", false), ("play", "M7 4.5v15l12.5-7.5z", false), ("stop", "M6 6h12v12H6z", false), ("rec", "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z", false), ("prev", "M16 5v14l-10-7z", false), ("next", "M8 5v14l10-7z", false),
     ("gear", "M12 8.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8zM10.4 2.5h3.2l.5 2.6l1.9.8l2.2-1.5l2.3 2.3l-1.5 2.2l.8 1.9l2.6.5v3.2l-2.6.5l-.8 1.9l1.5 2.2l-2.3 2.3l-2.2-1.5l-1.9.8l-.5 2.6h-3.2l-.5-2.6l-1.9-.8l-2.2 1.5l-2.3-2.3l1.5-2.2l-.8-1.9l-2.6-.5v-3.2l2.6-.5l.8-1.9l-1.5-2.2l2.3-2.3l2.2 1.5l1.9-.8z", true),
     ("keyboard", "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M8 14h8", true), ("metronome", "M9 3h6l3.5 17h-13zM12 16L18 6M7 16h10", true), ("playlist", "M3 5h10v3.5H3zM8 10.2h13v3.5H8zM3 15.5h9V19H3z", false),
