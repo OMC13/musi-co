@@ -105,9 +105,9 @@ struct Job { id: String, found: Found, state: PathBuf, keep: bool, offline: bool
 
 fn me() -> Command {
     let exe = std::env::current_exe().unwrap_or_else(|_| "musico".into());
-    // a test runs from the folder below the program's
+    // a test runs from somewhere below the program's folder: how far below differs between versions of cargo
     #[cfg(test)]
-    let exe = exe.parent().and_then(Path::parent).unwrap().join(format!("musico{}", std::env::consts::EXE_SUFFIX));
+    let exe = exe.ancestors().skip(1).map(|d| d.join(format!("musico{}", std::env::consts::EXE_SUFFIX))).find(|p| p.is_file()).expect("build the program first");
     let mut c = Command::new(exe);
     #[cfg(windows)]
     { use std::os::windows::process::CommandExt; c.creation_flags(0x0800_0000); } // no console window
