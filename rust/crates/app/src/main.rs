@@ -10,6 +10,7 @@ mod piano;
 mod playlist;
 mod rack;
 mod recorder;
+mod voice;
 mod settings;
 mod top;
 mod vst;

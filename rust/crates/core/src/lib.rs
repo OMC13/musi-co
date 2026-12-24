@@ -3,6 +3,7 @@ pub mod defs;
 pub mod dsp;
 pub mod engine;
 pub mod fx;
+pub mod live;
 pub mod model;
 pub mod packs;
 pub mod plan;

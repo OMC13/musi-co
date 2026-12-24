@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 musico-core = { path = "../core" }
 eframe = { version = "0.38.1", default-features = false, features = ["wgpu", "x11", "wayland", "clipboard", "links"] }
+serde = { version = "1", features = ["derive", "rc"] }
 serde_json = "1"
 rtrb = "0.4"
 hound = "3.5"

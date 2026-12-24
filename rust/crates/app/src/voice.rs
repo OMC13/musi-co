@@ -1,0 +1,425 @@
+//! Voice Live: the voice plays the instruments. Mouth sounds play drums, singing plays a melody, both at once.
+use crate::app::{App, Ask, Drag, sound_name};
+use crate::look::*;
+use crate::recorder::level;
+use crate::widgets::*;
+use crate::windows::Win;
+use eframe::egui::*;
+use musico_core::engine::Cmd;
+use musico_core::live::*;
+use musico_core::model::{Channel, NewChannel, Note, Song, Step};
+use musico_core::plan::key;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use std::collections::VecDeque;
+use std::path::PathBuf;
+use std::time::Instant;
+
+/// Takes in one training, and the most that are kept.
+const TRAIN: usize = 10;
+const KEEP: usize = 40;
+const TRAIL: usize = 400;
+
+struct About { kind: Kind, name: &'static str, hint: &'static str, color: &'static str, find: &'static [&'static str] }
+/// The channel of a sound is found by the first of these words that is in a channel's name.
+const KINDS: [About; 10] = [
+    About { kind: Kind::Kick, name: "Kick", hint: "“b”, “bm”, “dum”", color: "#FF5A3C", find: &["kick", "doum", "808"] },
+    About { kind: Kind::Snare, name: "Snare", hint: "“pf”, “k”, “psh”", color: "#2FD3B5", find: &["snare", "clap", "tek", "rim"] },
+    About { kind: Kind::Hat, name: "Hat", hint: "“ts”, “t”", color: "#E8B04B", find: &["hat", "sak", "shaker"] },
+    About { kind: Kind::Ohat, name: "Open hat", hint: "“tssss”", color: "#C98BFF", find: &["open", "crash", "ride"] },
+    About { kind: Kind::Bass, name: "Bass", hint: "“dmmm”, lip bass, throat bass", color: "#5B8CFF", find: &["bass", "808", "sub"] },
+    About { kind: Kind::Clap, name: "Clap", hint: "“kch”, “pts”", color: "#F27BB0", find: &["clap", "snare"] },
+    About { kind: Kind::Rim, name: "Rim", hint: "“tk”, a tongue click", color: "#9BD04A", find: &["rim", "stick", "click", "wood"] },
+    About { kind: Kind::Tom, name: "Tom", hint: "“dun”, “bom”", color: "#FF8A3D", find: &["tom", "conga", "bongo", "darbuka"] },
+    About { kind: Kind::Crash, name: "Crash", hint: "“kssshh”", color: "#4FC3F7", find: &["crash", "cymbal", "ride", "splash"] },
+    About { kind: Kind::Custom, name: "My sound", hint: "any sound you like", color: "#A0A4AE", find: &[] },
+];
+fn about(k: Kind) -> &'static About { KINDS.iter().find(|a| a.kind == k).unwrap_or(&KINDS[9]) }
+
+/// One mouth sound. It belongs to the person's voice, not to a song.
+#[derive(Clone, Serialize, Deserialize)]
+struct Sound { id: String, kind: Kind, name: String, #[serde(default)] takes: Vec<Take> }
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Saved { sounds: Vec<Sound>, drums: bool, pitch: bool, both: bool, sens: f32, gate: f32, steady: f32, octave: i32, ms: u32, /** the root of the scale; none: found by listening */ root: Option<usize>, scale: String, chord: usize, /** notes left out by hand */ off: [bool; 12] }
+impl Default for Saved {
+    fn default() -> Saved {
+        let s = |k: Kind, id: &str| Sound { id: id.into(), kind: k, name: about(k).name.into(), takes: vec![] };
+        Saved { sounds: vec![s(Kind::Kick, "kick"), s(Kind::Snare, "snare"), s(Kind::Hat, "hat"), s(Kind::Ohat, "ohat")], drums: true, pitch: true, both: true, sens: 0.4, gate: 0.5, steady: 0.5, octave: 0, ms: 12, root: None, scale: "chromatic".into(), chord: 0, off: [false; 12] }
+    }
+}
+const CHORDS: [(&str, Chord); 5] = [("One note", Chord::One), ("Triads", Chord::Triad), ("Sevenths", Chord::Seventh), ("Power chords", Chord::Power), ("With the octave", Chord::Octave)];
+const SPEEDS: [(&str, u32); 3] = [("Fast · 6 ms", 6), ("Balanced · 12 ms", 12), ("Precise · 20 ms", 20)];
+
+/// What the listener was last told, apart from the model.
+#[derive(Clone, PartialEq)]
+struct Told { pads: [Option<(u64, i32)>; MAX], melody: Option<u64>, allowed: Allowed, tones: Allowed, nums: [f32; 3], octave: i32, flags: [bool; 4], chord: Chord, model: u64 }
+
+pub struct Voice {
+    path: PathBuf, s: Saved, pub on: bool, model: Option<Model>, rev: u64, told: Option<Told>,
+    training: Option<usize>, count: usize, flash: [Option<Instant>; MAX], last: String,
+    /// The note heard in the last four seconds, 100 times a second.
+    trail: VecDeque<Option<f32>>, note: Option<i32>, raw: Option<f32>, hist: [f32; 12],
+    /// A melody note being written: channel, start, notes, loudness.
+    held: Option<(String, f64, Vec<i32>, f32)>,
+}
+impl Voice {
+    pub fn load(path: PathBuf) -> Voice {
+        let s: Saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        Voice { path, s: Saved { sounds: s.sounds.into_iter().take(MAX).collect(), ..s }, on: false, model: None, rev: 0, told: None, training: None, count: 0, flash: [None; MAX], last: String::new(), trail: VecDeque::new(), note: None, raw: None, hist: [0.0; 12], held: None }
+    }
+    /// The sound card was opened again: its listener is gone.
+    pub fn lost(&mut self) { self.told = None; }
+    fn save(&self) -> Result<(), String> { serde_json::to_vec(&self.s).map_err(|e| e.to_string()).and_then(|b| musico_core::store::write_safely(&self.path, &b).map_err(|e| format!("Voice Live could not be saved: {e}"))) }
+    /// Everything but the takes, to see whether something was changed.
+    fn options(&mut self) -> String { let s = std::mem::take(&mut self.s.sounds); let o = serde_json::to_string(&self.s).unwrap_or_default(); self.s.sounds = s; o }
+    fn relearn(&mut self) { self.model = None; self.rev += 1; }
+    fn heard_key(&self) -> Option<(usize, bool)> { (self.hist.iter().sum::<f32>() > 1.5).then(|| key_of(&self.hist)) }
+    /// The notes the melody may use, and the scale its chords are built from.
+    fn scales(&self) -> (Allowed, Allowed) {
+        let every = self.s.scale == "chromatic";
+        let mut a = match self.s.root.or(self.heard_key().map(|k| k.0)) { Some(r) if !every => allowed(r, &self.s.scale), _ => [true; 12] };
+        for (a, off) in a.iter_mut().zip(self.s.off) { *a &= !off; }
+        if !a.contains(&true) { a = [true; 12]; }
+        let tones = if !every { a } else { self.heard_key().map_or(a, |(r, minor)| allowed(r, if minor { "minor" } else { "major" })) };
+        (a, tones)
+    }
+}
+
+/// What this song says about the voice: the channel of each sound, and the melody's.
+fn choice(s: &Song) -> Option<&Map<String, Value>> { s.extra.get("voicelive").and_then(Value::as_object) }
+fn pad_channel<'a>(s: &'a Song, x: &Sound) -> Option<&'a Channel> {
+    let chosen = choice(s).and_then(|v| v.get("pads")).and_then(|p| p.get(&x.id));
+    if let Some(v) = chosen { if v.is_null() { return None; } if let Some(c) = v.as_str().and_then(|id| s.channel(id)) { return Some(c); } }
+    let find = |w: &str| s.channels.iter().find(|c| c.kind == "sampler" && { let n = c.name.to_lowercase(); n.contains(w) && !(x.kind == Kind::Hat && n.contains("open")) });
+    if x.kind == Kind::Custom { let n = x.name.trim().to_lowercase(); return if n.is_empty() { None } else { find(&n) }; }
+    about(x.kind).find.iter().find_map(|w| find(w))
+}
+/// The one chosen, or else the selected channel, but rather an instrument than a drum.
+fn melody_channel<'a>(s: &'a Song, selected: &str) -> Option<&'a Channel> {
+    let tune = |c: &&Channel| c.kind != "audio" && c.kind != "sampler";
+    choice(s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id)).or_else(|| s.channel(selected).filter(tune)).or_else(|| s.channels.iter().find(tune)).or_else(|| s.channel(selected)).filter(|c| c.kind != "audio")
+}
+
+impl App {
+    pub fn open_voice(&mut self) { self.wins.open(&self.ctx.clone(), Win::Voice); self.voice_on(true); }
+    fn voice_on(&mut self, on: bool) {
+        if on == self.voice.on { return; }
+        self.voice.on = on; self.voice.told = None; self.voice.training = None;
+        if on { if self.mic.is_none() { self.want.mic_on = true; self.reopen(); } } else { self.voice_note_end(None); self.send(Cmd::Live(None)); self.voice.note = None; self.voice.raw = None; self.voice.trail.clear(); }
+    }
+    fn assign(&mut self, pad: Option<&str>, ch: Option<String>) {
+        self.edit(|d| {
+            let v = d.extra.entry("voicelive").or_insert_with(|| Value::Object(Map::new()));
+            if !v.is_object() { *v = Value::Object(Map::new()); }
+            match pad { Some(p) => { if !v["pads"].is_object() { v["pads"] = Value::Object(Map::new()); } v["pads"][p] = ch.into(); } None => v["ch"] = ch.into() }
+        });
+    }
+
+    /// Each frame: what the listener heard, and what it has to know.
+    pub fn voice_frame(&mut self) {
+        if self.voice.on && !self.wins.is_open(&Win::Voice) { self.voice_on(false); }
+        while let Some(n) = self.remote.as_mut().and_then(|r| r.live.pop().ok()) { if self.voice.on { self.voice_news(n); } }
+        if !self.voice.on || self.remote.is_none() { return; }
+        let s = self.song();
+        let v = &mut self.voice;
+        if v.model.is_none() {
+            let (k, t): (Vec<Kind>, Vec<Vec<Take>>) = v.s.sounds.iter().map(|s| (s.kind, s.takes.clone())).unzip();
+            v.model = Some(Model::new(&k, &t, v.s.ms, true));
+        }
+        let mut pads = [None; MAX];
+        for (p, x) in pads.iter_mut().zip(&v.s.sounds) { *p = pad_channel(&s, x).map(|c| (key(&c.id), c.root)); }
+        let (allowed, tones) = v.scales();
+        let told = Told { pads, melody: melody_channel(&s, &self.ch).map(|c| key(&c.id)), allowed, tones, nums: [v.s.sens, v.s.gate, v.s.steady], octave: v.s.octave, flags: [v.s.drums, v.s.pitch, v.s.both, v.training.is_some()], chord: CHORDS[v.s.chord.min(4)].1, model: v.rev };
+        if v.told.as_ref() == Some(&told) { return; }
+        let set = Setup { model: v.model.clone().unwrap_or_default(), drums: v.s.drums, pitch: v.s.pitch, both: v.s.both, training: v.training.is_some(), sens: v.s.sens, gate: v.s.gate, steady: v.s.steady, octave: v.s.octave, allowed, chord: told.chord, tones, pads, melody: told.melody };
+        let c = if v.told.is_none() { Cmd::Live(Some(Box::new(Listener::new(self.sr, set)))) } else { Cmd::LiveSet(Box::new(set)) };
+        if self.remote.as_mut().is_some_and(|r| r.send(c)) { self.voice.told = Some(told); }
+    }
+    /// Where in the pattern the voice was when it made a sound that was understood at `beat`: it followed what left the
+    /// loudspeaker one trip through the sound card earlier, and understanding took `ms`.
+    fn voice_beat(&self, beat: f64, ms: f64) -> f64 {
+        let s = self.doc.song();
+        let late = (f64::from(self.buffer) * 2.0 / f64::from(self.sr)).min(0.3) + ms / 1000.0;
+        (beat - late * s.bpm / 60.0).rem_euclid(s.pattern_beats(s.cur()))
+    }
+    fn voice_news(&mut self, n: News) {
+        let writing = self.recording_notes() && self.playing();
+        match n {
+            News::Take(t) => {
+                let Some(i) = self.voice.training else { return };
+                let v = &mut self.voice;
+                let s = &mut v.s.sounds[i];
+                s.takes.push(t);
+                if s.takes.len() > KEEP { s.takes.remove(0); }
+                v.flash[i] = Some(Instant::now());
+                v.count += 1;
+                if v.count >= TRAIN { let m = format!("“{}” is learned.", s.name); v.training = None; v.relearn(); let r = v.save(); self.say(m); if let Err(e) = r { self.fail(e); } }
+            }
+            News::Hit { hit, vel, beat } => {
+                let v = &mut self.voice;
+                let name = |i: Option<u8>| i.and_then(|i| v.s.sounds.get(i as usize)).map(|s| s.name.clone());
+                v.last = match hit.how { How::Tonal => "A sung note, left to the melody".into(), How::Ignored => format!("Not one of your sounds{}", name(hit.class).map(|n| format!(" (nearest: {n})")).unwrap_or_default()), _ => hit.to.iter().filter_map(|i| name(*i)).collect::<Vec<_>>().join(" + ") };
+                for i in hit.to.into_iter().flatten() {
+                    self.voice.flash[i as usize] = Some(Instant::now());
+                    if !writing { continue; }
+                    let s = self.song();
+                    let Some(c) = self.voice.s.sounds.get(i as usize).and_then(|x| pad_channel(&s, x)) else { continue };
+                    let len = (s.pattern_beats(s.cur()) * 4.0).round().max(1.0) as usize;
+                    let at = (self.voice_beat(beat, f64::from(self.voice.s.ms)) * 4.0).round() as usize % len;
+                    self.edit(|d| {
+                        let cell = d.cur_mut().data.entry(c.id.clone()).or_default();
+                        if c.kind == "sampler" && cell.notes.is_empty() { if cell.steps.len() <= at { cell.steps.resize(at + 1, Step::OFF); } cell.steps[at] = Step::Vel(f64::from(vel)); }
+                        else { cell.notes.push(Note { s: at as f64 / 4.0, d: 0.25, p: c.root, v: f64::from(vel) as _, ..Default::default() }); }
+                    });
+                }
+            }
+            News::On { pitch, vel, beat } => {
+                self.voice_note_end(Some(beat));
+                self.voice.note = Some(pitch);
+                if !writing { return; }
+                let s = self.song();
+                let Some(c) = melody_channel(&s, &self.ch) else { return };
+                let (n, k) = chord(pitch, &self.voice.scales().1, CHORDS[self.voice.s.chord.min(4)].1);
+                self.voice.held = Some((c.id.clone(), self.voice_beat(beat, 20.0), n[..k].to_vec(), vel));
+            }
+            News::Off { beat, .. } => { self.voice_note_end(Some(beat)); self.voice.note = None; }
+            News::Heard { m, note, .. } => {
+                let v = &mut self.voice;
+                v.trail.push_back(m);
+                if v.trail.len() > TRAIL { v.trail.pop_front(); }
+                (v.note, v.raw) = (note, m);
+                if let (Some(m), Some(_)) = (m, note) {
+                    v.hist[(m.round() as i32).rem_euclid(12) as usize] += 0.01;
+                    // about the last minute counts
+                    if v.hist.iter().sum::<f32>() > 40.0 { for h in &mut v.hist { *h *= 0.5; } }
+                }
+            }
+        }
+    }
+    /// Writes the melody note that was held into the pattern, on the grid chosen at the top.
+    pub fn voice_note_end(&mut self, beat: Option<f64>) {
+        let Some((ch, s, ps, v)) = self.voice.held.take() else { return };
+        let e = self.voice_beat(beat.unwrap_or_else(|| self.pos()), 10.0);
+        let song = self.song();
+        let len = song.pattern_beats(song.cur());
+        let e = if e < s { e + len } else { e };
+        let g = self.snap_beats().min(1.0);
+        let on = |x: f64| if g > 0.0 { (x / g).round() * g } else { x };
+        let (a, d) = (on(s), (on(e) - on(s)).max(if g > 0.0 { g } else { 0.06 }));
+        let a = a.rem_euclid(len);
+        self.edit(|x| { let c = x.cur_mut().data.entry(ch).or_default(); for p in ps { c.notes.push(Note { s: a, d: d.min(len - a), p, v: f64::from(v) as _, ..Default::default() }); } });
+    }
+
+    pub fn voice_ui(&mut self, ui: &mut Ui, body: Rect) {
+        let t = th();
+        let before = self.voice.options();
+        let b = body.shrink2(vec2(14.0, 10.0));
+        // the row at the top
+        let top = Rect::from_min_size(b.min, vec2(b.width(), 28.0));
+        let r = Rect::from_min_size(top.min, vec2(108.0, 28.0));
+        let on = self.voice.on;
+        let label = if on && self.mic.is_none() { if self.opening { "Starting…" } else { "No mic" } } else if on { "Listening" } else { "Listen" };
+        if btn(ui, r, "on", label, on && self.mic.is_some()).on_hover_text("Turn listening on or off").clicked() { if on && self.mic.is_none() && !self.opening { self.voice_on(false); } let x = !self.voice.on; self.voice_on(x); }
+        let loud = self.in_levels[0].max(self.in_levels[1]);
+        level(ui.painter(), Rect::from_min_size(pos2(r.right() + 10.0, r.center().y - 6.0), vec2(150.0, 12.0)), if on { loud } else { 0.0 }, true);
+        let ms = f64::from(self.buffer) * 2.0 / f64::from(self.sr) * 1000.0 + f64::from(self.voice.s.ms);
+        let d = Rect::from_min_size(pos2(r.right() + 172.0, top.top()), vec2(110.0, 28.0));
+        put_in(ui.painter(), d, Align::Min, &format!("Delay ≈ {ms:.0} ms"), ui_font(12.0), if ms > 60.0 { t.amber } else { t.muted });
+        ui.interact(d, ui.scope_id().with("delay"), Sense::hover()).on_hover_text("From your voice to the sound in your ears. A smaller buffer or ASIO in Settings makes it shorter.");
+        let rec = self.recording_notes();
+        let rr = Rect::from_min_max(pos2(top.right() - 170.0, top.top()), top.max);
+        if btn(ui, rr, "rec", if rec { "Stop recording" } else { "Record into pattern" }, rec).on_hover_text("Plays the pattern, and writes what your voice plays into it").clicked() { if rec { self.stop_recording(); } else { self.voice_on(true); self.record_notes("Perform: your voice goes into the pattern. Space stops."); } }
+        if let Some(e) = self.trouble.clone().filter(|_| on && self.mic.is_none() && !self.opening) { put_in(ui.painter(), Rect::from_min_max(pos2(d.right(), top.top()), pos2(rr.left() - 8.0, top.bottom())), Align::Min, &e, ui_font(12.0), t.amber); }
+        else { put_in(ui.painter(), Rect::from_min_max(pos2(d.right(), top.top()), pos2(rr.left() - 8.0, top.bottom())), Align::Min, &self.voice.last, bold(12.5), t.text); }
+
+        let rest = Rect::from_min_max(pos2(b.left(), top.bottom() + 10.0), b.max);
+        let left = Rect::from_min_max(rest.min, pos2(rest.left() + (rest.width() * 0.5).max(330.0), rest.bottom()));
+        self.voice_sounds(ui, left);
+        self.voice_melody(ui, Rect::from_min_max(pos2(left.right() + 10.0, rest.top()), rest.max));
+        if before != self.voice.options() && let Err(e) = self.voice.save() { self.fail(e); }
+    }
+
+    /// The mouth sounds: one row each.
+    fn voice_sounds(&mut self, ui: &mut Ui, r: Rect) {
+        let t = th();
+        sunken(ui.painter(), r, 10);
+        let r = r.shrink(12.0);
+        let mut on = self.voice.s.drums;
+        if led(ui, pos2(r.left() + 7.0, r.top() + 10.0), 5.5, "drums", on, t.pulse, "Your mouth sounds play drums").clicked() { on = !on; self.voice.s.drums = on; }
+        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Mouth sounds", bold(13.5), if on { t.text } else { t.dim });
+        // how well they are told apart
+        if let Some(x) = self.voice.model.as_ref().and_then(|m| m.test) {
+            let pair = x.worst.and_then(|(a, b)| Some((self.voice.s.sounds.get(a)?.name.clone(), self.voice.s.sounds.get(b)?.name.clone())));
+            let q = Rect::from_min_size(pos2(r.left() + 130.0, r.top()), vec2(r.width() - 130.0, 20.0));
+            put_in(ui.painter(), q, Align::Max, &format!("Told apart: {:.0}%", x.acc * 100.0), ui_font(12.0), if x.acc < 0.9 { t.amber } else { t.muted });
+            ui.interact(q, ui.scope_id().with("acc"), Sense::hover()).on_hover_text(match pair { Some((a, b)) if x.acc < 0.98 => format!("“{a}” and “{b}” are sometimes mixed up. Make them more different, or train them again."), _ => "Tested on your own takes, each one left out in turn.".into() });
+        }
+        let s = self.song();
+        let mut act: Option<(usize, u8)> = None;
+        let n = self.voice.s.sounds.len();
+        let h = ((r.height() - 110.0) / 8.0).clamp(34.0, 46.0);
+        for i in 0..n {
+            let x = &self.voice.s.sounds[i];
+            let (name, id, takes, a) = (x.name.clone(), x.id.clone(), x.takes.len(), about(x.kind));
+            let ch = pad_channel(&s, x).map(|c| (c.id.clone(), c.name.clone(), c.root));
+            let row = Rect::from_min_size(pos2(r.left(), r.top() + 26.0 + h * i as f32), vec2(r.width(), h - 5.0));
+            let color = hex(a.color);
+            let lit = self.voice.flash[i].map_or(0.0, |f| (1.0 - f.elapsed().as_secs_f32() / 0.22).max(0.0));
+            let training = self.voice.training == Some(i);
+            let pad = Rect::from_min_size(row.min, vec2(row.width() * 0.36, row.height()));
+            let resp = ui.interact(pad, ui.scope_id().with(("pad", i)), Sense::click());
+            let resp = resp.on_hover_text(format!("{}\nClick to hear it. Right-click for more.", a.hint));
+            let k = 0.14 + lit * 0.8 + if resp.hovered() { 0.08 } else { 0.0 };
+            shade(ui.painter(), pad, 7, mix(t.raise1, color, k), mix(t.raise2, color, k * 0.8));
+            ui.painter().rect_filled(Rect::from_min_size(pad.min + vec2(0.0, 5.0), vec2(3.0, pad.height() - 10.0)), 1, color);
+            let dim = if on { t.text } else { t.dim };
+            put_in(ui.painter(), Rect::from_min_max(pad.min + vec2(11.0, 2.0), pos2(pad.right() - 4.0, pad.center().y + 1.0)), Align::Min, &name, bold(12.5), if lit > 0.5 { t.ink } else { dim });
+            put_in(ui.painter(), Rect::from_min_max(pos2(pad.left() + 11.0, pad.center().y), pad.max - vec2(4.0, 2.0)), Align::Min, &if training { "make the sound…".into() } else if takes == 0 { a.hint.to_string() } else { format!("{takes} takes") }, ui_font(10.5), if lit > 0.5 { t.ink } else { t.muted });
+            if resp.contains_pointer() && ui.input(|i| i.pointer.primary_pressed()) && let Some((c, _, root)) = &ch && let Some(k) = s.channels.iter().position(|x| x.id == *c) {
+                self.voice.flash[i] = Some(Instant::now());
+                self.send(Cmd::On { ch: k as u32, pitch: *root, vel: 105.0 }); self.send(Cmd::Off { ch: k as u32, pitch: *root });
+            }
+            resp.context_menu(|ui| {
+                if ui.button("Rename…").clicked() { act = Some((i, 0)); ui.close(); }
+                if ui.add_enabled(takes > 0, Button::new("Forget my takes")).clicked() { act = Some((i, 1)); ui.close(); }
+                if ui.button("Remove").clicked() { act = Some((i, 2)); ui.close(); }
+            });
+            // training: ten dots that fill up
+            let tr = Rect::from_min_size(pos2(pad.right() + 7.0, row.top()), vec2(74.0, row.height()));
+            if training {
+                let x = ui.interact(tr, ui.scope_id().with(("tr", i)), Sense::click()).on_hover_text("Click to stop");
+                raised(ui.painter(), tr, 6, x.hovered());
+                for k in 0..TRAIN { let c = pos2(tr.left() + 13.0 + 12.0 * (k % 5) as f32, tr.center().y - 5.0 + 11.0 * (k / 5) as f32); ui.painter().circle_filled(c, 3.6, if k < self.voice.count { t.accent } else { t.sink1 }); }
+                if x.clicked() { act = Some((i, 4)); }
+            } else if btn(ui, tr, ("train", i), if takes == 0 { "Train" } else { "Train more" }, false).on_hover_text(format!("Make the sound {TRAIN} times, a moment apart, soft and loud")).clicked() { act = Some((i, 3)); }
+            let pr = Rect::from_min_max(pos2(tr.right() + 7.0, row.top()), row.max);
+            self.sound_pick(ui, pr, Some(&id), ch.as_ref().map_or("Plays nothing", |c| &c.1));
+        }
+        let y = r.top() + 26.0 + h * n as f32;
+        if n < MAX {
+            let x = ui.interact(Rect::from_min_size(pos2(r.left(), y), vec2(r.width() * 0.36, 26.0)), ui.scope_id().with("add"), Sense::click());
+            raised(ui.painter(), x.rect, 6, x.hovered());
+            put_in(ui.painter(), x.rect, Align::Center, "+ Add a sound", ui_font(12.0), t.text);
+            Popup::menu(&x).show(|ui| for a in &KINDS { if ui.button(a.name).on_hover_text(a.hint).clicked() {
+                let id = musico_core::model::uid();
+                let same = self.voice.s.sounds.iter().filter(|s| s.kind == a.kind).count();
+                self.voice.s.sounds.push(Sound { id, kind: a.kind, name: if same > 0 { format!("{} {}", a.name, same + 1) } else { a.name.into() }, takes: vec![] });
+                act = Some((n, 5)); ui.close();
+            } });
+        }
+        // how it listens
+        let f = Rect::from_min_max(pos2(r.left(), r.bottom() - 52.0), r.max);
+        if let Some(v) = labelled(ui, Rect::from_min_size(f.min - vec2(0.0, 18.0), vec2(70.0, 70.0)), "sens", f64::from(self.voice.s.sens), &Range::new(0.0, 1.0, 0.4), "Sensitivity", t.pulse) { self.voice.s.sens = v as f32; }
+        let q = Rect::from_min_size(pos2(f.left() + 84.0, f.top()), vec2((f.width() - 84.0).min(170.0), 24.0));
+        let now = SPEEDS.iter().find(|s| s.1 == self.voice.s.ms).unwrap_or(&SPEEDS[1]).0;
+        if let Some(i) = pick(ui, q, "ms", now, || SPEEDS.iter().map(|s| s.0.to_string()).collect()) { self.voice.s.ms = SPEEDS[i].1; self.voice.relearn(); }
+        let mut both = self.voice.s.both;
+        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(q.left(), q.bottom() + 5.0), f.max)));
+        if u.checkbox(&mut both, "Two at once").on_hover_text("A kick and a hat made together play both").changed() { self.voice.s.both = both; }
+
+        if let Some((i, what)) = act {
+            match what {
+                0 => { let n = self.voice.s.sounds[i].name.clone(); let id = self.voice.s.sounds[i].id.clone(); self.ask = Some(Ask::Name("Name of this sound".into(), n, Box::new(move |a, s| { if let Some(x) = a.voice.s.sounds.iter_mut().find(|x| x.id == id) { x.name = s; } if let Err(e) = a.voice.save() { a.fail(e); } }))); }
+                1 => self.voice.s.sounds[i].takes.clear(),
+                2 => { self.voice.s.sounds.remove(i); self.voice.training = None; self.voice.flash = [None; MAX]; }
+                3 => { self.voice_on(true); self.voice.training = Some(i); self.voice.count = 0; }
+                4 => self.voice.training = None,
+                _ => {}
+            }
+            if what != 0 && what != 3 { self.voice.relearn(); if let Err(e) = self.voice.save() { self.fail(e); } }
+        }
+    }
+    /// The channel a sound (or the melody) plays. Sounds and instruments can be dropped here.
+    fn sound_pick(&mut self, ui: &mut Ui, r: Rect, pad: Option<&str>, now: &str) {
+        let s = self.song();
+        let list: Vec<&Channel> = s.channels.iter().filter(|c| c.kind != "audio").collect();
+        let first = if pad.is_some() { "Plays nothing" } else { "Automatic: the selected instrument" };
+        if let Some(i) = pick(ui, r, ("to", pad), now, || std::iter::once(first.to_string()).chain(list.iter().map(|c| c.name.clone())).collect()) { self.assign(pad, if i == 0 { None } else { Some(list[i - 1].id.clone()) }); }
+        let x = ui.interact(r, ui.scope_id().with(("drop", pad)), Sense::hover());
+        if x.dnd_hover_payload::<Drag>().is_some() { ui.painter().rect_stroke(r, 6, Stroke::new(1.5, th().accent), StrokeKind::Inside); }
+        if let Some(d) = x.dnd_release_payload::<Drag>() {
+            let id = match &*d {
+                Drag::Sound(src) => { let n = sound_name(src); Some(self.edit(|d| d.add_channel(&n, NewChannel::Sampler(src)))) }
+                Drag::Inst(k, p) => { self.add_inst(k, p); self.wins.open(&self.ctx.clone(), Win::Voice); Some(self.ch.clone()) }
+                _ => None,
+            };
+            if id.is_some() { self.assign(pad, id); }
+        }
+    }
+
+    /// Singing: the ring of notes, the voice over it, and how it is followed.
+    fn voice_melody(&mut self, ui: &mut Ui, r: Rect) {
+        let t = th();
+        sunken(ui.painter(), r, 10);
+        let r = r.shrink(12.0);
+        let mut on = self.voice.s.pitch;
+        if led(ui, pos2(r.left() + 7.0, r.top() + 10.0), 5.5, "pitch", on, t.accent, "Your singing, humming and whistling play notes").clicked() { on = !on; self.voice.s.pitch = on; }
+        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Singing", bold(13.5), if on { t.text } else { t.dim });
+        let s = self.song();
+        let own = choice(&s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id));
+        let now = match (own, melody_channel(&s, &self.ch)) { (Some(c), _) => c.name.clone(), (_, Some(c)) => format!("{} (automatic)", c.name), _ => "Pick an instrument".into() };
+        self.sound_pick(ui, Rect::from_min_max(pos2(r.left() + 92.0, r.top() - 2.0), pos2(r.right(), r.top() + 23.0)), None, &now);
+
+        let foot = 142.0;
+        let area = Rect::from_min_max(pos2(r.left(), r.top() + 30.0), pos2(r.right(), r.bottom() - foot));
+        let (c, rad) = (area.center(), (area.height().min(area.width()) / 2.0 - 4.0).max(40.0));
+        let (a, _) = self.voice.scales();
+        let resp = ui.interact(Rect::from_center_size(c, Vec2::splat(rad * 2.0)), ui.scope_id().with("ring"), Sense::click()).on_hover_text("Click a note to leave it out, or to bring it back");
+        let sung = self.voice.note.map(|n| n.rem_euclid(12) as usize);
+        let p = ui.painter();
+        for i in 0..12 {
+            let mid = (i as f32 / 12.0 - 0.25) * std::f32::consts::TAU;
+            let half = std::f32::consts::TAU / 24.0 - 0.025;
+            let pt = |ang: f32, k: f32| c + vec2(ang.cos(), ang.sin()) * rad * k;
+            let mut v: Vec<Pos2> = vec![];
+            for k in 0..=6 { v.push(pt(mid - half + half * 2.0 * k as f32 / 6.0, 1.0)); }
+            for k in (0..=6).rev() { v.push(pt(mid - half + half * 2.0 * k as f32 / 6.0, 0.7)); }
+            let lit = sung == Some(i);
+            let fill = if lit { t.accent } else if a[i] { mix(t.raise1, t.accent, 0.12) } else { t.sink1 };
+            // two halves, so that the shape stays convex
+            for k in 0..6 { p.add(Shape::convex_polygon(vec![v[k], v[k + 1], v[12 - k], v[13 - k]], fill, Stroke::new(0.7, fill))); }
+            put(p, pt(mid, 0.85), Align2::CENTER_CENTER, NOTES[i], bold((rad * 0.105).clamp(10.0, 15.0)), if lit { t.ink } else if a[i] { t.text } else { t.dim });
+        }
+        // where the voice is exactly
+        if let Some(m) = self.voice.raw {
+            let ang = (m / 12.0 - 0.25).rem_euclid(1.0) * std::f32::consts::TAU;
+            let d = vec2(ang.cos(), ang.sin());
+            p.line_segment([c + d * rad * 0.52, c + d * rad * 0.68], Stroke::new(3.0, t.pulse));
+        }
+        put(p, c - vec2(0.0, rad * 0.12), Align2::CENTER_CENTER, &self.voice.note.map_or("—".into(), |n| format!("{}{}", NOTES[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)), bold((rad * 0.3).clamp(18.0, 44.0)), if self.voice.note.is_some() { t.accent } else { t.dim });
+        // the last seconds of the voice, as a line
+        let g = Rect::from_center_size(c + vec2(0.0, rad * 0.26), vec2(rad * 0.86, rad * 0.32));
+        let seen: Vec<f32> = self.voice.trail.iter().filter_map(|x| *x).collect();
+        if let (Some(lo), Some(hi)) = (seen.iter().copied().reduce(f32::min), seen.iter().copied().reduce(f32::max)) {
+            let (mid, span) = ((lo + hi) / 2.0, (hi - lo).max(5.0));
+            let mut run: Vec<Pos2> = vec![];
+            for (i, m) in self.voice.trail.iter().rev().enumerate() {
+                match m { Some(m) => run.push(pos2(g.right() - g.width() * i as f32 / TRAIL as f32, g.center().y - (m - mid) / span * g.height()).max(g.min)), None => if run.len() > 1 { p.line(std::mem::take(&mut run), Stroke::new(1.6, t.pulse)); } else { run.clear(); } }
+            }
+            if run.len() > 1 { p.line(run, Stroke::new(1.6, t.pulse)); }
+        }
+        if resp.clicked() && let Some(q) = resp.interact_pointer_pos() {
+            let d = q - c;
+            if (0.62..1.05).contains(&(d.length() / rad)) { let i = ((d.angle() / std::f32::consts::TAU + 0.25) * 12.0).round().rem_euclid(12.0) as usize; if a[i] || self.voice.s.off[i] { self.voice.s.off[i] ^= true; } }
+        }
+
+        // key, scale, chords
+        let y = r.bottom() - foot + 8.0;
+        let w = (r.width() - 12.0) / 3.0;
+        let cell = |i: usize| Rect::from_min_size(pos2(r.left() + (w + 6.0) * i as f32, y + 15.0), vec2(w, 25.0));
+        for (i, n) in ["Key", "Scale", "Plays"].into_iter().enumerate() { put(ui.painter(), pos2(cell(i).left() + 2.0, y + 5.0), Align2::LEFT_CENTER, n, ui_font(11.0), t.muted); }
+        let auto = match self.voice.heard_key() { Some((k, m)) => format!("Auto: {}{}", NOTES[k], if m { "m" } else { "" }), None => "Auto".into() };
+        if let Some(i) = pick(ui, cell(0), "key", &self.voice.s.root.map_or(auto.clone(), |k| NOTES[k % 12].into()), || std::iter::once(auto.clone()).chain(NOTES.iter().map(|n| n.to_string())).collect()) { self.voice.s.root = i.checked_sub(1); self.voice.hist = [0.0; 12]; }
+        let sc = SCALES.iter().find(|x| x.0 == self.voice.s.scale).unwrap_or(&SCALES[0]);
+        if let Some(i) = pick(ui, cell(1), "scale", sc.1, || SCALES.iter().map(|x| x.1.to_string()).collect()) { self.voice.s.scale = SCALES[i].0.into(); self.voice.s.off = [false; 12]; }
+        if let Some(i) = pick(ui, cell(2), "chord", CHORDS[self.voice.s.chord.min(4)].0, || CHORDS.iter().map(|x| x.0.to_string()).collect()) { self.voice.s.chord = i; }
+        let y = y + 50.0;
+        let k = |i: usize| Rect::from_min_size(pos2(r.left() + 78.0 * i as f32, y), vec2(74.0, 74.0));
+        if let Some(v) = labelled(ui, k(0), "gate", f64::from(self.voice.s.gate), &Range::new(0.0, 1.0, 0.5), "Soft voice", t.accent) { self.voice.s.gate = v as f32; }
+        if let Some(v) = labelled(ui, k(1), "steady", f64::from(self.voice.s.steady), &Range::new(0.0, 1.0, 0.5), "Steadiness", t.accent) { self.voice.s.steady = v as f32; }
+        let mut o = Range::new(-3.0, 3.0, 0.0).both();
+        o.step = Some(1.0);
+        if let Some(v) = labelled(ui, k(2), "oct", f64::from(self.voice.s.octave), &o, "Octave", t.accent) { self.voice.s.octave = v as i32; }
+    }
+}

@@ -1603,6 +1603,7 @@ dependencies = [
  "musico-core",
  "rfd",
  "rtrb 0.4.1",
+ "serde",
  "serde_json",
  "svgtypes",
  "tiny-skia",

@@ -66,6 +66,7 @@ impl App {
         if icon_btn(ui, next(32.0), "typ", "keyboard", self.typing, "Play notes with the computer's keys (Ctrl+T)").clicked() { self.set_typing(!self.typing); }
         let mic_hint = match &self.mic { Some(m) => format!("Recorder. The microphone is on: {m}"), None => "Recorder. The microphone is off".into() };
         if icon_btn(ui, next(32.0), "mic", "mic", self.wins.is_open(&Win::Recorder), &mic_hint).clicked() { if self.wins.is_open(&Win::Recorder) { self.wins.close(&Win::Recorder); } else { self.open_recorder(); } }
+        if icon_btn(ui, next(32.0), "voice", "waves", self.wins.is_open(&Win::Voice), "Voice Live: play drums and melodies with your voice (Shift+F3)").clicked() { if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); } }
         let o = next(74.0);
         raised(ui.painter(), o, 6, false);
         for (s, by, r) in [("−", -1, Rect::from_min_size(o.min, vec2(22.0, 26.0))), ("+", 1, Rect::from_min_size(o.right_top() - vec2(22.0, 0.0), vec2(22.0, 26.0)))] {
@@ -227,6 +228,7 @@ impl App {
         });
         menu(ui, "VIEW", &mut |ui| {
             for (n, k, w) in [("Playlist", "F5", Win::Playlist), ("Channel rack", "F6", Win::Rack), ("Piano roll", "F7", Win::Piano), ("Mixer", "F9", Win::Mixer), ("Drum pad", "F3", Win::Pads)] { if it(ui, n, k) { self.wins.open(&ctx, w); } }
+            if it(ui, "Voice Live", "Shift+F3") { self.open_voice(); }
             if it(ui, "Browser", "F8") { self.browser.open ^= true; }
             ui.separator();
             if it(ui, "Arrange the windows", "") { self.arrange = true; }

@@ -25,7 +25,7 @@ impl Dirs {
     pub fn roots(&self, song: &Path) -> Roots { Roots { song: song.to_path_buf(), data: vec![self.own.clone(), self.old.clone()] } }
 }
 
-fn write_safely(path: &Path, data: &[u8]) -> Result<(), String> {
+pub fn write_safely(path: &Path, data: &[u8]) -> Result<(), String> {
     let tmp = path.with_extension("tmp");
     let go = || { let mut f = fs::File::create(&tmp)?; f.write_all(data)?; f.sync_all()?; drop(f); fs::rename(&tmp, path) };
     go().map_err(|e: std::io::Error| format!("{}: {e}", path.display()))

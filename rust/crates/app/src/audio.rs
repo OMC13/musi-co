@@ -261,7 +261,13 @@ impl Feed {
 
 /// No sound device: time still passes, so songs play on the screen and can be edited and exported.
 fn silent() -> (Running, Opened) {
-    let (mut e, remote) = empty_engine(48000.0);
+    let (mut e, mut remote) = empty_engine(48000.0);
+    // for trying things without a sound card: a WAV file, over and over, as the microphone
+    let wav: Vec<f32> = std::env::var_os("MUSICO_MIC").and_then(|p| musico_core::sample::decode(std::path::Path::new(&p)).ok()).map(|s| s.l.to_vec()).unwrap_or_default();
+    let mic = (!wav.is_empty()).then(|| "A sound file".to_string());
+    let mut to = remote.mic.take();
+    let inputs: Arc<[AtomicU32; 2]> = Default::default();
+    let seen = inputs.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let s = stop.clone();
     std::thread::spawn(move || {
@@ -269,11 +275,14 @@ fn silent() -> (Running, Opened) {
         while !s.load(Ordering::Relaxed) {
             let due = (t0.elapsed().as_secs_f64() * 48000.0) as u64;
             if due > done + 24000 { done = due; }
-            while done < due { e.fill(&mut buf, 2); done += 480; }
+            while done < due {
+                if !wav.is_empty() && let Some(m) = &mut to { for i in 0..480 { let v = wav[(done as usize + i) % wav.len()]; let _ = m.push([v; 2]); seen[0].fetch_max(v.abs().to_bits(), Ordering::Relaxed); } }
+                e.fill(&mut buf, 2); done += 480;
+            }
             std::thread::sleep(Duration::from_millis(5));
         }
     });
-    (Running { streams: vec![], silent: Some(stop) }, Opened { remote, sr: 48000.0, device: "No sound device".into(), buffer: 480, mic: None, trouble: Some("No sound device was found: you can work, but you will hear nothing.".into()), silent: true, inputs: Default::default() })
+    (Running { streams: vec![], silent: Some(stop) }, Opened { remote, sr: 48000.0, device: "No sound device".into(), buffer: 480, mic, trouble: Some("No sound device was found: you can work, but you will hear nothing.".into()), silent: true, inputs })
 }
 
 enum RecMsg { Start { path: PathBuf, sr: u32, stereo: bool }, Stop }

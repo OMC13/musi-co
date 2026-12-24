@@ -1,6 +1,7 @@
 //! The audio engine: plays the plan, one small block at a time. Runs inside the driver's own callback, so what you play
 //! or sing passes straight through. It never allocates, locks or waits.
 use crate::fx::Ctx;
+use crate::live::{Do, Listener, News, Setup};
 use crate::plan::{Plan, Planner};
 use crate::sample::{Bank, Sample};
 use crate::plug::{Plug, PlugVoice, When};
@@ -46,6 +47,8 @@ pub enum Cmd {
     /// Send the microphone to this mixer track, to hear it (none: not heard).
     Monitor(Option<usize>), InputGain(f32),
     Record(bool),
+    /// Voice Live: a listener to start with, or none to stop; then its settings as they change.
+    Live(Option<Box<Listener>>), LiveSet(Box<Setup>),
 }
 
 pub struct ChanRt { pub voices: Option<Voices>, pub plug: Option<PlugVoice>, gain: f32, pan: f32 }
@@ -53,15 +56,18 @@ impl ChanRt { pub fn new(p: Option<&Patch>, plug: Option<Box<dyn Plug>>, sr: f32
 
 struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], l: [f32; BLOCK], r: [f32; BLOCK], gain: f32, pan: f32, idle: u32 }
 
+/// What the audio thread is done with. The window throws it away, because that can take time.
+pub enum Old { Plan(#[allow(dead_code)] Box<Plan>), Live(#[allow(dead_code)] Box<Listener>), Set(#[allow(dead_code)] Box<Setup>) }
+
 /// The window's end of the wire.
-pub struct Remote { pub tx: Producer<Cmd>, trash: Consumer<Box<Plan>>, pub shared: Arc<Shared>, pub rec: Option<Consumer<f32>>, pub mic: Option<Producer<[f32; 2]>> }
+pub struct Remote { pub tx: Producer<Cmd>, trash: Consumer<Old>, pub live: Consumer<News>, pub shared: Arc<Shared>, pub rec: Option<Consumer<f32>>, pub mic: Option<Producer<[f32; 2]>> }
 impl Remote {
     /// False when the engine is not listening (no device runs).
     pub fn send(&mut self, c: Cmd) -> bool { while self.trash.pop().is_ok() {} self.tx.push(c).is_ok() }
 }
 
 pub struct Engine {
-    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, trash: Producer<Box<Plan>>, shared: Arc<Shared>,
+    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, news: Producer<News>, shared: Arc<Shared>,
     bus: Vec<Bus>, playing: bool, pos: f64, len: f64, once: bool, fresh: bool,
     preview: Option<(Arc<Sample>, f64, f32)>, old_preview: Option<Arc<Sample>>,
     metro: bool, click: (f32, f32, f32), // phase, step, level
@@ -101,12 +107,13 @@ impl Engine {
         let (tx, rx) = RingBuffer::new(1024);
         let (tt, tr) = RingBuffer::new(1100);
         let (mp, mc) = RingBuffer::new((sr * 0.5) as usize);
+        let (np, nc) = RingBuffer::new(2048);
         let (rp, rc) = RingBuffer::new((sr * 20.0) as usize);
         let shared = Arc::new(Shared::new());
         let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
-        let e = Engine { sr, plan: Box::new(plan), rx, trash: tt, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
+        let e = Engine { sr, plan: Box::new(plan), rx, trash: tt, live: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
             mic: mc, rec: rp, recording: false, monitor: None, in_gain: 1.0, carry: BLOCK, outl: [0.0; BLOCK], outr: [0.0; BLOCK] };
-        (e, Remote { tx, trash: tr, shared, rec: Some(rc), mic: Some(mp) })
+        (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp) })
     }
 
     fn swap(&mut self, mut new: Box<Plan>) {
@@ -122,7 +129,7 @@ impl Engine {
             }
         }
         let was = std::mem::replace(&mut self.plan, new);
-        let _ = self.trash.push(was); // thrown away by the window
+        let _ = self.trash.push(Old::Plan(was)); // thrown away by the window
         if self.playing { self.set_len(self.pos); if !self.recording && self.pos >= self.len { self.pos %= self.len; } }
     }
     /// How far to play before starting over. Song mode plays on past its end to the next bar.
@@ -131,6 +138,14 @@ impl Engine {
         self.len = if !p.song_mode { p.loop_len } else if p.empty { 512.0 * p.sig } else if from < p.loop_len { p.loop_len } else { ((from + 1e-6) / p.sig).ceil() * p.sig + p.sig };
     }
     fn quiet(&mut self) { for c in &mut self.plan.chans { if let Some(p) = c.rt.as_mut().and_then(|r| r.plug.as_mut()) { p.all_off(); } if let Some(v) = c.rt.as_mut().and_then(|r| r.voices.as_mut()) { v.all_off(); } } }
+
+    /// Lets go of the notes a voice holds, on the channel they began on.
+    fn release(&mut self) {
+        let Some(l) = &self.live else { return };
+        let Some(rt) = self.plan.chans.iter_mut().find(|c| Some(c.key) == l.set.melody).map(|c| (&c.patch, c.rt.as_mut())) else { return };
+        let (patch, Some(rt)) = rt else { return };
+        for p in l.sounding() { if let (Some(a), Some(v)) = (patch, &mut rt.voices) { v.note_off(a, *p); } if let Some(v) = &mut rt.plug { v.note_off(*p); } }
+    }
 
     fn commands(&mut self) {
         while let Ok(c) = self.rx.pop() {
@@ -152,6 +167,8 @@ impl Engine {
                 Cmd::Metronome(on) => self.metro = on,
                 Cmd::Monitor(m) => self.monitor = m,
                 Cmd::InputGain(g) => self.in_gain = g,
+                Cmd::Live(l) => { self.release(); if let Some(o) = std::mem::replace(&mut self.live, l) { let _ = self.trash.push(Old::Live(o)); } }
+                Cmd::LiveSet(s) => { if self.live.as_ref().is_some_and(|l| l.set.melody != s.melody) { self.release(); } let o = match &mut self.live { Some(l) => l.change(s), None => s }; let _ = self.trash.push(Old::Set(o)); }
                 Cmd::Record(on) => { self.recording = on; if on { self.shared.rec_at.store(self.pos.to_bits(), Relaxed); } self.shared.recording.store(on, Relaxed); }
             }
         }
@@ -188,6 +205,26 @@ impl Engine {
             Shared::up(&self.shared.input[0], ml.iter().fold(0.0, |m, x| m.max(x.abs())));
             Shared::up(&self.shared.input[1], mr.iter().fold(0.0, |m, x| m.max(x.abs())));
             if let Some(b) = self.monitor.filter(|m| *m < n_ins).map(|m| &mut self.bus[m]) { for i in 0..N { b.inl[i] += ml[i]; b.inr[i] += mr[i]; } }
+        }
+        if let Some(l) = self.live.as_mut().filter(|_| have > 0) {
+            let mut x = [0f32; N];
+            for i in 0..N { x[i] = (ml[i] + mr[i]) * 0.5; }
+            let (mut todo, mut n) = ([(0u32, Do::Off(0)); 48], 0);
+            let news = &mut self.news;
+            l.hear(&x, self.pos, &mut |at, d| if n < 48 { todo[n] = (at as u32, d); n += 1; }, &mut |e| { let _ = news.push(e); });
+            for &(at, d) in &todo[..n] {
+                let to = match d { Do::Pad(k, _) => l.set.pads[k as usize], _ => l.set.melody.map(|m| (m, 0)) };
+                let Some((c, root)) = to.and_then(|(key, root)| Some((self.plan.chans.iter_mut().find(|c| c.key == key)?, root))) else { continue };
+                let Some(rt) = c.rt.as_mut() else { continue };
+                let (pitch, vel, dur) = match d { Do::Pad(_, v) => (root, v, Some((sr * 0.25) as u32)), Do::On(p, v) => (p, v, None), Do::Off(p) => (p, 0.0, None) };
+                match (d, &c.patch, &mut rt.voices, &mut rt.plug) {
+                    (Do::Off(_), Some(p), Some(v), _) => v.note_off(p, pitch),
+                    (Do::Off(_), _, _, Some(v)) => v.note_off(pitch),
+                    (_, Some(p), Some(v), _) => v.note_on(p, pitch, vel, at, dur),
+                    (_, _, _, Some(v)) => v.note_on(pitch, vel, at, dur),
+                    _ => {}
+                }
+            }
         }
         if self.recording { for i in 0..N { let _ = self.rec.push(ml[i]); let _ = self.rec.push(mr[i]); } }
 

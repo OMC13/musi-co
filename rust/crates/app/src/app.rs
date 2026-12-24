@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, quitting: bool,
 }
 
@@ -82,7 +82,7 @@ impl App {
         let vst = { let c = ctx.clone(); crate::vst::Host::new(dirs.own.join("plugins.json"), folders(&set), move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![],
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.opened();
         a
@@ -115,6 +115,7 @@ impl App {
         self.ins = 1; self.roll.sel.clear(); self.list.sel.clear(); self.peaks.clear();
         self.wins.close_devices();
         self.synced = (0, 0);
+        self.voice_note_end(None);
         self.recording = false;
         self.send(Cmd::Stop); self.send(Cmd::Seek(0.0)); self.send(Cmd::Record(false));
         if self.doc.recovery { self.ask = Some(Ask::Recover); }
@@ -175,6 +176,7 @@ impl App {
         if !self.playing() { let p = self.start_at(); self.send(Cmd::Seek(p)); }
     }
     pub fn stop_recording(&mut self) {
+        self.voice_note_end(None);
         self.recording = false;
         self.send(Cmd::Stop);
         self.send(Cmd::Record(false));
@@ -194,11 +196,12 @@ impl App {
         self.send(Cmd::Record(true));
         self.send(Cmd::Play(p));
     }
-    pub fn record_notes(&mut self) {
+    pub fn recording_notes(&self) -> bool { self.recording && !self.rec_mic }
+    pub fn record_notes(&mut self, how: &str) {
         (self.recording, self.rec_mic) = (true, false);
         if self.doc.song().song_mode() { self.set_mode(false); self.sync(); }
         self.play();
-        self.say("Play the keys: every note goes into the pattern. Space stops.");
+        self.say(how);
     }
     fn recorded(&mut self, path: &Path, secs: f64, peak: f32) {
         if secs < 0.05 { return; }
@@ -277,7 +280,7 @@ impl App {
             }
             match k {
                 Key::Space if !repeat => self.toggle_play(),
-                Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 => self.rename_pattern(), Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
+                Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
                 Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 => self.browser.open ^= true, Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
                 Key::Delete | Key::Backspace => self.delete(), Key::Escape => { self.roll.sel.clear(); self.list.sel.clear(); }
                 Key::ArrowUp | Key::ArrowDown => { let up = if k == Key::ArrowUp { 1 } else { -1 }; if m.alt { self.octave = (self.octave + up).clamp(0, 8); } else { self.nudge(0.0, up * if m.shift { 12 } else { 1 }); } }
@@ -439,6 +442,7 @@ impl App {
                     self.remote = Some(o.remote);
                     self.planner = Planner::new(self.sr);
                     self.synced = (0, 0);
+                    self.voice.lost();
                     self.sync();
                     let m = self.metro;
                     self.send(Cmd::Metronome(m));
@@ -509,7 +513,7 @@ impl App {
                 (Ask::Recover, 0) => if let Err(e) = self.doc.recover() { self.fail(e); },
                 (Ask::Recover, _) => self.doc.discard(),
                 (Ask::Record, 0) => self.open_recorder(),
-                (Ask::Record, 2) => self.record_notes(),
+                (Ask::Record, 2) => self.record_notes("Play the keys: every note goes into the pattern. Space stops."),
                 (Ask::Sure(_, _, f), 0) => f(self),
                 _ => {}
             }
@@ -601,6 +605,7 @@ impl eframe::App for App {
 
         if self.doc.in_gesture() && !ctx.input(|i| i.pointer.any_down()) { self.doc.end(); }
         self.sync();
+        self.voice_frame();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); } }
         if self.shot.is_some() && let Some(s) = frame.info().cpu_usage { self.cost.push(s * 1000.0); }
         self.shoot();
