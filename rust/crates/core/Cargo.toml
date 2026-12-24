@@ -1,0 +1,17 @@
+[package]
+name = "musico-core"
+description = "Everything in Musi-Co that has no window: songs, instruments, effects, mixer, sequencer, packs, export"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+realfft = "3"
+rtrb = "0.4"
+getrandom = "0.3"
+hound = "3.5"
+symphonia = { version = "0.6", default-features = false, features = ["wav", "aiff", "flac", "ogg", "vorbis", "mp3", "pcm", "isomp4", "aac", "adpcm"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
