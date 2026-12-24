@@ -40,7 +40,7 @@ jobs:
       - name: ASIO SDK
         run: |
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/asio.zip" https://www.steinberg.net/asiosdk
-          unzip -q "$RUNNER_TEMP/asio.zip" -d "$RUNNER_TEMP/asio"
+          7z x -bd -o"$RUNNER_TEMP/asio" "$RUNNER_TEMP/asio.zip" > /dev/null
           sdk=$(cygpath -m "$(dirname "$(dirname "$(find "$RUNNER_TEMP/asio" -name asiodrivers.h | head -1)")")")
           ls "$sdk" "$sdk/host/pc"
           { echo "CPAL_ASIO_DIR=$sdk"; echo "CXXFLAGS=-I$sdk"; echo "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk"; } >> "$GITHUB_ENV"
