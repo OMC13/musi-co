@@ -21,6 +21,8 @@ pub trait Plugs: Send + Sync {
     /// Changes whenever the plugin has to be fetched again. 0: not there (yet).
     fn rev(&self, id: &str) -> u64;
     fn open(&self, id: &str) -> Option<Box<dyn Plug>>;
+    /// How many samples its sound comes late, by its own account.
+    fn late(&self, _id: &str) -> usize { 0 }
 }
 
 /// An instrument from outside, with what the engine must remember for it: which notes sound, and until when.

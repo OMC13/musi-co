@@ -17,13 +17,35 @@ pub fn key(id: &str) -> u64 { let mut h = DefaultHasher::new(); id.hash(&mut h);
 pub struct Event { pub beat: f64, pub ch: u32, pub pitch: i32, pub vel: f32, pub dur: f64 }
 pub struct Region { pub ch: u32, pub start: f64, pub len: f64, pub off: f64, pub smp: Arc<Sample> }
 
-pub struct ChanPlan { pub key: u64, pub patch: Option<Patch>, pub gain: f32, pub pan: f32, pub insert: usize, pub audio_mono: bool, pub rt: Option<Box<ChanRt>> }
-pub struct FxPlan { pub key: u64, pub on: bool, pub mix: f32, pub params: Params, pub side: Option<usize>, pub proc: Option<Box<dyn Proc>> }
-pub struct InsPlan { pub fx: Vec<FxPlan>, pub gain: f32, pub pan: f32, pub audible: bool, pub route: usize }
+/// Holds sound back, so that what a slow plugin works on and everything else arrive together.
+#[derive(Default)]
+pub struct Delay { buf: Vec<[f32; 2]>, at: usize }
+impl Delay {
+    fn new(n: usize) -> Delay { Delay { buf: vec![[0.0; 2]; n], at: 0 } }
+    pub fn on(&self) -> bool { !self.buf.is_empty() }
+    pub fn run(&mut self, l: &mut [f32], r: &mut [f32]) {
+        if self.buf.is_empty() { return; }
+        for (x, y) in l.iter_mut().zip(r) {
+            let b = std::mem::replace(&mut self.buf[self.at], [*x, *y]);
+            (*x, *y) = (b[0], b[1]);
+            self.at = (self.at + 1) % self.buf.len();
+        }
+    }
+    /// Goes on with what an earlier one still holds.
+    pub fn follow(&mut self, old: &mut Delay) { if self.buf.len() == old.buf.len() { std::mem::swap(self, old); } }
+}
+
+pub struct ChanPlan { pub key: u64, pub patch: Option<Patch>, pub gain: f32, pub pan: f32, pub insert: usize, pub audio_mono: bool, pub late: Delay, pub rt: Option<Box<ChanRt>> }
+pub struct FxPlan { pub key: u64, pub on: bool, pub mix: f32, pub params: Params, pub side: Option<usize>, pub late: usize, pub dry: Delay, pub proc: Option<Box<dyn Proc>> }
+pub struct InsPlan { pub fx: Vec<FxPlan>, pub gain: f32, pub pan: f32, pub audible: bool, pub route: usize,
+    /// For the audio clips that begin here, and for what goes on to the next track.
+    pub clips: Delay, pub late: Delay }
 
 pub struct Plan {
     pub bpm: f64, pub sig: f64, pub song_mode: bool, pub loop_len: f64, pub empty: bool,
     pub chans: Vec<ChanPlan>, pub ins: Vec<InsPlan>, pub order: Vec<usize>, pub events: Vec<Event>, pub regions: Vec<Region>,
+    /// How many samples the whole mix comes late.
+    pub late: usize,
 }
 
 /// Makes plans, and remembers what the audio thread already has so only new things are built.
@@ -39,7 +61,8 @@ impl Planner {
     fn build(&mut self, d: &Song, get: &dyn Fn(&str) -> Option<Arc<Sample>>) -> Plan {
         let bpm = d.bpm as f32;
         let (mut kc, mut kf) = (HashMap::new(), HashMap::new());
-        let chans: Vec<ChanPlan> = d.channels.iter().map(|c| {
+        let slow = |id: &str| self.plugs.as_ref().map_or(0, |p| p.late(id)).min(self.sr as usize);
+        let mut chans: Vec<ChanPlan> = d.channels.iter().map(|c| {
             let k = key(&c.id);
             let kind = match c.kind.as_str() { "sampler" => Some(Kind::Sampler), "synth" => c.synth.as_deref().and_then(Kind::named), _ => None };
             let patch = kind.map(|kd| {
@@ -53,18 +76,18 @@ impl Planner {
             let rt = (self.chans.get(&k) != Some(&sig)).then(|| Box::new(ChanRt::new(patch.as_ref(), from.and_then(|p| p.open(&c.id)), self.sr)));
             kc.insert(k, sig);
             let audio = if c.kind == "audio" { c.file.as_deref().and_then(get) } else { None };
-            ChanPlan { key: k, patch, gain: if c.mute { 0.0 } else { c.vol }, pan: c.pan, insert: c.insert.unwrap_or(0).min(d.mixer.len() - 1), audio_mono: audio.is_some_and(|s| s.r.is_none()), rt }
+            ChanPlan { key: k, patch, gain: if c.mute { 0.0 } else { c.vol }, pan: c.pan, insert: c.insert.unwrap_or(0).min(d.mixer.len() - 1), audio_mono: audio.is_some_and(|s| s.r.is_none()), late: Delay::default(), rt }
         }).collect();
 
         let solo = d.mixer.iter().skip(1).any(|m| m.solo);
         let n = d.mixer.len();
-        let ins: Vec<InsPlan> = d.mixer.iter().enumerate().map(|(i, m)| InsPlan {
+        let mut ins: Vec<InsPlan> = d.mixer.iter().enumerate().map(|(i, m)| InsPlan {
             fx: m.fx.iter().filter_map(|f| {
                 if f.kind == "vst" {
                     let (k, sig) = (key(&f.id), format!("vst {}", self.plugs.as_ref().map_or(0, |p| p.rev(&f.id))));
                     let proc = (self.fx.get(&k) != Some(&sig)).then(|| Box::new(PlugFx(self.plugs.as_ref().and_then(|p| p.open(&f.id)))) as Box<dyn Proc>);
                     kf.insert(k, sig);
-                    return Some(FxPlan { key: k, on: f.enabled, mix: f.mix.clamp(0.0, 1.0), params: Params::default(), side: None, proc });
+                    return Some(FxPlan { key: k, on: f.enabled, mix: f.mix.clamp(0.0, 1.0), params: Params::default(), side: None, late: if f.enabled { slow(&f.id) } else { 0 }, dry: Delay::default(), proc });
                 }
                 let u = effect(&f.kind)?;
                 let params = resolve(u, None, &f.params);
@@ -73,18 +96,43 @@ impl Planner {
                 let proc = if self.fx.get(&k) != Some(&sig) { Some(fx::make(&f.kind, &params, self.sr, bpm)?) } else { None };
                 kf.insert(k, sig);
                 let side = (f.kind == "ducker").then(|| num(&params, "source") as usize).filter(|s| *s < n && *s != i);
-                Some(FxPlan { key: k, on: f.enabled, mix: f.mix.clamp(0.0, 1.0), params, side, proc })
+                Some(FxPlan { key: k, on: f.enabled, mix: f.mix.clamp(0.0, 1.0), params, side, late: 0, dry: Delay::default(), proc })
             }).collect(),
-            gain: 10f32.powf(m.vol_db / 20.0), pan: m.pan, audible: !m.mute && (i == 0 || !solo || m.solo), route: m.route.unwrap_or(0).min(n - 1),
+            gain: 10f32.powf(m.vol_db / 20.0), pan: m.pan, audible: !m.mute && (i == 0 || !solo || m.solo), route: m.route.filter(|r| *r != i).unwrap_or(0).min(n - 1), clips: Delay::default(), late: Delay::default(),
         }).collect();
         (self.chans, self.fx) = (kc, kf);
         // notes may still sound with a wave from an earlier plan: keep the last ones, so the audio thread never frees one
         self.waves.extend(chans.iter().filter_map(|c| c.patch.as_ref()).flat_map(|p| p.layers.iter().map(|l| &l.patch).chain([p])).filter_map(|p| p.wave.clone()));
         while self.waves.len() > 512 { self.waves.pop_front(); }
 
+        let order = order(&ins);
+        let slow: Vec<usize> = d.channels.iter().map(|c| if c.kind == "vst" { slow(&c.id) } else { 0 }).collect();
+        let late = line_up(&mut chans, &slow, &mut ins, &order);
         let loop_len = if d.song_mode() { d.song_beats() } else { d.pattern_beats(d.cur()) };
-        Plan { bpm: d.bpm, sig: d.sig, song_mode: d.song_mode(), loop_len, empty: d.playlist.clips.is_empty(), order: order(&ins), chans, ins, events: events(d), regions: regions(d, get) }
+        Plan { bpm: d.bpm, sig: d.sig, song_mode: d.song_mode(), loop_len, empty: d.playlist.clips.is_empty(), order, late, chans, ins, events: events(d), regions: regions(d, get) }
     }
+}
+
+/// Everything that meets on a track waits for the slowest. Tells how late the whole mix is. The ducker's other track is
+/// not waited for.
+fn line_up(chans: &mut [ChanPlan], slow: &[usize], ins: &mut [InsPlan], order: &[usize]) -> usize {
+    let mut comes = vec![0usize; ins.len()];
+    let mut goes = vec![0usize; ins.len()];
+    for (c, s) in chans.iter().zip(slow) { comes[c.insert] = comes[c.insert].max(*s); }
+    for &i in order {
+        goes[i] = comes[i] + ins[i].fx.iter().map(|f| f.late).sum::<usize>();
+        if i != 0 { let to = ins[i].route; comes[to] = comes[to].max(goes[i]); }
+    }
+    for (c, s) in chans.iter_mut().zip(slow) { c.late = Delay::new(comes[c.insert] - s); }
+    for i in 0..ins.len() {
+        let to = ins[i].route;
+        let m = &mut ins[i];
+        m.clips = Delay::new(comes[i]);
+        // tracks that feed each other in a circle can't all be on time
+        if i != 0 { m.late = Delay::new(comes[to].saturating_sub(goes[i])); }
+        for f in &mut m.fx { f.dry = Delay::new(f.late); }
+    }
+    goes[0]
 }
 
 /// Tracks in the order they must be mixed: a track after everything that feeds it, the master last.

@@ -227,3 +227,37 @@ fn a_busy_song_renders_much_faster_than_it_plays() {
     println!("{:.1}x faster than real time", plays / took);
     assert!(took < plays * 0.7);
 }
+
+/// A plugin that only gives back its input, later.
+struct Slow { past: std::collections::VecDeque<[f32; 2]>, out: Vec<[f32; 2]> }
+impl musico_core::plug::Plug for Slow {
+    fn begin(&mut self, _: &[musico_core::plug::Note], x: Option<(&[f32], &[f32])>, _: &musico_core::plug::When) {
+        let (l, r) = x.unwrap();
+        for i in 0..l.len() { self.past.push_back([l[i], r[i]]); self.out.push(self.past.pop_front().unwrap()); }
+    }
+    fn end(&mut self, l: &mut [f32], r: &mut [f32]) -> bool { for (i, x) in self.out.drain(..).enumerate() { (l[i], r[i]) = (x[0], x[1]); } true }
+}
+const HELD: usize = 1000;
+struct Rack;
+impl musico_core::plug::Plugs for Rack {
+    fn rev(&self, _: &str) -> u64 { 1 }
+    fn open(&self, _: &str) -> Option<Box<dyn musico_core::plug::Plug>> { Some(Box::new(Slow { past: vec![[0.0; 2]; HELD].into(), out: vec![] })) }
+    fn late(&self, _: &str) -> usize { HELD }
+}
+#[test]
+fn slow_plugins_do_not_pull_the_song_apart() {
+    let bank = Bank::new();
+    let clean = Song::new("t", 120.0);
+    let vst = |mix: f32| serde_json::from_value::<Fx>(json!({"id": uid(), "type": "vst", "enabled": true, "mix": mix, "params": {}})).unwrap();
+    let mut d = clean.clone();
+    // one after another, half mixed in, and on the master
+    let track = d.channels[0].insert.unwrap();
+    d.mixer[track].fx.push(vst(1.0));
+    d.mixer[track].fx.push(vst(0.5));
+    d.mixer[0].fx.push(vst(1.0));
+    let (a, _) = render(&clean, &bank, None, SR, 0.0, |_| true).unwrap();
+    let (b, _) = render(&d, &bank, Some(std::sync::Arc::new(Rack)), SR, 0.0, |_| true).unwrap();
+    assert_eq!(a.len(), b.len());
+    let off = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
+    assert!(off < 1e-4 && rms(&a) > 0.01, "the two differ by {off}");
+}

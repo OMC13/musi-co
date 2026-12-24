@@ -88,6 +88,7 @@ impl Table {
 }
 impl Plugs for Table {
     fn rev(&self, id: &str) -> u64 { hold(&self.on).get(id).map_or(0, |x| x.0) }
+    fn late(&self, id: &str) -> usize { hold(&self.on).get(id).map_or(0, |x| x.1.shm.head().late.load(Relaxed) as usize) }
     fn open(&self, id: &str) -> Option<Box<dyn Plug>> {
         let link = hold(&self.on).get(id)?.1.clone();
         Some(Box::new(Live { link, pend: Vec::with_capacity(1024), down: 0, quiet: 0, asked: false, limit: self.limit }))
@@ -150,6 +151,8 @@ fn start(job: Job, table: Arc<Table>, wake: Wake) -> Result<Slot, String> {
                     let mut s = hold(&st);
                     match v["ev"].as_str().unwrap_or("") {
                         "ready" => { s.ready = true; s.editor = v["editor"] == true; table.put(&id, Some(link.clone())); }
+                        // the plugin stays, but the plan has to wait for it longer, or less
+                        "late" => { table.rev.fetch_add(1, AcqRel); }
                         "error" => s.error = text(),
                         "note" => s.note = text(),
                         "window" => s.window = v["open"] == true,

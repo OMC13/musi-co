@@ -17,13 +17,15 @@ pub const SCOPE: usize = 2048;
 /// What the engine tells the window, read without waiting.
 pub struct Shared {
     pub playing: AtomicBool, pub recording: AtomicBool, pos: AtomicU64, rec_at: AtomicU64, load: AtomicU32,
-    peaks: Vec<[AtomicU32; 2]>, chans: Vec<AtomicU32>, scope: Vec<AtomicU32>, at: AtomicU32, pub input: [AtomicU32; 2], pub voices: AtomicU32,
+    peaks: Vec<[AtomicU32; 2]>, chans: Vec<AtomicU32>, scope: Vec<AtomicU32>, at: AtomicU32, pub input: [AtomicU32; 2],
+    /// How many samples plugins hold the mix back.
+    pub late: AtomicU32, pub voices: AtomicU32,
 }
 impl Shared {
     fn new() -> Shared {
         let z = || AtomicU32::new(0);
         Shared { playing: AtomicBool::new(false), recording: AtomicBool::new(false), pos: AtomicU64::new(0), rec_at: AtomicU64::new(0), load: z(), peaks: (0..METERS).map(|_| [z(), z()]).collect(), chans: (0..METERS).map(|_| z()).collect(),
-            scope: (0..SCOPE).map(|_| z()).collect(), at: z(), input: [z(), z()], voices: z() }
+            scope: (0..SCOPE).map(|_| z()).collect(), at: z(), input: [z(), z()], late: z(), voices: z() }
     }
     pub fn pos(&self) -> f64 { f64::from_bits(self.pos.load(Relaxed)) }
     /// The beat where the last recording began.
@@ -57,7 +59,7 @@ pub enum Cmd {
 pub struct ChanRt { pub voices: Option<Voices>, pub plug: Option<PlugVoice>, gain: f32, pan: f32 }
 impl ChanRt { pub fn new(p: Option<&Patch>, plug: Option<Box<dyn Plug>>, sr: f32) -> ChanRt { ChanRt { voices: p.map(|p| Voices::new(p, sr)), plug: plug.map(PlugVoice::new), gain: -1.0, pan: 0.0 } } }
 
-struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], l: [f32; BLOCK], r: [f32; BLOCK], gain: f32, pan: f32, idle: u32 }
+struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], clips: [[f32; BLOCK]; 2], some: bool, l: [f32; BLOCK], r: [f32; BLOCK], gain: f32, pan: f32, idle: u32 }
 
 /// What the audio thread is done with. The window throws it away, because that can take time.
 pub enum Old { Plan(#[allow(dead_code)] Box<Plan>), Live(#[allow(dead_code)] Box<Listener>), Set(#[allow(dead_code)] Box<Setup>), Looper(Box<Looper>), Loop(#[allow(dead_code)] looper::Do) }
@@ -119,7 +121,7 @@ impl Engine {
         let (np, nc) = RingBuffer::new(2048);
         let (rp, rc) = RingBuffer::new((sr * 20.0) as usize);
         let shared = Arc::new(Shared::new());
-        let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
+        let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], clips: [[0.0; BLOCK]; 2], some: false, l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
         let e = Engine { sr, plan: Box::new(plan), rx, keys, trash: tt, live: None, looper: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
             mic: mc, rec: rp, recording: false, monitor: None, in_gain: 1.0, carry: BLOCK, outl: [0.0; BLOCK], outr: [0.0; BLOCK] };
         (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp), keys: Some(kp) })
@@ -127,16 +129,19 @@ impl Engine {
 
     fn swap(&mut self, mut new: Box<Plan>) {
         for c in &mut new.chans {
-            if c.rt.is_none() { if let Some(o) = self.plan.chans.iter_mut().find(|o| o.key == c.key) { c.rt = o.rt.take(); } }
+            if let Some(o) = self.plan.chans.iter_mut().find(|o| o.key == c.key) { if c.rt.is_none() { c.rt = o.rt.take(); } c.late.follow(&mut o.late); }
         }
+        for (m, o) in new.ins.iter_mut().zip(&mut self.plan.ins) { m.clips.follow(&mut o.clips); m.late.follow(&mut o.late); }
         for m in &mut new.ins {
             for f in &mut m.fx {
+                if f.dry.on() && let Some(o) = self.plan.ins.iter_mut().flat_map(|o| &mut o.fx).find(|o| o.key == f.key) { f.dry.follow(&mut o.dry); }
                 if f.proc.is_none() {
                     f.proc = self.plan.ins.iter_mut().flat_map(|o| &mut o.fx).find(|o| o.key == f.key).and_then(|o| o.proc.take());
                     if let Some(p) = &mut f.proc { p.set(&f.params, new.bpm as f32); }
                 }
             }
         }
+        self.shared.late.store(new.late as u32, Relaxed);
         let was = std::mem::replace(&mut self.plan, new);
         let _ = self.trash.push(Old::Plan(was)); // thrown away by the window
         if self.playing { self.set_len(self.pos); if !self.recording && self.pos >= self.len { self.pos %= self.len; } }
@@ -288,16 +293,27 @@ impl Engine {
                 _ => continue,
             };
             if rt.gain < 0.0 { rt.gain = c.gain; rt.pan = c.pan; }
-            if !sound { rt.gain = c.gain; rt.pan = c.pan; continue; }
+            if !sound { (rt.gain, rt.pan) = (c.gain, c.pan); if !c.late.on() { continue; } tl = [0.0; N]; tr = [0.0; N]; }
             let g0 = rt.gain; let dg = (c.gain - g0) / N as f32;
             rt.gain = c.gain; rt.pan += (c.pan - rt.pan) * 0.3;
             let (k, law) = strip_pan(rt.pan, mono);
             let b = &mut self.bus[c.insert.min(n_ins - 1)];
             let mut peak = 0f32;
-            for i in 0..N { let g = g0 + dg * i as f32; let (x, y) = law.apply(k, tl[i] * g, tr[i] * g); b.inl[i] += x; b.inr[i] += y; peak = peak.max(x.abs()); }
+            for i in 0..N { let g = g0 + dg * i as f32; (tl[i], tr[i]) = law.apply(k, tl[i] * g, tr[i] * g); peak = peak.max(tl[i].abs()); }
+            c.late.run(&mut tl, &mut tr);
+            for i in 0..N { b.inl[i] += tl[i]; b.inr[i] += tr[i]; }
             if let Some(m) = self.shared.chans.get(ci) { Shared::up(m, peak); }
         }
         self.shared.voices.store(voices, Relaxed);
+
+        // audio clips
+        for (b, m) in self.bus[..n_ins].iter_mut().zip(&mut self.plan.ins) {
+            if !b.some && !m.clips.on() { continue; }
+            let [l, r] = &mut b.clips;
+            m.clips.run(l, r);
+            for i in 0..N { b.inl[i] += l[i]; b.inr[i] += r[i]; }
+            (b.clips, b.some) = ([[0.0; N]; 2], false);
+        }
 
         // the mixer
         let bpm = self.plan.bpm as f32;
@@ -312,7 +328,8 @@ impl Engine {
             if self.bus[i].idle < (sr * 14.0) as u32 {
                 for f in m.fx.iter_mut().filter(|f| f.on) {
                     let Some(p) = &mut f.proc else { continue };
-                    let (dl, dr) = (l, r);
+                    let (mut dl, mut dr) = (l, r);
+                    f.dry.run(&mut dl, &mut dr);
                     let side = f.side.filter(|s| *s < n_ins).map(|s| (&self.bus[s].l[..], &self.bus[s].r[..]));
                     p.run(&mut l, &mut r, &Ctx { when, bpm, side });
                     for j in 0..N {
@@ -331,7 +348,8 @@ impl Engine {
             for j in 0..N { let g = g0 + dg * j as f32; let (x, y) = law.apply(k, l[j] * g, r[j] * g); b.l[j] = x; b.r[j] = y; pk = [pk[0].max(x.abs()), pk[1].max(y.abs())]; }
             if let Some(p) = self.shared.peaks.get(i) { Shared::up(&p[0], pk[0]); Shared::up(&p[1], pk[1]); }
             if i != 0 {
-                let (l, r, to) = (b.l, b.r, if m.route == i { 0 } else { m.route.min(n_ins - 1) });
+                let (mut l, mut r, to) = (b.l, b.r, m.route.min(n_ins - 1));
+                m.late.run(&mut l, &mut r);
                 let t = &mut self.bus[to];
                 for j in 0..N { t.inl[j] += l[j]; t.inr[j] += r[j]; }
             }
@@ -376,6 +394,7 @@ impl Engine {
             if end <= x0 || g.start >= x0 + n as f64 * bps { continue; }
             let c = &self.plan.chans[g.ch as usize];
             let Some(b) = self.bus.get_mut(c.insert) else { continue };
+            b.some = true;
             let right = g.smp.r.as_deref().unwrap_or(&g.smp.l);
             let (k, law) = strip_pan(c.pan, c.audio_mono);
             let step = f64::from(g.smp.sr) / sr;
@@ -390,7 +409,7 @@ impl Engine {
                 let f = (p - i as f64) as f32;
                 let e = ((into + 1.0) / fade).min(left / fade).min(1.0) as f32 * c.gain;
                 let (x, y) = law.apply(k, (g.smp.l[i] + (g.smp.l[i + 1] - g.smp.l[i]) * f) * e, (right[i] + (right[i + 1] - right[i]) * f) * e);
-                b.inl[at + j] += x; b.inr[at + j] += y; peak = peak.max(x.abs());
+                b.clips[0][at + j] += x; b.clips[1][at + j] += y; peak = peak.max(x.abs());
             }
             if let Some(m) = self.shared.chans.get(g.ch as usize) { Shared::up(m, peak); }
         }
@@ -406,7 +425,9 @@ pub fn render(d: &crate::model::Song, bank: &Bank, plugs: Option<Arc<dyn crate::
     planner.plugs = plugs;
     let plan = planner.plan_wait(d, bank);
     let secs = plan.loop_len * 60.0 / plan.bpm + tail;
-    let total = (secs * f64::from(sr)) as usize;
+    // what plugins hold back is cut from the start
+    let late = plan.late;
+    let total = (secs * f64::from(sr)) as usize + late;
     let mut e = once(sr, plan);
     let (mut l, mut r) = (Vec::with_capacity(total + BLOCK), Vec::with_capacity(total + BLOCK));
     while l.len() < total {
@@ -415,5 +436,6 @@ pub fn render(d: &crate::model::Song, bank: &Bank, plugs: Option<Arc<dyn crate::
         if l.len() % (BLOCK * 512) == 0 && !progress(l.len() as f32 / total as f32) { return None; }
     }
     l.truncate(total); r.truncate(total);
+    if late > 0 { l.drain(..late); r.drain(..late); }
     Some((l, r))
 }

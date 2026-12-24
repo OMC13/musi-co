@@ -10,7 +10,9 @@ pub const NOTES: usize = 256;
 pub struct RawNote { pub at: u32, pub on: u32, pub pitch: u32, pub vel: f32 }
 /// Who may touch `body`: the plugin's process from the moment `req` changes until it sets `done` to the same number, otherwise Musi-Co.
 #[repr(C)]
-pub struct Block { pub req: AtomicU32, pub done: AtomicU32, pub ok: AtomicU32, pub awake: AtomicU32, pub body: Body }
+pub struct Block { pub req: AtomicU32, pub done: AtomicU32, pub ok: AtomicU32, pub awake: AtomicU32,
+    /// How many samples the plugin's sound comes late.
+    pub late: AtomicU32, spare: AtomicU32, pub body: Body }
 #[repr(C)]
 pub struct Body { pub n: u32, pub playing: u32, pub has_in: u32, pub spare: u32, pub bpm: f64, pub beat: f64, pub notes: [RawNote; NOTES], pub input: [[f32; BLOCK]; 2], pub output: [[f32; BLOCK]; 2] }
 

@@ -87,6 +87,7 @@ fn serve(cfg: &Cfg, shm: Arc<Shm>, rx: &mpsc::Receiver<Value>) -> Result<(), Str
     p.start_processing().map_err(|e| format!("The plugin did not start: {e}"))?;
     let bufs = p.create_bus_audio_buffers(BLOCK).map_err(|e| e.to_string())?;
     if bufs.outputs.first().is_none_or(|b| b.channels.is_empty()) { return Err("This plugin makes no sound (it has no audio output).".into()); }
+    shm.head().late.store(p.latency_samples(), Relaxed);
     let link = p.control_link().ok_or("The plugin can't be controlled.")?;
     let (name, has_editor) = (p.info().name.clone(), link.has_editor());
     let plug = Arc::new(Mutex::new(p));
@@ -129,7 +130,7 @@ fn serve(cfg: &Cfg, shm: Arc<Shm>, rx: &mpsc::Receiver<Value>) -> Result<(), Str
         if serviced.elapsed() > Duration::from_millis(100) {
             serviced = Instant::now();
             // only when the sound thread is not in there
-            if let Ok(mut p) = plug.try_lock() { let _ = p.service_host_requests(); let _ = p.take_host_notifications(); let _ = p.take_output_midi(); let _ = p.take_parameter_edits(); }
+            if let Ok(mut p) = plug.try_lock() { let _ = p.service_host_requests(); let _ = p.take_host_notifications(); let _ = p.take_output_midi(); let _ = p.take_parameter_edits(); let n = p.latency_samples(); if shm.head().late.swap(n, Relaxed) != n { say(json!({"ev": "late"})); } }
             if win.is_some() { sys::front(cfg.parent, false); }
         }
         if let Some(w) = &mut win {

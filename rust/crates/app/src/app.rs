@@ -229,7 +229,8 @@ impl App {
         let file = format!("media:{}", path.file_name().unwrap_or_default().to_string_lossy());
         let start = self.remote.as_ref().map_or(0.0, |r| r.shared.rec_at());
         // what was heard and what came in crossed the interface's buffers: move the take back by that much
-        let late = (f64::from(self.buffer) * 2.0 / f64::from(self.sr)).min(0.3).min(secs * 0.5);
+        let held = self.remote.as_ref().map_or(0, |r| r.shared.late.load(Ordering::Relaxed));
+        let late = (f64::from(self.buffer * 2 + held) / f64::from(self.sr)).min(1.0).min(secs * 0.5);
         let ins = self.ins;
         let n = 1 + self.doc.song().channels.iter().filter(|c| c.name.starts_with("Recording")).count();
         self.edit(|d| { d.add_audio(&file, &format!("Recording {n}"), start, secs, Some(ins), None); if let Some(c) = d.playlist.clips.last_mut() { c.off = late; c.len = ((secs - late) * d.bpm / 60.0).max(0.01); } d.mode = "song".into(); });
