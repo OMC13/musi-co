@@ -64,6 +64,18 @@ impl App {
             ui.label(RichText::new(state).color(t.pulse).size(12.0));
             if ui.button("Copy the sound card's details").on_hover_text("Something doesn't work? Paste them into your message.").clicked() { let s = self.sound_report(); ui.ctx().copy_text(s); self.say("Copied"); }
             if let Some(e) = &self.trouble { ui.label(RichText::new(e).color(t.amber).size(12.0)); }
+            title(ui, "VST3 plugins");
+            let (n, bad, running, now) = { let s = self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()); (s.list.len(), s.bad.clone(), s.running, s.now.clone()) };
+            ui.label(RichText::new(if running { if now.is_empty() { "Looking for plugins…".into() } else { now } } else { format!("{n} plugins found on this computer") }).color(t.pulse).size(12.0));
+            let mut dirs = crate::app::folders(&self.set);
+            let (had, mut look) = (dirs.len(), false);
+            dirs.retain(|d| { let mut keep = true; ui.horizontal(|ui| { if ui.small_button("Remove").clicked() { keep = false; } ui.label(RichText::new(d.display().to_string()).size(12.0)); }); keep });
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!running, Button::new("Look again")).clicked() { look = true; }
+                if ui.add_enabled(!running, Button::new("Add a folder…")).clicked() && let Some(d) = rfd::FileDialog::new().pick_folder() { dirs.push(d); look = true; }
+            });
+            if look || dirs.len() != had { self.set.set("plugin_folders", dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>()); self.vst.rescan(dirs, true); }
+            if !bad.is_empty() { ui.collapsing(format!("{} could not be opened", bad.len()), |ui| for (p, e) in &bad { ui.label(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(12.0)); ui.label(RichText::new(e).color(t.amber).size(11.5)); }); }
             title(ui, "Look");
             let now = self.set.get("theme").to_string();
             let names: Vec<(&String, String)> = defs().themes.iter().map(|(k, v)| (k, v["label"].as_str().unwrap_or(k).to_string())).collect();

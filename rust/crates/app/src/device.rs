@@ -10,6 +10,59 @@ use musico_core::model::*;
 use serde_json::{Value, json};
 
 impl App {
+    /// The plugins on this computer: instruments or effects.
+    pub fn plugins(&self, inst: bool) -> Vec<crate::vst::Found> { self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()).list.iter().filter(|f| f.inst == inst).cloned().collect() }
+
+    /// A plugin's place in Musi-Co: how it is doing, its own window, and its knobs when it has no window.
+    fn plugin_ui(&mut self, ui: &mut Ui, r: Rect, id: &str, name: &str, color: Color32) {
+        let t = th();
+        #[derive(PartialEq)]
+        enum How { Missing, Starting, Failed(String), On { editor: bool, open: bool } }
+        let looking = self.vst.scan.lock().is_ok_and(|s| s.running);
+        let (how, note) = self.vst.status(id, |s, _| (if let Some(e) = &s.error { How::Failed(e.clone()) } else if !s.ready { How::Starting } else { How::On { editor: s.editor, open: s.window } }, s.note.clone())).unwrap_or((if self.vst.is_missing(id) && !looking { How::Missing } else { How::Starting }, None));
+        let mut c = ui.new_child(UiBuilder::new().max_rect(r));
+        c.set_clip_rect(ui.clip_rect().intersect(r));
+        c.spacing_mut().item_spacing.y = 8.0;
+        let line = |ui: &mut Ui, s: &str, col| { ui.label(RichText::new(s).size(12.5).color(col)); };
+        c.horizontal(|ui| {
+            let (dot, _) = ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.5, match how { How::On { .. } => hex("#3DD47A"), How::Starting => t.amber, _ => t.accent });
+            ui.label(RichText::new(name).font(bold(14.0)).color(color));
+            ui.label(RichText::new("VST3").font(mono(9.0)).color(t.dim));
+        });
+        // its window comes up by itself the first time, as in FL Studio
+        if !self.shown.contains(id) && let How::On { editor, .. } = how { self.shown.insert(id.into()); if editor { self.vst.open(id); } else { self.vst.ask_params(id); } }
+        match how {
+            How::Missing => { line(&mut c, "This plugin is not installed on this computer. Install it, then look again. Until then it stays silent in the song.", t.amber); if c.button("Look again").clicked() { let d = crate::app::folders(&self.set); self.vst.rescan(d, true); } }
+            How::Starting => { line(&mut c, "Starting…", t.muted); ui.ctx().request_repaint_after(std::time::Duration::from_millis(100)); }
+            How::Failed(e) => { line(&mut c, &e, t.amber); if c.button("Start it again").clicked() { self.shown.remove(id); self.vst.again(id); } }
+            How::On { editor: true, open } => {
+                let inst = self.doc.song().channel(id).is_some();
+                self.wins.fit(&if inst { Win::Inst(id.into()) } else { Win::Fx(id.into()) }, if inst { 190.0 } else { 110.0 });
+                let b = Button::new(RichText::new(if open { "Close its window" } else { "Open its window" }).color(t.ink)).fill(t.accent).min_size(vec2(170.0, 32.0));
+                if c.add(b).clicked() { if open { self.vst.close(id); } else { self.vst.open(id); } }
+            }
+            How::On { .. } => {
+                let list = self.vst.status(id, |s, _| s.params.iter().map(|p| (p.id, p.name.clone(), p.v, p.def, p.text.clone(), p.steps)).collect::<Vec<_>>()).unwrap_or_default();
+                line(&mut c, "This plugin has no window of its own. These are its settings:", t.muted);
+                ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| for (p, n, v, def, text, steps) in list {
+                    ui.horizontal(|ui| {
+                        let mut x = v;
+                        ui.add_sized(vec2(150.0, 20.0), Label::new(RichText::new(n).size(12.0)).truncate());
+                        ui.spacing_mut().slider_width = 180.0;
+                        let mut s = Slider::new(&mut x, 0.0..=1.0).show_value(false);
+                        if steps > 0 { s = s.step_by(1.0 / steps as f64); }
+                        let s = ui.add(s);
+                        if s.double_clicked() { x = def; }
+                        if x != v { self.vst.set_param(id, p, x); }
+                        ui.label(RichText::new(text).size(11.5).color(t.muted));
+                    });
+                });
+            }
+        }
+        if let Some(n) = note { line(&mut c, &n, t.amber); }
+    }
+
     /// Draws the controls of an instrument or effect, group by group. Returns what was changed.
     fn controls(&mut self, ui: &mut Ui, r: Rect, u: &Unit, p: &Params, color: Color32) -> Vec<(String, Value)> {
         let t = th();
@@ -91,7 +144,15 @@ impl App {
         let kind = match c.kind.as_str() { "sampler" => "sampler", "synth" => c.synth.as_deref().unwrap_or(""), _ => "" };
         let color = hex(&c.color);
         let Some(u) = instrument(kind) else {
-            let msg = match c.kind.as_str() { "audio" => "A recording or sound in the playlist. Its volume, pan and mixer track are in the channel rack.", _ => "This instrument is a VST3 plugin. It stays in the song, but this version can't play it yet." };
+            if c.kind == "vst" {
+                let mut x = head.left();
+                if self.head_btns(ui, &mut x, head, &[("Piano roll", false)]).is_some() { self.ch = id.into(); self.wins.open(&self.ctx.clone(), Win::Piano); }
+                const KH: f32 = 76.0;
+                self.plugin_ui(ui, Rect::from_min_max(body.min + vec2(12.0, 10.0), pos2(body.right() - 12.0, body.bottom() - KH - 6.0)), id, &c.name, color);
+                self.keys_strip(ui, Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0)), id);
+                return;
+            }
+            let msg = match c.kind.as_str() { "audio" => "A recording or sound in the playlist. Its volume, pan and mixer track are in the channel rack.", _ => "This version does not know this kind of channel. It stays in the song." };
             put_in(ui.painter(), body, Align::Center, msg, ui_font(13.0), t.muted);
             return;
         };
@@ -191,6 +252,10 @@ impl App {
         let f = &s.mixer[i].fx[k];
         let mut x = head.left();
         if self.head_btns(ui, &mut x, head, &[(if f.enabled { "On" } else { "Off" }, f.enabled), ("Reset", false)]).is_some_and(|b| { self.edit(|d| { let f = &mut d.mixer[i].fx[k]; if b == 0 { f.enabled ^= true } else { f.params.clear() } }); true }) { return; }
+        if f.kind == "vst" {
+            self.plugin_ui(ui, Rect::from_min_max(body.min + vec2(12.0, 10.0), body.max - vec2(12.0, 8.0)), id, f.label(), t.accent);
+            return;
+        }
         let Some(u) = effect(&f.kind) else { put_in(ui.painter(), body, Align::Center, "This effect can't run in this version yet. It stays in the song.", ui_font(13.0), t.muted); return };
         let p = resolve(u, None, &f.params);
         let area = Rect::from_min_max(body.min + vec2(10.0, 8.0), body.max - vec2(4.0, 4.0));

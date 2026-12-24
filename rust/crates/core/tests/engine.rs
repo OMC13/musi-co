@@ -28,7 +28,7 @@ fn every_preset_of_every_instrument_sounds_and_ends() {
     std::thread::scope(|s| for part in all.chunks(all.len().div_ceil(4)) {
         let bank = &bank;
         s.spawn(move || for (k, p) in part {
-            let (l, r) = render(&one(k, p, 60), bank, SR, 14.0, |_| true).unwrap();
+            let (l, r) = render(&one(k, p, 60), bank, None, SR, 14.0, |_| true).unwrap();
             assert!(l.iter().chain(&r).all(|x| x.is_finite()), "{k}/{p}");
             let peak = l.iter().fold(0f32, |a, x| a.max(x.abs()));
             assert!(peak > 0.01 && peak < 1.0, "{k}/{p} peaks at {peak}");
@@ -41,7 +41,7 @@ fn every_preset_of_every_instrument_sounds_and_ends() {
 fn notes_are_in_tune() {
     let bank = Bank::new();
     for (k, p, hz) in [("keys", "Mellow Rhodes", 440.0), ("winds", "Flute", 440.0), ("mallets", "Marimba", 440.0)] {
-        let (l, _) = render(&one(k, p, 69), &bank, SR, 0.0, |_| true).unwrap();
+        let (l, _) = render(&one(k, p, 69), &bank, None, SR, 0.0, |_| true).unwrap();
         let got = freq(&l[9600..33600]);
         assert!((got - hz).abs() < 8.0, "{k}/{p}: {got}");
     }
@@ -53,7 +53,7 @@ fn steps_land_on_the_sample() {
     let mut d = Song::new("t", 120.0);
     let hat = d.channels.iter().find(|c| c.name == "Hat").unwrap().id.clone();
     d.cur_mut().data.retain(|k, _| *k == hat);
-    let (l, _) = render(&d, &bank, SR, 0.0, |_| true).unwrap();
+    let (l, _) = render(&d, &bank, None, SR, 0.0, |_| true).unwrap();
     // hats every half beat: 12000 samples apart, silence just before each
     for i in 0..8 {
         let at = i * 12000;
@@ -66,7 +66,7 @@ fn steps_land_on_the_sample() {
 fn mixer_mute_solo_route_and_pan() {
     let bank = Bank::new();
     let base = one("osc3", "Saw Lead", 60);
-    let go = |f: &dyn Fn(&mut Song)| { let mut d = base.clone(); f(&mut d); let (l, r) = render(&d, &bank, SR, 0.0, |_| true).unwrap(); (rms(&l), rms(&r)) };
+    let go = |f: &dyn Fn(&mut Song)| { let mut d = base.clone(); f(&mut d); let (l, r) = render(&d, &bank, None, SR, 0.0, |_| true).unwrap(); (rms(&l), rms(&r)) };
     let ins = base.channels[0].insert.unwrap();
     let (l, r) = go(&|_| ());
     assert!(l > 0.02 && (l - r).abs() < 1e-4);
@@ -92,7 +92,7 @@ fn the_ducker_follows_its_source() {
     f.params = json!({"source": kin, "amount": 24, "release": 0.4}).as_object().unwrap().clone();
     d.mixer[ins].fx.push(f);
     // compare with the kick's track silent after the ducker's tap: only the ducked lead is left in the difference
-    let (l, _) = render(&d, &bank, SR, 0.0, |_| true).unwrap();
+    let (l, _) = render(&d, &bank, None, SR, 0.0, |_| true).unwrap();
     let before = rms(&l[19000..23900]);
     let after = rms(&l[31000..33000]); // the kick is over, the ducker still holds
     assert!(after < before * 0.8, "{before} {after}");
@@ -112,7 +112,7 @@ fn playlist_clips_offsets_mutes_and_audio() {
     d.playlist.tracks[0].mute = true;
     assert!(musico_core::plan::events(&d).is_empty());
     d.add_audio("pack:Musi Rock/Crash.wav", "x", 2.0, 2.4, None, Some(1));
-    let (l, _) = render(&d, &bank, SR, 0.0, |_| true).unwrap();
+    let (l, _) = render(&d, &bank, None, SR, 0.0, |_| true).unwrap();
     assert!(rms(&l[..47900]) < 1e-6 && rms(&l[48000..60000]) > 0.01);
 }
 
@@ -212,7 +212,7 @@ fn a_busy_song_renders_much_faster_than_it_plays() {
         d.cur_mut().data.insert(id, Cell { notes: (0..16).map(|i| Note { s: f64::from(i / 4), d: 1.0, p: 48 + (i % 4) * 4 + i / 4, v: 100.0, ..Default::default() }).collect(), ..Default::default() });
     }
     let t = std::time::Instant::now();
-    let (l, _) = render(&d, &bank, SR, 3.0, |_| true).unwrap();
+    let (l, _) = render(&d, &bank, None, SR, 3.0, |_| true).unwrap();
     let (took, plays) = (t.elapsed().as_secs_f32(), l.len() as f32 / SR);
     println!("{:.1}x faster than real time", plays / took);
     assert!(took < plays * 0.7);

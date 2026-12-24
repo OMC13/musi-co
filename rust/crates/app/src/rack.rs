@@ -98,7 +98,7 @@ impl App {
             }
             let (r, _) = ui.allocate_exact_size(vec2(body.width() - 14.0, H), Sense::hover());
             let b = btn(ui, Rect::from_min_size(r.min + vec2(110.0, 4.0), vec2(132.0, 23.0)), "addch", "+ Add instrument", false);
-            Popup::menu(&b).show(|ui| for (k, u) in &musico_core::defs::defs().instruments { if ui.button(&u.label).on_hover_text(&u.about).clicked() { self.add_inst(k, ""); } });
+            Popup::menu(&b).show(|ui| if let Some(k) = crate::top::inst_menu(ui, &self.plugins(true)) { self.add_inst(&k, ""); });
         });
         // dropped on the rack, not on a channel: a new one
         let drop = ui.interact(body, ui.scope_id().with("rackdrop"), Sense::hover());
@@ -150,6 +150,7 @@ impl App {
         if let Some(d) = n.dnd_release_payload::<Drag>() {
             match (*d).clone() {
                 Drag::Sound(x) => self.edit(|d| if let Some(c) = d.channel_mut(&id) { c.kind = "sampler".into(); c.synth = None; c.preset = None; c.params.clear(); c.name = crate::app::sound_name(&x); c.sample = Some(x); }),
+                Drag::Inst(k, _) if k.starts_with("vst3:") => self.add_inst(&k, ""),
                 Drag::Inst(k, p) if k != "sampler" => self.edit(|d| if let Some(c) = d.channel_mut(&id) { c.kind = "synth".into(); c.synth = Some(k); c.name.clone_from(&p); c.preset = Some(p); c.params.clear(); }),
                 Drag::Fx(k) => self.add_fx(ins, &k),
                 _ => {}

@@ -8,6 +8,7 @@ use musico_core::engine::{Cmd, Remote};
 use musico_core::model::*;
 use musico_core::packs;
 use musico_core::plan::Planner;
+use serde_json::{Map, Value};
 use musico_core::sample::Bank;
 use musico_core::store::{Dirs, Doc, Listed, Settings, list};
 use std::collections::{HashMap, HashSet};
@@ -33,11 +34,11 @@ pub enum Ask {
     Record,
     Sure(String, String, Box<dyn FnOnce(&mut App)>),
 }
-pub struct Export { rx: mpsc::Receiver<Result<PathBuf, String>>, pub part: Arc<AtomicU32> }
+pub struct Export { rx: mpsc::Receiver<Result<(PathBuf, Vec<String>), String>>, pub part: Arc<AtomicU32> }
 
 pub struct App {
     pub ctx: Context, pub dirs: Dirs, pub set: Settings, pub doc: Doc, pub bank: Bank, pub audio: Audio, pub want: Want, pub lists: Lists,
-    pub remote: Option<Remote>, pub planner: Planner, pub sr: f32, pub device: String, pub buffer: u32, pub mic: Option<String>, pub trouble: Option<String>,
+    pub vst: crate::vst::Host, pub shown: HashSet<String>, pub remote: Option<Remote>, pub planner: Planner, pub sr: f32, pub device: String, pub buffer: u32, pub mic: Option<String>, pub trouble: Option<String>,
     synced: (u64, u64), sync_at: Instant, kept: Instant,
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
@@ -50,6 +51,11 @@ pub const SNAPS: [(&str, f64); 7] = [("Bar", 4.0), ("Beat", 1.0), ("1/2 beat", 0
 /// The computer's keys as a piano: two rows, as in FL Studio.
 const KEYS: [(Key, i32); 29] = [(Key::Z, 0), (Key::S, 1), (Key::X, 2), (Key::D, 3), (Key::C, 4), (Key::V, 5), (Key::G, 6), (Key::B, 7), (Key::H, 8), (Key::N, 9), (Key::J, 10), (Key::M, 11), (Key::Comma, 12), (Key::Period, 14), (Key::Slash, 16),
     (Key::Q, 12), (Key::Num2, 13), (Key::W, 14), (Key::Num3, 15), (Key::E, 16), (Key::R, 17), (Key::Num5, 18), (Key::T, 19), (Key::Num6, 20), (Key::Y, 21), (Key::Num7, 22), (Key::U, 23), (Key::I, 24), (Key::O, 26)];
+
+/// An effect of Musi-Co's own, or a plugin (see `Found::key`).
+pub fn new_fx(k: &str) -> Fx { crate::vst::unkey(k).map_or_else(|| Fx::new(k), |(name, path)| Fx::plugin(path, name)) }
+/// More folders with plugins, chosen in the settings.
+pub fn folders(set: &Settings) -> Vec<PathBuf> { set.v.get("plugin_folders").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).map(PathBuf::from).collect() }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext, dirs: Dirs) -> App {
@@ -73,7 +79,8 @@ impl App {
         audio.list();
         let wins = Wins::load(&set);
         let shot = std::env::var_os("MUSICO_SHOT").map(|p| (PathBuf::from(p), std::env::var("MUSICO_SHOT_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(60)));
-        let mut a = App { ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
+        let vst = { let c = ctx.clone(); crate::vst::Host::new(dirs.own.join("plugins.json"), folders(&set), move || c.request_repaint()) };
+        let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
             ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![],
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
@@ -111,9 +118,6 @@ impl App {
         self.recording = false;
         self.send(Cmd::Stop); self.send(Cmd::Seek(0.0)); self.send(Cmd::Record(false));
         if self.doc.recovery { self.ask = Some(Ask::Recover); }
-        if s.channels.iter().any(|c| c.kind == "vst") || s.mixer.iter().any(|m| m.fx.iter().any(|f| f.kind == "vst")) {
-            self.fail("This song uses VST3 plugins. This version keeps them in the song, but can't play them yet.");
-        }
         self.ctx.send_viewport_cmd(ViewportCommand::Title(format!("{} · Musi-Co", s.name)));
     }
     /// Does `f` now, or after asking what to do with unsaved changes.
@@ -121,7 +125,7 @@ impl App {
     fn take(&mut self, d: Result<Doc, String>) { match d { Ok(d) => { self.doc = d; self.opened(); } Err(e) => self.fail(e) } }
     pub fn new_song(&mut self) { self.leave(|a| { let d = Doc::create(&a.dirs, Song::new("Untitled", 130.0)); a.take(d); }); }
     pub fn open_song(&mut self, l: Listed) { self.leave(move |a| { let d = if l.old { Doc::import_old(&a.dirs, &l.folder) } else { Doc::open(&l.folder) }; if l.old && d.is_ok() { a.say(format!("“{}” was copied here from the installed Musi-Co. The original was not changed.", l.name)); } a.take(d); }); }
-    pub fn save(&mut self) { match self.doc.save() { Ok(()) => self.say("Saved"), Err(e) => self.fail(e) } }
+    pub fn save(&mut self) { self.vst.save_now(); self.sync(); match self.doc.save() { Ok(()) => self.say("Saved"), Err(e) => self.fail(e) } }
     pub fn open_file(&mut self) { if let Some(f) = rfd::FileDialog::new().add_filter("Musi-Co song", &["musico"]).pick_file() { self.import(&f); } }
     pub fn import(&mut self, f: &Path) {
         let f = f.to_path_buf();
@@ -130,6 +134,7 @@ impl App {
     pub fn save_file(&mut self) {
         let n = self.doc.song().name.clone();
         if let Some(f) = rfd::FileDialog::new().add_filter("Musi-Co song", &["musico"]).set_file_name(format!("{n}.musico")).save_file() {
+            self.vst.save_now(); self.sync();
             match self.doc.export_file(&f, &self.dirs) { Ok(()) => self.say(format!("Saved to {}", f.display())), Err(e) => self.fail(e) }
         }
     }
@@ -142,10 +147,12 @@ impl App {
         let Some(f) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_directory(self.doc.folder.join("exports")).set_file_name(format!("{}.wav", s.name)).save_file() else { return };
         let (tx, rx) = mpsc::channel();
         let part = Arc::new(AtomicU32::new(0));
+        let mut plugs = self.vst.for_export(&s, &self.doc.folder, 48000.0);
         let (bank, ctx, p) = (self.bank.clone(), self.ctx.clone(), part.clone());
         std::thread::spawn(move || {
-            let r = musico_core::engine::render(&s, &bank, 48000.0, 3.0, |x| { p.store((x * 1000.0) as u32, Ordering::Relaxed); p.load(Ordering::Relaxed) != u32::MAX }).ok_or("stopped".to_string())
-                .and_then(|(l, r)| musico_core::sample::write_wav(&f, &l, Some(&r), 48000)).map(|()| f);
+            let (table, without) = plugs.ready();
+            let r = musico_core::engine::render(&s, &bank, table, 48000.0, 3.0, |x| { p.store((x * 1000.0) as u32, Ordering::Relaxed); p.load(Ordering::Relaxed) != u32::MAX }).ok_or("stopped".to_string())
+                .and_then(|(l, r)| musico_core::sample::write_wav(&f, &l, Some(&r), 48000)).map(|()| (f, without));
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -208,9 +215,19 @@ impl App {
     }
     /// Sends the song to the engine when it, or a sound it needs, has changed.
     fn sync(&mut self) {
-        let now = (self.doc.rev, self.bank.rev());
+        let s = self.song();
+        for id in self.vst.follow(&s, &self.doc.folder, self.sr) {
+            // the song names the file only once there is one
+            let file = Value::from(format!("{id}.bin"));
+            let none = |x: &Map<String, Value>| x.get("state").is_none_or(Value::is_null);
+            if s.channel(&id).is_some_and(|c| none(&c.extra)) || s.mixer.iter().flat_map(|m| &m.fx).any(|f| f.id == id && none(&f.extra)) {
+                self.doc.note(|d| for x in d.channels.iter_mut().filter(|c| c.id == id).map(|c| &mut c.extra).chain(d.mixer.iter_mut().flat_map(|m| &mut m.fx).filter(|f| f.id == id).map(|f| &mut f.extra)) { x.insert("state".into(), file.clone()); });
+            }
+        }
+        let now = (self.doc.rev, self.bank.rev() + self.vst.table.rev());
         let Some(r) = &mut self.remote else { return };
         if now == self.synced || (self.doc.in_gesture() && self.sync_at.elapsed() < Duration::from_millis(25) && self.synced.0 != 0) { return; }
+        if self.planner.plugs.is_none() { self.planner.plugs = Some(self.vst.table.clone()); }
         let plan = self.planner.plan(self.doc.song(), &self.bank);
         if r.send(Cmd::Plan(Box::new(plan))) { self.synced = now; } else { self.planner = Planner::new(self.sr); }
         self.sync_at = Instant::now();
@@ -299,6 +316,13 @@ impl App {
         self.say(format!("Added “{}”. It was made for {} BPM.", t.name, t.bpm));
     }
     pub fn add_inst(&mut self, k: &str, preset: &str) {
+        if let Some((name, path)) = crate::vst::unkey(k) {
+            let id = self.edit(|d| d.add_channel(name, NewChannel::Plugin(path, name)));
+            self.ch = id.clone();
+            self.wins.open(&self.ctx, Win::Rack);
+            self.wins.open(&self.ctx, Win::Inst(id));
+            return;
+        }
         let Some(u) = instrument(k) else { return };
         let preset = if preset.is_empty() { u.presets.keys().next().cloned().unwrap_or_default() } else { preset.to_string() };
         let name = if preset.is_empty() { u.label.clone() } else { preset.clone() };
@@ -320,7 +344,7 @@ impl App {
         match self.doc.import_media(f) { Ok(r) => self.add_clip(&r, at), Err(e) => self.fail(e) }
     }
     pub fn add_fx(&mut self, ins: usize, k: &str) {
-        let f = Fx::new(k);
+        let f = new_fx(k);
         let id = f.id.clone();
         let full = self.edit(|d| { let Some(m) = d.mixer.get_mut(ins) else { return true }; if m.fx.len() >= 10 { return true; } m.fx.push(f); false });
         if full { self.fail("This mixer track already has 10 effects."); } else { self.ins = ins; self.wins.open(&self.ctx, Win::Fx(id)); }
@@ -425,7 +449,7 @@ impl App {
             }
         }
         while let Some(d) = self.rec.as_ref().and_then(|r| r.done.try_recv().ok()) { match d { Ok((p, s, k)) => self.recorded(&p, s, k), Err(e) => self.fail(e) } }
-        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok(f) => self.say(format!("Exported to {}", f.display())), Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
+        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w)) => { self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without {}: it did not start.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
     }
     pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then_some(self.ins); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
 
@@ -584,5 +608,5 @@ impl eframe::App for App {
         let moving = self.playing() || self.levels[0].iter().any(|x| *x > 1e-4) || self.want.mic_on;
         ctx.request_repaint_after(if moving { Duration::from_millis(16) } else if self.toasts.is_empty() { Duration::from_millis(500) } else { Duration::from_millis(200) });
     }
-    fn on_exit(&mut self) { if self.recording { self.stop_recording(); } self.wins.save(&mut self.set); }
+    fn on_exit(&mut self) { if self.recording { self.stop_recording(); } self.wins.save(&mut self.set); self.vst.finish(); }
 }

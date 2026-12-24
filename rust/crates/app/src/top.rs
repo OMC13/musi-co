@@ -3,6 +3,7 @@ use crate::app::{App, SNAPS};
 use crate::look::*;
 use crate::widgets::*;
 use crate::windows::Win;
+use crate::vst::Found;
 use eframe::egui::*;
 use musico_core::defs::defs;
 use musico_core::engine::Cmd;
@@ -206,9 +207,9 @@ impl App {
             if it(ui, "Quantize notes", "Ctrl+Q") { self.quantize(); }
         });
         menu(ui, "ADD", &mut |ui| {
-            ui.menu_button("Instrument", |ui| for (k, u) in &defs().instruments { if ui.button(&u.label).clicked() { self.add_inst(k, ""); } });
+            ui.menu_button("Instrument", |ui| if let Some(k) = inst_menu(ui, &self.plugins(true)) { self.add_inst(&k, ""); });
             let n = if self.ins == 0 { "Effect on the master".to_string() } else { format!("Effect on mixer track {}", self.ins) };
-            ui.menu_button(n, |ui| if let Some(k) = fx_menu(ui) { let i = self.ins; self.add_fx(i, &k); });
+            ui.menu_button(n, |ui| if let Some(k) = fx_menu(ui, &self.plugins(false)) { let i = self.ins; self.add_fx(i, &k); });
             if it(ui, "Pattern", "F4") { self.new_pattern(); }
             if it(ui, "Playlist track", "") { self.edit(|d| { d.add_track(); }); }
         });
@@ -240,15 +241,29 @@ impl App {
     }
 }
 
+/// Plugins at the end of a menu.
+fn plugin_items(ui: &mut Ui, plugins: &[Found], hit: &mut Option<String>) {
+    if plugins.is_empty() { return; }
+    ui.label(RichText::new("VST3 plugins").size(10.5).color(th().dim));
+    for f in plugins { if ui.button(&f.name).on_hover_text(&f.vendor).clicked() { *hit = Some(f.key()); ui.close(); } }
+}
+pub fn inst_menu(ui: &mut Ui, plugins: &[Found]) -> Option<String> {
+    let mut hit = None;
+    ScrollArea::vertical().max_height(460.0).show(ui, |ui| {
+        for (k, u) in &defs().instruments { if ui.button(&u.label).on_hover_text(&u.about).clicked() { hit = Some(k.clone()); ui.close(); } }
+        plugin_items(ui, plugins, &mut hit);
+    });
+    hit
+}
 /// The effects by group; the one chosen.
-pub fn fx_menu(ui: &mut Ui) -> Option<String> {
+pub fn fx_menu(ui: &mut Ui, plugins: &[Found]) -> Option<String> {
     let mut hit = None;
     let mut groups: Vec<&str> = vec![];
     for (_, u) in &defs().effects { if !groups.contains(&u.group.as_str()) { groups.push(&u.group); } }
-    ScrollArea::vertical().max_height(460.0).show(ui, |ui| for g in groups {
+    ScrollArea::vertical().max_height(460.0).show(ui, |ui| { for g in groups {
         ui.label(RichText::new(g).size(10.5).color(th().dim));
         for (k, u) in defs().effects.iter().filter(|x| x.1.group == g) { if ui.button(&u.label).on_hover_text(&u.about).clicked() { hit = Some(k.clone()); ui.close(); } }
-    });
+    } plugin_items(ui, plugins, &mut hit); });
     hit
 }
 

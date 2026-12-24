@@ -9,7 +9,7 @@ use std::f32::consts::TAU;
 use std::sync::Arc;
 
 /// What an effect may need besides its input.
-pub struct Ctx<'a> { pub bpm: f32, pub side: Option<(&'a [f32], &'a [f32])> }
+pub struct Ctx<'a> { pub when: crate::plug::When, pub bpm: f32, pub side: Option<(&'a [f32], &'a [f32])> }
 
 pub trait Proc: Send {
     /// New knob positions. Must not allocate.
@@ -573,7 +573,7 @@ impl Proc for Tune {
 
 /// Runs an effect over a whole recording, for making sounds and for tests.
 pub fn offline(f: &mut dyn Proc, l: &mut [f32], r: &mut [f32], bpm: f32) {
-    for (a, b) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) { f.run(a, b, &Ctx { bpm, side: None }); }
+    for (a, b) in l.chunks_mut(BLOCK).zip(r.chunks_mut(BLOCK)) { f.run(a, b, &Ctx { when: Default::default(), bpm, side: None }); }
 }
 
 #[cfg(test)]

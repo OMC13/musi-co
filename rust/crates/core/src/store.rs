@@ -99,6 +99,8 @@ impl Doc {
         self.rev += 1;
         f(Arc::make_mut(&mut self.song))
     }
+    /// A change the person did not make and does not undo.
+    pub fn note(&mut self, f: impl FnOnce(&mut Song)) { self.rev += 1; f(Arc::make_mut(&mut self.song)); }
     /// Everything until `end` is one step to undo: dragging a knob, painting notes.
     pub fn begin(&mut self) { if !self.gesture { self.remember(); self.gesture = true; } }
     pub fn end(&mut self) { self.gesture = false; }

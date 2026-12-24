@@ -4,6 +4,7 @@ use crate::defs::{effect, instrument, num, resolve};
 use crate::engine::ChanRt;
 use crate::fx::{self, Proc};
 use crate::model::{Params, Pattern, Song};
+use crate::plug::{PlugFx, Plugs};
 use crate::sample::{Bank, Sample};
 use crate::voice::{Kind, Patch};
 use std::collections::HashMap;
@@ -26,10 +27,10 @@ pub struct Plan {
 }
 
 /// Makes plans, and remembers what the audio thread already has so only new things are built.
-pub struct Planner { sr: f32, chans: HashMap<u64, String>, fx: HashMap<u64, String>, waves: std::collections::VecDeque<Arc<crate::dsp::Wave>> }
+pub struct Planner { pub plugs: Option<Arc<dyn Plugs>>, sr: f32, chans: HashMap<u64, String>, fx: HashMap<u64, String>, waves: std::collections::VecDeque<Arc<crate::dsp::Wave>> }
 
 impl Planner {
-    pub fn new(sr: f32) -> Planner { Planner { sr, chans: HashMap::new(), fx: HashMap::new(), waves: Default::default() } }
+    pub fn new(sr: f32) -> Planner { Planner { plugs: None, sr, chans: HashMap::new(), fx: HashMap::new(), waves: Default::default() } }
 
     pub fn plan(&mut self, d: &Song, bank: &Bank) -> Plan { self.build(d, &|s| bank.get(s)) }
     /// For export: waits until every sound is loaded.
@@ -46,8 +47,9 @@ impl Planner {
                 let p = u.map(|u| resolve(u, c.preset.as_deref(), &c.params)).unwrap_or_default();
                 Patch::new(kd, p, c.root, if kd == Kind::Sampler { c.sample.as_deref().and_then(get) } else { None })
             });
-            let sig = format!("{kind:?}");
-            let rt = (self.chans.get(&k) != Some(&sig)).then(|| Box::new(ChanRt::new(patch.as_ref(), self.sr)));
+            let from = self.plugs.as_ref().filter(|_| c.kind == "vst");
+            let sig = format!("{kind:?} {}", from.map_or(0, |p| p.rev(&c.id)));
+            let rt = (self.chans.get(&k) != Some(&sig)).then(|| Box::new(ChanRt::new(patch.as_ref(), from.and_then(|p| p.open(&c.id)), self.sr)));
             kc.insert(k, sig);
             let audio = if c.kind == "audio" { c.file.as_deref().and_then(get) } else { None };
             ChanPlan { key: k, patch, gain: if c.mute { 0.0 } else { c.vol }, pan: c.pan, insert: c.insert.unwrap_or(0).min(d.mixer.len() - 1), audio_mono: audio.is_some_and(|s| s.r.is_none()), rt }
@@ -57,6 +59,12 @@ impl Planner {
         let n = d.mixer.len();
         let ins: Vec<InsPlan> = d.mixer.iter().enumerate().map(|(i, m)| InsPlan {
             fx: m.fx.iter().filter_map(|f| {
+                if f.kind == "vst" {
+                    let (k, sig) = (key(&f.id), format!("vst {}", self.plugs.as_ref().map_or(0, |p| p.rev(&f.id))));
+                    let proc = (self.fx.get(&k) != Some(&sig)).then(|| Box::new(PlugFx(self.plugs.as_ref().and_then(|p| p.open(&f.id)))) as Box<dyn Proc>);
+                    kf.insert(k, sig);
+                    return Some(FxPlan { key: k, on: f.enabled, mix: f.mix.clamp(0.0, 1.0), params: Params::default(), side: None, proc });
+                }
                 let u = effect(&f.kind)?;
                 let params = resolve(u, None, &f.params);
                 let k = key(&f.id);

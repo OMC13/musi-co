@@ -17,10 +17,15 @@ svgtypes = "0.16"
 tiny-skia = { version = "0.11", default-features = false, features = ["std", "simd", "png-format"] }
 rfd = "0.17"
 cpal = "0.18.2"
+vst3-host = { version = "0.12", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 cpal = { version = "0.18.2", features = ["asio"] }
 asio-sys = "0.4"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_System_LibraryLoader", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

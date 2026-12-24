@@ -3,7 +3,7 @@ use crate::app::{App, Ask, Drag};
 use crate::look::*;
 use crate::top::fx_menu;
 use crate::widgets::*;
-use crate::windows::{Win, fx_label};
+use crate::windows::Win;
 use eframe::egui::*;
 use musico_core::defs::defs;
 use musico_core::model::*;
@@ -98,7 +98,7 @@ impl App {
             let mut kind = None;
             Popup::menu(&x).show(|ui| {
                 ui.menu_button("Ready chains", |ui| for (name, v) in &defs().chains { if ui.button(name).clicked() { self.chain(i, v); } });
-                kind = fx_menu(ui);
+                kind = fx_menu(ui, &self.plugins(false));
             });
             if let Some(kd) = kind { self.add_fx(i, &kd); }
             return;
@@ -107,11 +107,11 @@ impl App {
         let box_ = Rect::from_min_max(b.min + vec2(17.0, 0.0), b.max);
         raised(ui.painter(), box_, 5, x.hovered());
         if led(ui, pos2(box_.left() + 12.0, b.center().y), 4.5, ("fxon", &id), f.enabled, t.pulse, "Effect on or off").clicked() { self.edit(|d| d.mixer[i].fx[k].enabled ^= true); }
-        put_in(ui.painter(), Rect::from_min_max(pos2(box_.left() + 24.0, b.top()), pos2(box_.right() - 50.0, b.bottom())), Align::Min, fx_label(&f.kind), ui_font(12.0), if f.enabled { t.text } else { t.dim });
+        put_in(ui.painter(), Rect::from_min_max(pos2(box_.left() + 24.0, b.top()), pos2(box_.right() - 50.0, b.bottom())), Align::Min, f.label(), ui_font(12.0), if f.enabled { t.text } else { t.dim });
         if let Some(v) = knob(ui, Rect::from_center_size(pos2(box_.right() - 34.0, b.center().y), Vec2::splat(19.0)), ("fxmix", &id), f64::from(f.mix), &Range::new(0.0, 1.0, 1.0), "Mix", t.accent) { self.edit(|d| d.mixer[i].fx[k].mix = v as f32); }
         if x.clicked() { self.wins.open(&self.ctx.clone(), Win::Fx(id.clone())); }
         let more = |a: &mut App, ui: &mut Ui| {
-            ui.menu_button("Replace", |ui| if let Some(kd) = fx_menu(ui) { let nf = Fx::new(&kd); a.edit(|d| d.mixer[i].fx[k] = nf); });
+            ui.menu_button("Replace", |ui| if let Some(kd) = fx_menu(ui, &a.plugins(false)) { let nf = crate::app::new_fx(&kd); a.edit(|d| d.mixer[i].fx[k] = nf); });
             if k > 0 && ui.button("Move up").clicked() { a.edit(|d| d.mixer[i].fx.swap(k, k - 1)); }
             if k + 1 < n && ui.button("Move down").clicked() { a.edit(|d| d.mixer[i].fx.swap(k, k + 1)); }
             if ui.button("Remove").clicked() { a.edit(|d| { d.mixer[i].fx.remove(k); }); a.wins.close(&Win::Fx(id.clone())); }

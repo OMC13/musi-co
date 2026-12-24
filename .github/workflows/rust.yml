@@ -1,10 +1,7 @@
-# Builds and tests the Rust version on Windows, with ASIO, for branches and pull requests.
+# Builds and tests the Rust version on Windows, with ASIO, for pull requests.
 # It publishes nothing: the program is only kept with the run, to try it. Releases are made by release.yml.
 name: Rust
 on:
-  push:
-    branches-ignore: [main]
-    paths: ["rust/**", ".github/workflows/rust.yml"]
   pull_request:
     paths: ["rust/**", ".github/workflows/rust.yml"]
   workflow_dispatch:
@@ -82,6 +79,26 @@ jobs:
         run: cargo test --release -p musico -- --ignored --nocapture asio_sound
       - name: Build
         run: cargo build --release -p musico
+      # the plugins of DPF run on Windows too: load them, play them, save them, end one by force
+      - name: Free plugins to test with
+        id: plugins
+        continue-on-error: true
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view -R DISTRHO/DPF-Plugins --json assets --jq ".assets[].name"
+          gh release download -R DISTRHO/DPF-Plugins -p "*win64*" -D dpf
+          Get-ChildItem dpf -Filter *.zip | ForEach-Object { Expand-Archive $_ dpf\all }
+          Get-ChildItem dpf\all -Recurse -Filter *.vst3 | Format-Table FullName
+          "MUSICO_TEST_VST3=$PWD\dpf\all" | Out-File -Append $env:GITHUB_ENV
+      - name: Play VST3 plugins
+        if: steps.plugins.outcome == 'success'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          cargo test --release -p musico -- --ignored --nocapture plugins_play
       - name: Start it and take a picture
         continue-on-error: true
         timeout-minutes: 3

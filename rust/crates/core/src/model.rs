@@ -244,16 +244,32 @@ impl Insert {
 }
 
 impl Fx {
+    /// What the person calls it: a plugin's own name, or its label in Musi-Co.
+    pub fn label(&self) -> &str {
+        if self.kind == "vst" { return self.extra.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or("VST3 plugin"); }
+        crate::defs::effect(&self.kind).map_or("Unknown effect", |u| &u.label)
+    }
+    pub fn plugin(path: &str, name: &str) -> Self {
+        let mut f = Fx::new("vst");
+        f.extra = plugin(path, name);
+        f.extra.insert("name".into(), name.into());
+        f
+    }
     pub fn new(kind: &str) -> Self {
         Fx { id: uid(), kind: kind.into(), enabled: true, mix: 1.0, params: Map::new(), extra: Map::new() }
     }
 }
+
+/// How a song names a plugin, in a channel or an effect.
+pub fn plugin(path: &str, name: &str) -> Map<String, Value> { [("path", path.into()), ("plugin_name", name.into()), ("state", Value::Null)].map(|(k, v): (&str, Value)| (k.to_string(), v)).into_iter().collect() }
 
 /// What a new channel is made of.
 pub enum NewChannel<'a> {
     Sampler(&'a str),
     Synth(&'a str, &'a str),
     Audio(&'a str),
+    /// A plugin: its file and its name in there.
+    Plugin(&'a str, &'a str),
 }
 
 impl Song {
@@ -357,6 +373,7 @@ impl Song {
             NewChannel::Sampler(s) => { c.kind = "sampler".into(); c.sample = Some(s.into()); }
             NewChannel::Synth(s, p) => { c.kind = "synth".into(); c.synth = Some(s.into()); c.preset = Some(p.into()); }
             NewChannel::Audio(f) => { c.kind = "audio".into(); c.file = Some(f.into()); }
+            NewChannel::Plugin(path, n) => { c.kind = "vst".into(); c.extra = plugin(path, n); }
         }
         let m = &mut self.mixer[ins];
         if m.name.starts_with("Insert ") { m.name = name.chars().take(16).collect(); }

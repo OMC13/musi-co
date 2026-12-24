@@ -65,6 +65,12 @@ impl App {
         }
         out.extend(group(0, "inst", "Instruments", "piano", hex("#FF5A3C"), kids));
         out.extend(group(0, "fx", "Effects", "knob", hex("#8C9BFF"), defs().effects.iter().map(|(k, u)| leaf(1, &u.label, hex("#8C9BFF"), Leaf::Drag(Drag::Fx(k.clone())), &u.about)).collect()));
+        let vc = hex("#B78CFF");
+        let (list, running) = { let s = self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()); (s.list.clone(), s.running) };
+        let part = |inst: bool| list.iter().filter(|f| f.inst == inst).map(|f| leaf(2, &f.name, vc, Leaf::Drag(if inst { Drag::Inst(f.key(), String::new()) } else { Drag::Fx(f.key()) }), &format!("{} · {}. Double-click or drag to add it", f.vendor, f.kind))).collect::<Vec<_>>();
+        let mut kids = group(1, "vi", "Instruments", "piano", vc, part(true));
+        kids.extend(group(1, "vf", "Effects", "knob", vc, part(false)));
+        out.extend(group(0, "vst", if running { "Plugins (looking…)" } else { "Plugins" }, "box", vc, kids));
         let mut kids = vec![];
         for (n, v) in &self.browser.packs {
             let (g, c) = pack_look(n);
@@ -132,7 +138,7 @@ impl App {
         }
         // what is being dragged goes along with the pointer
         if let (Some(d), Some(p)) = (DragAndDrop::payload::<Drag>(ui.ctx()), ui.ctx().pointer_latest_pos()) {
-            let n = match &*d { Drag::Sound(s) => sound_name(s), Drag::Inst(_, p) => p.clone(), Drag::Fx(k) => crate::windows::fx_label(k).into(), Drag::Pattern(id) => self.doc.song().pattern(id).map(|p| p.name.clone()).unwrap_or_default() };
+            let n = match &*d { Drag::Sound(s) => sound_name(s), Drag::Inst(k, p) => crate::vst::unkey(k).map_or_else(|| p.clone(), |x| x.0.into()), Drag::Fx(k) => crate::app::new_fx(k).label().to_string(), Drag::Pattern(id) => self.doc.song().pattern(id).map(|p| p.name.clone()).unwrap_or_default() };
             let pt = ui.ctx().layer_painter(LayerId::new(Order::Tooltip, Id::unique("drag")));
             let g = pt.layout_no_wrap(n, bold(12.0), t.ink);
             let r = Rect::from_min_size(p + vec2(12.0, 8.0), g.size() + vec2(18.0, 10.0));

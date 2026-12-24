@@ -8,7 +8,7 @@ fn main() {
         d.cur_mut().data.clear();
         f(&mut d, "");
         let t = std::time::Instant::now();
-        let (l, _) = render(&d, &bank, 48000.0, 4.0, |_| true).unwrap();
+        let (l, _) = render(&d, &bank, None, 48000.0, 4.0, |_| true).unwrap();
         100.0 * t.elapsed().as_secs_f32() / (l.len() as f32 / 48000.0)
     };
     let empty = song(&|_, _| ());

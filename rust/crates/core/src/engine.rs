@@ -3,6 +3,7 @@
 use crate::fx::Ctx;
 use crate::plan::{Plan, Planner};
 use crate::sample::{Bank, Sample};
+use crate::plug::{Plug, PlugVoice, When};
 use crate::voice::{BLOCK, Patch, Voices, strip_pan};
 use rtrb::{Consumer, Producer, RingBuffer};
 use std::sync::Arc;
@@ -47,8 +48,8 @@ pub enum Cmd {
     Record(bool),
 }
 
-pub struct ChanRt { pub voices: Option<Voices>, gain: f32, pan: f32 }
-impl ChanRt { pub fn new(p: Option<&Patch>, sr: f32) -> ChanRt { ChanRt { voices: p.map(|p| Voices::new(p, sr)), gain: -1.0, pan: 0.0 } } }
+pub struct ChanRt { pub voices: Option<Voices>, pub plug: Option<PlugVoice>, gain: f32, pan: f32 }
+impl ChanRt { pub fn new(p: Option<&Patch>, plug: Option<Box<dyn Plug>>, sr: f32) -> ChanRt { ChanRt { voices: p.map(|p| Voices::new(p, sr)), plug: plug.map(PlugVoice::new), gain: -1.0, pan: 0.0 } } }
 
 struct Bus { inl: [f32; BLOCK], inr: [f32; BLOCK], l: [f32; BLOCK], r: [f32; BLOCK], gain: f32, pan: f32, idle: u32 }
 
@@ -71,10 +72,10 @@ pub struct Engine {
 const BUSES: usize = 512;
 
 /// Numbers too small to hear count as zero while this lives: fading tails would otherwise make the processor crawl.
-struct QuickMath(u32);
+pub struct QuickMath(u32);
 impl QuickMath {
     #[cfg(target_arch = "x86_64")]
-    fn on() -> QuickMath {
+    pub fn on() -> QuickMath {
         let mut old = 0u32;
         // SAFETY: only reads and sets this thread's rounding flags (flush-to-zero, denormals-are-zero); Drop puts them back.
         unsafe {
@@ -85,7 +86,7 @@ impl QuickMath {
         QuickMath(old)
     }
     #[cfg(not(target_arch = "x86_64"))]
-    fn on() -> QuickMath { QuickMath(0) }
+    pub fn on() -> QuickMath { QuickMath(0) }
 }
 impl Drop for QuickMath {
     fn drop(&mut self) {
@@ -129,7 +130,7 @@ impl Engine {
         let p = &self.plan;
         self.len = if !p.song_mode { p.loop_len } else if p.empty { 512.0 * p.sig } else if from < p.loop_len { p.loop_len } else { ((from + 1e-6) / p.sig).ceil() * p.sig + p.sig };
     }
-    fn quiet(&mut self) { for c in &mut self.plan.chans { if let Some(v) = c.rt.as_mut().and_then(|r| r.voices.as_mut()) { v.all_off(); } } }
+    fn quiet(&mut self) { for c in &mut self.plan.chans { if let Some(p) = c.rt.as_mut().and_then(|r| r.plug.as_mut()) { p.all_off(); } if let Some(v) = c.rt.as_mut().and_then(|r| r.voices.as_mut()) { v.all_off(); } } }
 
     fn commands(&mut self) {
         while let Ok(c) = self.rx.pop() {
@@ -140,9 +141,11 @@ impl Engine {
                 Cmd::Seek(b) => { if self.playing { self.quiet(); } self.pos = b.max(0.0); self.set_len(self.pos); self.fresh = true; }
                 Cmd::On { ch, pitch, vel } => if let Some(c) = self.plan.chans.get_mut(ch as usize) {
                     if let (Some(p), Some(v)) = (&c.patch, c.rt.as_mut().and_then(|r| r.voices.as_mut())) { v.note_on(p, pitch, vel, 0, None); }
+                    if let Some(p) = c.rt.as_mut().and_then(|r| r.plug.as_mut()) { p.note_on(pitch, vel, 0, None); }
                 },
                 Cmd::Off { ch, pitch } => if let Some(c) = self.plan.chans.get_mut(ch as usize) {
                     if let (Some(p), Some(v)) = (&c.patch, c.rt.as_mut().and_then(|r| r.voices.as_mut())) { v.note_off(p, pitch); }
+                    if let Some(p) = c.rt.as_mut().and_then(|r| r.plug.as_mut()) { p.note_off(pitch); }
                 },
                 Cmd::Panic => self.quiet(),
                 Cmd::Preview(s) => { self.old_preview = None; self.old_preview = std::mem::replace(&mut self.preview, s.map(|s| (s, 0.0, 1.0))).map(|p| p.0); }
@@ -188,6 +191,8 @@ impl Engine {
         }
         if self.recording { for i in 0..N { let _ = self.rec.push(ml[i]); let _ = self.rec.push(mr[i]); } }
 
+        let when = When { bpm: self.plan.bpm, beat: self.pos, playing: self.playing };
+
         // notes and audio clips that fall in this block
         let bps = self.plan.bpm / 60.0 / f64::from(sr); // beats per sample
         if self.playing {
@@ -203,10 +208,10 @@ impl Engine {
                 while let Some(&e) = self.plan.events.get(k).filter(|e| e.beat < x1 - 1e-9 && (on || e.beat < self.len)) {
                     k += 1;
                     let c = &mut self.plan.chans[e.ch as usize];
-                    if let (Some(p), Some(v)) = (&c.patch, c.rt.as_mut().and_then(|r| r.voices.as_mut())) {
-                        let off = at + ((e.beat - x0).max(0.0) / bps) as usize;
-                        v.note_on(p, e.pitch, e.vel, off.min(N - 1) as u32, Some(((e.dur / bps) as u32).max(1)));
-                    }
+                    let off = (at + ((e.beat - x0).max(0.0) / bps) as usize).min(N - 1) as u32;
+                    let dur = Some(((e.dur / bps) as u32).max(1));
+                    if let (Some(p), Some(v)) = (&c.patch, c.rt.as_mut().and_then(|r| r.voices.as_mut())) { v.note_on(p, e.pitch, e.vel, off, dur); }
+                    if let Some(p) = c.rt.as_mut().and_then(|r| r.plug.as_mut()) && c.gain > 0.0 { p.note_on(e.pitch, e.vel, off, dur); }
                 }
                 self.regions(at, n, x0, bps);
                 if self.metro {
@@ -221,16 +226,20 @@ impl Engine {
         // instruments into the mixer
         let (mut tl, mut tr) = ([0f32; N], [0f32; N]);
         let mut voices = 0;
+        // plugins start together, each in its own process, while the built-in instruments play here
+        for p in self.plan.chans.iter_mut().filter_map(|c| c.rt.as_mut()?.plug.as_mut()) { p.begin(&when); }
         for (ci, c) in self.plan.chans.iter_mut().enumerate() {
-            let (Some(p), Some(rt)) = (&c.patch, c.rt.as_mut()) else { continue };
-            let Some(v) = &mut rt.voices else { continue };
-            let sound = v.render(p, &mut tl, &mut tr);
+            let Some(rt) = c.rt.as_mut() else { continue };
+            let (sound, mono) = match (&c.patch, &mut rt.voices, &mut rt.plug) {
+                (Some(p), Some(v), _) => { let s = v.render(p, &mut tl, &mut tr); if s { voices += v.active() as u32; } (s, p.mono()) }
+                (_, _, Some(p)) => (p.plug.end(&mut tl, &mut tr), false),
+                _ => continue,
+            };
             if rt.gain < 0.0 { rt.gain = c.gain; rt.pan = c.pan; }
             if !sound { rt.gain = c.gain; rt.pan = c.pan; continue; }
-            voices += v.active() as u32;
             let g0 = rt.gain; let dg = (c.gain - g0) / N as f32;
             rt.gain = c.gain; rt.pan += (c.pan - rt.pan) * 0.3;
-            let (k, law) = strip_pan(rt.pan, p.mono());
+            let (k, law) = strip_pan(rt.pan, mono);
             let b = &mut self.bus[c.insert.min(n_ins - 1)];
             let mut peak = 0f32;
             for i in 0..N { let g = g0 + dg * i as f32; let (x, y) = law.apply(k, tl[i] * g, tr[i] * g); b.inl[i] += x; b.inr[i] += y; peak = peak.max(x.abs()); }
@@ -253,7 +262,7 @@ impl Engine {
                     let Some(p) = &mut f.proc else { continue };
                     let (dl, dr) = (l, r);
                     let side = f.side.filter(|s| *s < n_ins).map(|s| (&self.bus[s].l[..], &self.bus[s].r[..]));
-                    p.run(&mut l, &mut r, &Ctx { bpm, side });
+                    p.run(&mut l, &mut r, &Ctx { when, bpm, side });
                     for j in 0..N {
                         if !l[j].is_finite() || !r[j].is_finite() { l[j] = 0.0; r[j] = 0.0; }
                         l[j] = dl[j] + (l[j] - dl[j]) * f.mix; r[j] = dr[j] + (r[j] - dr[j]) * f.mix;
@@ -336,8 +345,10 @@ impl Engine {
 }
 
 /// Renders the pattern or the song to memory, faster than it plays. `progress` gets 0 to 1 and returns false to stop.
-pub fn render(d: &crate::model::Song, bank: &Bank, sr: f32, tail: f64, mut progress: impl FnMut(f32) -> bool) -> Option<(Vec<f32>, Vec<f32>)> {
-    let plan = Planner::new(sr).plan_wait(d, bank);
+pub fn render(d: &crate::model::Song, bank: &Bank, plugs: Option<Arc<dyn crate::plug::Plugs>>, sr: f32, tail: f64, mut progress: impl FnMut(f32) -> bool) -> Option<(Vec<f32>, Vec<f32>)> {
+    let mut planner = Planner::new(sr);
+    planner.plugs = plugs;
+    let plan = planner.plan_wait(d, bank);
     let secs = plan.loop_len * 60.0 / plan.bpm + tail;
     let total = (secs * f64::from(sr)) as usize;
     let (mut e, _r) = Engine::new(sr, plan);

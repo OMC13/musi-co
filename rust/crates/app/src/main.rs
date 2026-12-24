@@ -12,10 +12,18 @@ mod rack;
 mod recorder;
 mod settings;
 mod top;
+mod vst;
 mod widgets;
 mod windows;
 
 fn main() -> eframe::Result {
+    // the same program is also the process a plugin runs in
+    let args: Vec<String> = std::env::args().collect();
+    match (args.get(1).map(String::as_str), args.get(2)) {
+        (Some("--plugin"), Some(mem)) => std::process::exit(vst::child::run(mem)),
+        (Some("--probe"), Some(path)) => std::process::exit(vst::child::probe(path)),
+        _ => {}
+    }
     let dirs = musico_core::store::Dirs::find();
     let _ = std::fs::create_dir_all(&dirs.own);
     // a crash leaves a note behind that can be sent with a report

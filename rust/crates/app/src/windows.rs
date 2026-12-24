@@ -12,7 +12,7 @@ impl Win {
     fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Songs => "songs", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", Win::Recorder => "recorder", _ => return None }) }
     fn id(&self) -> Id { Id::unique(("win", format!("{self:?}"))) }
     fn layer(&self) -> LayerId { LayerId::new(Order::Middle, self.id()) }
-    fn min(&self) -> Vec2 { match self { Win::Inst(_) => vec2(520.0, 300.0), Win::Fx(_) => vec2(300.0, 170.0), Win::Mixer => vec2(480.0, 280.0), _ => vec2(380.0, 200.0) } }
+    fn min(&self) -> Vec2 { match self { Win::Inst(_) => vec2(520.0, 220.0), Win::Fx(_) => vec2(300.0, 140.0), Win::Mixer => vec2(480.0, 280.0), _ => vec2(380.0, 200.0) } }
 }
 
 /// Places are kept relative to the workspace.
@@ -203,7 +203,7 @@ impl App {
             Win::Playlist => x("Playlist · Arrangement", "playlist", hex("#5BC0F8")), Win::Rack => (format!("Channel rack · {}", s.cur().name), "rack".into(), hex("#9BD36A")), Win::Mixer => x("Mixer", "faders", t.amber),
             Win::Piano => (format!("Piano roll · {}", s.channel(&self.ch).map_or("", |c| c.name.as_str())), "roll".into(), t.accent), Win::Songs => x("Songs", "files", t.amber), Win::Settings => x("Settings", "gear", t.muted), Win::Recorder => x("Recorder", "mic", t.accent), Win::Pads => x("Drum pad", "pads", t.pulse), Win::Keys => x("Shortcuts", "keyboard", t.muted),
             Win::Inst(id) => s.channel(id).map_or(x("", "note", t.muted), |c| { let u = musico_core::defs::instrument(c.synth.as_deref().unwrap_or("sampler")); (c.name.clone(), u.map_or("note", |u| &u.glyph).into(), hex(&c.color)) }),
-            Win::Fx(id) => s.mixer.iter().enumerate().find_map(|(i, m)| m.fx.iter().find(|f| f.id == *id).map(|f| (format!("{} · {}", fx_label(&f.kind), if i == 0 { "Master".into() } else { format!("{i} {}", m.name) }), "knob".to_string(), t.accent))).unwrap_or(x("", "knob", t.muted)),
+            Win::Fx(id) => s.mixer.iter().enumerate().find_map(|(i, m)| m.fx.iter().find(|f| f.id == *id).map(|f| (format!("{} · {}", f.label(), if i == 0 { "Master".into() } else { format!("{i} {}", m.name) }), "knob".to_string(), t.accent))).unwrap_or(x("", "knob", t.muted)),
         }
     }
     fn view(&mut self, ui: &mut Ui, w: &Win, head: Rect, body: Rect) {
@@ -225,4 +225,3 @@ impl App {
         hit
     }
 }
-pub fn fx_label(k: &str) -> &str { musico_core::defs::effect(k).map_or(if k == "vst" { "VST3 (silent here)" } else { "Unknown effect" }, |u| &u.label) }
