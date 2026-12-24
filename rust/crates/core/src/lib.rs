@@ -8,6 +8,7 @@ pub mod looper;
 pub mod loopfx;
 pub mod model;
 pub mod packs;
+pub mod ops;
 pub mod plan;
 pub mod plug;
 pub mod real;

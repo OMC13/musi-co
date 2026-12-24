@@ -239,6 +239,7 @@ impl App {
         });
         menu(ui, "HELP", &mut |ui| {
             if it(ui, "Shortcuts", "F1") { self.wins.open(&ctx, Win::Keys); }
+            if it(ui, "AI agents (MCP)", "") { self.open_agents(); }
             if it(ui, "Settings", "F10") { self.wins.open(&ctx, Win::Settings); }
             ui.separator();
             ui.label(RichText::new(format!("Musi-Co {} (Rust)", musico_core::VERSION)).color(th().dim).size(11.0));

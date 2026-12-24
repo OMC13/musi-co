@@ -107,6 +107,13 @@ jobs:
           ./target/release/musico.exe
           cat "$RUNNER_TEMP/home/crash.txt" 2>/dev/null || true
           test -f "$RUNNER_TEMP/window.png"
+      # an agent starts the program with pipes for its input and output, though it has no console
+      - name: Speak MCP to it, and fetch a recorded note
+        timeout-minutes: 3
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/musico.exe --mcp | tee mcp.txt | head -c 300
+          grep -q write_notes mcp.txt
+          cargo test --release -p musico -- --ignored a_real_recording
       - uses: actions/upload-artifact@v4
         with:
           name: Musi-Co-Rust

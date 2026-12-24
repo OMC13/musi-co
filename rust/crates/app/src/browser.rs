@@ -15,6 +15,7 @@ enum Leaf { Pattern(String), Channel(String), Track(usize), Drag(Drag) }
 struct Row { depth: u8, key: Option<String>, name: String, glyph: String, color: Color32, count: usize, leaf: Option<Leaf>, tip: String }
 
 impl Browser {
+    pub fn packs(&self) -> &[(String, Vec<String>)] { &self.packs }
     /// After a sound was added on disk.
     pub fn look(&mut self, dirs: &Dirs) { self.packs = Browser::new(dirs).packs; }
     pub fn new(dirs: &Dirs) -> Browser {

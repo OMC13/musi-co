@@ -7,6 +7,7 @@ mod device;
 mod look;
 mod net;
 mod sounds;
+mod mcp;
 mod mixer;
 mod piano;
 mod playlist;
@@ -25,6 +26,7 @@ fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     match (args.get(1).map(String::as_str), args.get(2)) {
         (Some("--plugin"), Some(mem)) => std::process::exit(vst::child::run(mem)),
+        (Some("--mcp"), _) => std::process::exit(mcp::run(&musico_core::store::Dirs::find())),
         (Some("--probe"), Some(path)) => std::process::exit(vst::child::probe(path)),
         _ => {}
     }

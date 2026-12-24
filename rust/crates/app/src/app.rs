@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, quitting: bool,
 }
 
@@ -80,9 +80,10 @@ impl App {
         let wins = Wins::load(&set);
         let shot = std::env::var_os("MUSICO_SHOT").map(|p| (PathBuf::from(p), std::env::var("MUSICO_SHOT_AFTER").ok().and_then(|v| v.parse().ok()).unwrap_or(60)));
         let vst = { let c = ctx.clone(); let mut f = folders(&set); f.push(dirs.own.join("plugins")); crate::vst::Host::new(dirs.own.join("plugins.json"), f, move || c.request_repaint()) };
+        let agents = { let c = ctx.clone(); crate::mcp::Agents::start(&dirs, move || c.request_repaint()) };
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents,
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
@@ -144,10 +145,14 @@ impl App {
     pub fn rename_song(&mut self) { let n = self.doc.song().name.clone(); self.ask = Some(Ask::Name("Rename the song".into(), n, Box::new(|a, s| { a.edit(|d| d.name = s.clone()); a.ctx.send_viewport_cmd(ViewportCommand::Title(format!("{s} · Musi-Co"))); }))); }
     pub fn export_wav(&mut self) {
         if self.export.is_some() { return; }
+        let Some(f) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_directory(self.doc.folder.join("exports")).set_file_name(format!("{}.wav", self.song().name)).save_file() else { return };
+        self.export_to(f, None);
+    }
+    /// `tell`: an agent that waits for the file.
+    pub fn export_to(&mut self, f: PathBuf, tell: Option<crate::mcp::Reply>) {
         let mut s = (*self.song()).clone();
         // a song with something in the playlist is exported as a song, whatever is chosen for playing
         if !s.playlist.clips.is_empty() { s.mode = "song".into(); }
-        let Some(f) = rfd::FileDialog::new().add_filter("WAV", &["wav"]).set_directory(self.doc.folder.join("exports")).set_file_name(format!("{}.wav", s.name)).save_file() else { return };
         let (tx, rx) = mpsc::channel();
         let part = Arc::new(AtomicU32::new(0));
         self.bank.retry();
@@ -161,6 +166,7 @@ impl App {
                     without.extend(s.channels.iter().filter(|c| c.synth.as_deref() == Some("real")).filter(|c| musico_core::real::of(c).is_some_and(|i| (0..i.zones.len()).any(|k| bank.error(&i.sound(k)).is_some()))).map(|c| c.name.clone()));
                     (f, without)
                 });
+            if let Some(t) = tell { let _ = t.send(r.as_ref().map(|(f, w)| serde_json::json!({"file": f, "without": w})).map_err(Clone::clone)); }
             let _ = tx.send(r);
             ctx.request_repaint();
         });
@@ -224,7 +230,7 @@ impl App {
         if peak < crate::recorder::QUIET { self.fail("The take is silent: nothing came from the microphone. Look at the levels in the recorder, and try the other input."); } else { self.say(format!("Recorded {secs:.1} s")); }
     }
     /// Sends the song to the engine when it, or a sound it needs, has changed.
-    fn sync(&mut self) {
+    pub fn sync(&mut self) {
         let s = self.song();
         for id in self.vst.follow(&s, &self.doc.folder, self.sr) {
             // the song names the file only once there is one
@@ -583,6 +589,7 @@ pub fn sound_name(src: &str) -> String {
 }
 
 impl eframe::App for App {
+    fn logic(&mut self, _: &Context, _: &mut eframe::Frame) { self.agents_frame(); self.sync(); }
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.news();
         self.keyboard();
@@ -624,5 +631,5 @@ impl eframe::App for App {
         let moving = self.playing() || self.levels[0].iter().any(|x| *x > 1e-4) || self.want.mic_on;
         ctx.request_repaint_after(if moving { Duration::from_millis(16) } else if self.toasts.is_empty() { Duration::from_millis(500) } else { Duration::from_millis(200) });
     }
-    fn on_exit(&mut self) { if self.recording { self.stop_recording(); } self.wins.save(&mut self.set); self.vst.finish(); }
+    fn on_exit(&mut self) { if self.recording { self.stop_recording(); } self.wins.save(&mut self.set); self.vst.finish(); self.agents.stop(); }
 }
