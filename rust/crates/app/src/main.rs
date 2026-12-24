@@ -4,6 +4,7 @@ mod app;
 mod assist;
 mod audio;
 mod browser;
+mod cloud;
 mod device;
 mod look;
 mod net;

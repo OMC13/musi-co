@@ -232,6 +232,7 @@ impl App {
             for (n, k, w) in [("Playlist", "F5", Win::Playlist), ("Channel rack", "F6", Win::Rack), ("Piano roll", "F7", Win::Piano), ("Mixer", "F9", Win::Mixer), ("Drum pad", "F3", Win::Pads)] { if it(ui, n, k) { self.wins.open(&ctx, w); } }
             if it(ui, "Voice Live", "Shift+F3") { self.open_voice(); }
             if it(ui, "Mix and master", "Shift+F9") { self.open_assist(); }
+            if it(ui, "Make music with AI", "F11") { self.open_cloud(); }
             if it(ui, "Sound library", "Shift+F8") { self.open_sounds(); }
             if it(ui, "Looper", "Shift+F2") { self.open_looper(); }
             if it(ui, "Browser", "F8") { self.browser.open ^= true; }

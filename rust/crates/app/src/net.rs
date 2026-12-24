@@ -29,6 +29,21 @@ pub fn json(url: &str, auth: &str) -> Result<serde_json::Value, String> {
     let b = ask(url, auth)?.body_mut().with_config().limit(16 << 20).read_to_vec().map_err(|e| e.to_string())?;
     serde_json::from_slice(&b).map_err(|_| "The site's answer could not be read.".into())
 }
+/// What a service said, whether it agreed or not.
+pub struct Answer { pub status: u16, pub retry: String, pub body: Body }
+impl Answer {
+    pub fn bytes(&mut self) -> Result<Vec<u8>, String> { self.body.with_config().limit(256 << 20).read_to_vec().map_err(|_| "The download stopped before its end.".into()) }
+}
+/// Asks a service, with `body` as (its type, itself) to send something. Waits up to 15 minutes for the first word.
+pub fn talk(url: &str, heads: &[(&str, &str)], body: Option<(&str, &str)>) -> Result<Answer, String> {
+    fn set<B>(mut r: ureq::RequestBuilder<B>, heads: &[(&str, &str)]) -> ureq::RequestBuilder<B> {
+        for (k, v) in heads { r = r.header(*k, *v); }
+        r.config().http_status_as_error(false).timeout_recv_response(Some(Duration::from_secs(900))).build()
+    }
+    let r = match body { Some((kind, b)) => set(agent().post(url), heads).header("Content-Type", kind).send(b), None => set(agent().get(url), heads).call() };
+    let r = r.map_err(|e| match e { ureq::Error::Http(_) => "The key has characters that cannot be in one. Copy it again.".to_string(), _ => "The service could not be reached. Check your internet.".to_string() })?;
+    Ok(Answer { status: r.status().as_u16(), retry: r.headers().get("retry-after").and_then(|v| v.to_str().ok()).unwrap_or("").into(), body: r.into_body() })
+}
 /// Saves a file. It takes its name only when it is whole, so a broken download never looks like a good one.
 pub fn file(url: &str, to: &Path, mut on: impl FnMut(u64, u64)) -> Result<(), String> {
     static N: AtomicU32 = AtomicU32::new(0);
