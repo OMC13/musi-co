@@ -15,9 +15,15 @@ fn agent() -> &'static Agent {
         .tls_config(TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build()).build().new_agent())
 }
 fn ask(url: &str, auth: &str) -> Result<Response<Body>, String> {
-    let r = agent().get(url);
-    let r = if auth.is_empty() { r } else { r.header("Authorization", auth) };
-    r.call().map_err(|e| match e {
+    let go = || { let r = agent().get(url); if auth.is_empty() { r } else { r.header("Authorization", auth) }.call() };
+    let mut r = go();
+    // a busy site often answers a moment later
+    for wait in [1, 3, 8] {
+        if !matches!(r, Err(ureq::Error::StatusCode(429 | 500 | 502..=504))) { break; }
+        std::thread::sleep(Duration::from_secs(wait));
+        r = go();
+    }
+    r.map_err(|e| match e {
         ureq::Error::StatusCode(401 | 403) => "The site refused the request.".into(),
         ureq::Error::StatusCode(404) => "The file is no longer there.".into(),
         ureq::Error::StatusCode(n) => format!("The site answered with an error ({n})."),
