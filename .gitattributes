@@ -1,3 +1,6 @@
 * text=auto
 *.lock linguist-generated
 crates/core/data/* linguist-generated
+# The language bar counts the program, not the scripts that pack and test its installer.
+installer/*.nsi linguist-detectable=false
+installer/*.ps1 linguist-detectable=false
