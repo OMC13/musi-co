@@ -71,7 +71,7 @@ fn card(ui: &mut Ui, ic: &str, title: &str, badge: Option<(&str, Color32)>, f: i
         ui.spacing_mut().item_spacing.y = 5.0;
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
         icon(ui.painter(), pos2(r.left() + 9.0, r.center().y), 18.0, ic, t.accent);
-        put(ui.painter(), pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, title, bold(14.0), t.text);
+        put(ui.painter(), pos2(r.left() + 28.0, r.center().y), Align2::LEFT_CENTER, title, head(14.0), t.text);
         if let Some((s, c)) = badge {
             let g = line(ui.painter(), s, bold(10.5), c, 330.0);
             let q = Rect::from_min_max(pos2(r.right() - g.size().x - 16.0, r.center().y - 9.0), pos2(r.right(), r.center().y + 9.0));
@@ -115,7 +115,7 @@ impl App {
     }
 
     fn pane_general(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("General").font(bold(15.0)));
+        ui.label(RichText::new("General").font(head(15.0)));
         if let Some(i) = choose(ui, "Auto-save", "Off: closing without saving asks first.", &every(self.set.num("autosave").unwrap_or(0.0)), EVERY.map(every).into()) { self.set.set("autosave", EVERY[i]); }
         if switch(ui, "Typing keyboard to piano", "Letters play notes (Ctrl+T).", self.typing) { self.set_typing(!self.typing); }
         if let Some(i) = choose(ui, "Keyboard octave", "The octave of the bottom row, Z to M.", &format!("C{}", self.octave + 1), (1..=9).map(|n| format!("C{n}")).collect()) { self.octave = i as i32; self.set.set("octave", i as f64); }
@@ -135,7 +135,7 @@ impl App {
 
     fn pane_look(&mut self, ui: &mut Ui) {
         let t = th();
-        ui.label(RichText::new("Theme").font(bold(15.0)));
+        ui.label(RichText::new("Theme").font(head(15.0)));
         let now = if self.set.get("theme").is_empty() { "musico" } else { self.set.get("theme") }.to_string();
         let cols = ((ui.available_width() + 10.0) / 160.0).floor().max(2.0) as usize;
         let w = (ui.available_width() + 10.0) / cols as f32 - 10.0;
@@ -159,7 +159,7 @@ impl App {
             }
         }
         ui.add_space(4.0);
-        ui.label(RichText::new("Accent colour").font(bold(15.0)));
+        ui.label(RichText::new("Accent colour").font(head(15.0)));
         let own = Color32::from_hex(self.set.get("accent")).ok();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 7.0;
@@ -174,7 +174,7 @@ impl App {
             if ui.color_edit_button_srgba(&mut c).on_hover_text("Any other colour").changed() { self.set.set("accent", format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())); self.dress(); }
         });
         ui.add_space(4.0);
-        ui.label(RichText::new("Size and icons").font(bold(15.0)));
+        ui.label(RichText::new("Size and icons").font(head(15.0)));
         let zs = [0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0];
         let z = self.set.num("zoom").unwrap_or(1.0);
         if let Some(i) = choose(ui, "Size of everything", "Text, buttons and windows.", &format!("{:.0}%", z * 100.0), zs.iter().map(|z| format!("{:.0}%", z * 100.0)).collect()) { self.set.set("zoom", zs[i]); self.ctx.set_zoom_factor(zs[i] as f32); }
@@ -258,10 +258,10 @@ impl App {
 
     fn pane_midi(&mut self, ui: &mut Ui) {
         let t = th();
-        ui.label(RichText::new("MIDI keyboards").font(bold(15.0)));
+        ui.label(RichText::new("MIDI keyboards").font(head(15.0)));
         self.midi_ui(ui);
         ui.add_space(6.0);
-        ui.label(RichText::new("Computer keyboard").font(bold(15.0)));
+        ui.label(RichText::new("Computer keyboard").font(head(15.0)));
         ui.label(RichText::new("Ctrl+T turns it on or off. − and + at the top change the octave.").size(12.0).color(t.muted));
         for (keys, about) in [("Z S X D C V G B H N J M", "C to B, the lower octave"), ("Q 2 W 3 E R 5 T 6 Y 7 U", "C to B, the upper octave"), ("I O", "The next notes")] {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -277,7 +277,7 @@ impl App {
     fn pane_plugins(&mut self, ui: &mut Ui) {
         let t = th();
         let small = |ui: &mut Ui, s: &str, c: Color32| { ui.label(RichText::new(s).size(12.0).color(c)); };
-        ui.label(RichText::new("Your plugins").font(bold(15.0)));
+        ui.label(RichText::new("Your plugins").font(head(15.0)));
         let (n, bad, running, now) = { let s = self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()); (s.list.len(), s.bad.clone(), s.running, s.now.clone()) };
         small(ui, &if running { if now.is_empty() { "Looking for plugins…".into() } else { now } } else { format!("{n} plugins found on this computer. They are in the browser, under Plugins.") }, t.pulse);
         let mut dirs = crate::app::folders(&self.set);
@@ -291,13 +291,13 @@ impl App {
         if look || dirs.len() != had { self.set.set("plugin_folders", dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect::<Vec<_>>()); self.scan_plugins(); }
         if !bad.is_empty() { ui.collapsing(format!("{} could not be opened", bad.len()), |ui| for (p, e) in &bad { ui.label(RichText::new(p.file_name().unwrap_or_default().to_string_lossy()).size(12.0)); ui.label(RichText::new(e).color(t.amber).size(11.5)); }); }
         ui.add_space(6.0);
-        ui.label(RichText::new("Free plugins").font(bold(15.0)));
+        ui.label(RichText::new("Free plugins").font(head(15.0)));
         small(ui, "One click downloads the plugin from its maker's own page and adds it to Musi-Co. Install others with their own installer, then press Look again.", t.muted);
         self.free_list(ui);
     }
 
     fn pane_updates(&mut self, ui: &mut Ui) {
-        ui.label(RichText::new("Updates").font(bold(15.0)));
+        ui.label(RichText::new("Updates").font(head(15.0)));
         self.update_ui(ui);
         ui.add_space(6.0);
         let look = !self.set.flag("no_update_check");

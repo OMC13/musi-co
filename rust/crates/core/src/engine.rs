@@ -1,7 +1,7 @@
 //! The audio engine: plays the plan, one small block at a time. Runs inside the driver's own callback, so what you play
 //! or sing passes straight through. It never allocates, locks or waits.
 use crate::fx::Ctx;
-use crate::live::{Do, Listener, News, Setup};
+use crate::live::{APART, CLICKS, Do, LOOK, Listener, News, Setup};
 use crate::looper::{self, Looper};
 use crate::plan::{Plan, Planner};
 use crate::sample::{Bank, Sample};
@@ -79,11 +79,13 @@ pub enum Cmd {
     On { ch: u32, pitch: i32, vel: f32 }, Off { ch: u32, pitch: i32 }, Panic,
     Preview(Option<Arc<Sample>>),
     Metronome(bool),
-    /// Send the microphone to this mixer track, to hear it (none: not heard).
-    Monitor(Option<usize>), InputGain(f32),
+    /// Send the microphone to this mixer track, this loud, to hear it (none: not heard).
+    Monitor(Option<(usize, f32)>), InputGain(f32),
     Record(bool),
     /// Voice Live: a listener to start with, or none to stop; then its settings as they change.
     Live(Option<Box<Listener>>), LiveSet(Box<Setup>),
+    /// Clicks to clap along with, for a listener that is training: `News::Round` then says how late the claps came in.
+    Measure(bool),
     /// The looper, and what its buttons do.
     Looper(Box<Looper>), Loop(looper::Do),
 }
@@ -107,12 +109,14 @@ impl Remote {
     pub fn rescue(&mut self) -> Option<Box<Looper>> { std::iter::from_fn(|| self.trash.pop().ok()).find_map(|o| if let Old::Looper(l) = o { Some(l) } else { None }) }
 }
 
+/// The delay test: the samples since it began, the clicks made, what came in after each.
+struct Trial { clock: u64, made: usize, heard: [Option<f32>; CLICKS] }
 pub struct Engine {
-    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, keys: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, looper: Option<Box<Looper>>, news: Producer<News>, shared: Arc<Shared>,
+    sr: f32, plan: Box<Plan>, rx: Consumer<Cmd>, keys: Consumer<Cmd>, trash: Producer<Old>, live: Option<Box<Listener>>, looper: Option<Box<Looper>>, news: Producer<News>, trial: Option<Trial>, shared: Arc<Shared>,
     bus: Vec<Bus>, playing: bool, pos: f64, len: f64, once: bool, fresh: bool,
     preview: Option<(Arc<Sample>, f64, f32)>, old_preview: Option<Arc<Sample>>,
     metro: bool, click: (f32, f32, f32), // phase, step, level
-    mic: Consumer<[f32; 2]>, rec: Producer<f32>, recording: bool, monitor: Option<usize>, in_gain: f32,
+    mic: Consumer<[f32; 2]>, rec: Producer<f32>, recording: bool, monitor: Option<(usize, f32)>, in_gain: f32,
     carry: usize, outl: [f32; BLOCK], outr: [f32; BLOCK],
 }
 
@@ -154,7 +158,7 @@ impl Engine {
         let (rp, rc) = RingBuffer::new((sr * 20.0) as usize);
         let shared = Arc::new(Shared::new());
         let bus = (0..BUSES).map(|_| Bus { inl: [0.0; BLOCK], inr: [0.0; BLOCK], clips: [[0.0; BLOCK]; 2], some: false, l: [0.0; BLOCK], r: [0.0; BLOCK], gain: -1.0, pan: 0.0, idle: 0 }).collect();
-        let e = Engine { sr, plan: Box::new(plan), rx, keys, trash: tt, live: None, looper: None, news: np, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
+        let e = Engine { sr, plan: Box::new(plan), rx, keys, trash: tt, live: None, looper: None, news: np, trial: None, shared: shared.clone(), bus, playing: false, pos: 0.0, len: 4.0, once: false, fresh: false, preview: None, old_preview: None, metro: false, click: (0.0, 0.0, 0.0),
             mic: mc, rec: rp, recording: false, monitor: None, in_gain: 1.0, carry: BLOCK, outl: [0.0; BLOCK], outr: [0.0; BLOCK] };
         (e, Remote { tx, trash: tr, live: nc, shared, rec: Some(rc), mic: Some(mp), keys: Some(kp) })
     }
@@ -214,6 +218,7 @@ impl Engine {
                 Cmd::Monitor(m) => self.monitor = m,
                 Cmd::InputGain(g) => self.in_gain = g,
                 Cmd::Live(l) => { self.release(); if let Some(o) = std::mem::replace(&mut self.live, l) { let _ = self.trash.push(Old::Live(o)); } }
+                Cmd::Measure(on) => self.trial = on.then_some(Trial { clock: 0, made: 0, heard: [None; CLICKS] }),
                 Cmd::LiveSet(s) => { if self.live.as_ref().is_some_and(|l| l.set.melody != s.melody) { self.release(); } let o = match &mut self.live { Some(l) => l.change(s), None => s }; let _ = self.trash.push(Old::Set(o)); }
                 Cmd::Looper(l) => if let Some(o) = self.looper.replace(l) { let _ = self.trash.push(Old::Looper(o)); },
                 Cmd::Loop(d) => match &mut self.looper { Some(l) => l.act(d), None => { let _ = self.trash.push(Old::Loop(d)); } },
@@ -256,14 +261,26 @@ impl Engine {
             Shared::up(&self.shared.input[1], mr.iter().fold(0.0, |m, x| m.max(x.abs())));
             // the looper plays the voice itself, through its effects
             let mine = self.looper.as_ref().is_some_and(|l| l.cfg.monitor && !l.cfg.asleep);
-            if let Some(b) = self.monitor.filter(|m| *m < n_ins && !mine).map(|m| &mut self.bus[m]) { for i in 0..N { b.inl[i] += ml[i]; b.inr[i] += mr[i]; } }
+            if let Some((b, g)) = self.monitor.filter(|m| m.0 < n_ins && !mine).map(|(m, g)| (&mut self.bus[m], g)) { for i in 0..N { b.inl[i] += ml[i] * g; b.inr[i] += mr[i] * g; } }
+        }
+        if let Some(t) = &mut self.trial {
+            if t.made < CLICKS && t.clock as f32 >= (1.0 + APART * t.made as f32) * sr { self.click = (0.0, if t.made % 4 == 0 { 2200.0 } else { 1500.0 } / sr, 0.5); t.made += 1; }
+            t.clock += N as u64;
+            if t.clock as f32 > (1.5 + APART * CLICKS as f32) * sr { let _ = self.news.push(News::Round(t.heard)); self.trial = None; }
         }
         if let Some(l) = self.live.as_mut().filter(|_| have > 0) {
             let mut x = [0f32; N];
             for i in 0..N { x[i] = (ml[i] + mr[i]) * 0.5; }
             let (mut todo, mut n) = ([(0u32, Do::Off(0)); 48], 0);
-            let news = &mut self.news;
-            l.hear(&x, self.pos, &mut |at, d| if n < 48 { todo[n] = (at as u32, d); n += 1; }, &mut |e| { let _ = news.push(e); });
+            let (news, trial) = (&mut self.news, &mut self.trial);
+            l.hear(&x, self.pos, &mut |at, d| if n < 48 { todo[n] = (at as u32, d); n += 1; }, &mut |e| {
+                let (News::Take(_), Some(t)) = (&e, &mut *trial) else { let _ = news.push(e); return };
+                // the first sound after each click counts; a clap can come a little early
+                let at = (t.clock as f32 - N as f32 / 2.0) / sr - LOOK as f32 / 1000.0 - 1.0;
+                let k = ((at + 0.04) / APART).floor();
+                let off = at - k * APART;
+                if k >= 0.0 && off < APART * 0.75 && let Some(h) = t.heard.get_mut(k as usize) && h.is_none() { *h = Some(off); }
+            });
             for &(at, d) in &todo[..n] {
                 let to = match d { Do::Pad(k, _) => l.set.pads[k as usize], _ => l.set.melody.map(|m| (m, 0)) };
                 let Some((c, root)) = to.and_then(|(key, root)| Some((self.plan.chans.iter_mut().find(|c| c.key == key)?, root))) else { continue };

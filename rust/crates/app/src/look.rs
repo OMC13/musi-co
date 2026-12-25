@@ -96,7 +96,7 @@ pub fn set_theme(ctx: &Context, name: &str, accent: Option<Color32>) {
 
 pub fn fonts(ctx: &Context) {
     let mut f = FontDefinitions::empty();
-    for (n, b) in [("ui", &include_bytes!("../assets/Inter-Medium.ttf")[..]), ("bold", include_bytes!("../assets/Inter-Bold.ttf")), ("mono", include_bytes!("../assets/JetBrainsMono-SemiBold.ttf")), ("arabic", include_bytes!("../assets/IBMPlexSansArabic-Medium.ttf"))] {
+    for (n, b) in [("ui", &include_bytes!("../assets/Inter-Medium.ttf")[..]), ("bold", include_bytes!("../assets/Inter-Bold.ttf")), ("head", include_bytes!("../assets/SpaceGrotesk-Bold.ttf")), ("mono", include_bytes!("../assets/JetBrainsMono-SemiBold.ttf")), ("arabic", include_bytes!("../assets/IBMPlexSansArabic-Medium.ttf"))] {
         f.font_data.insert(n.into(), Arc::new(FontData::from_static(b)));
     }
     // names in other scripts fall back to what Windows has
@@ -108,9 +108,12 @@ pub fn fonts(ctx: &Context) {
     f.families.insert(FontFamily::Proportional, list(&["ui"]));
     f.families.insert(FontFamily::Monospace, list(&["mono", "ui"]));
     f.families.insert(FontFamily::Name("bold".into()), list(&["bold"]));
+    f.families.insert(FontFamily::Name("head".into()), list(&["head", "bold"]));
     ctx.set_fonts(f);
 }
 pub fn ui_font(s: f32) -> FontId { FontId::proportional(s) }
+/// Headings.
+pub fn head(s: f32) -> FontId { FontId::new(s, FontFamily::Name("head".into())) }
 pub fn bold(s: f32) -> FontId { FontId::new(s, FontFamily::Name("bold".into())) }
 pub fn mono(s: f32) -> FontId { FontId::monospace(s) }
 

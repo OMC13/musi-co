@@ -123,7 +123,7 @@ impl App {
         let song = self.song();
         let d = &mut self.deck;
         if d.s.cfg.follow && (d.s.cfg.bpm != song.bpm || f64::from(d.s.cfg.beats) != song.sig) { d.s.cfg.bpm = song.bpm; d.s.cfg.beats = song.sig.round().clamp(1.0, 12.0) as u32; self.loop_tempo(); }
-        let late = f64::from(self.buffer) * 2.0 + self.deck.s.later / 1000.0 * f64::from(self.sr);
+        let late = (self.round_trip() + self.deck.s.later / 1000.0) * f64::from(self.sr);
         let d = &mut self.deck;
         let cfg = musico_core::looper::Config { late: late.clamp(0.0, f64::from(self.sr)) as usize, asleep: !open, first_sets: d.s.cfg.first_sets && !d.s.cfg.follow, ..d.s.cfg };
         let new = (cfg, d.s.tracks);

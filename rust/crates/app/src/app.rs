@@ -33,6 +33,8 @@ pub enum Ask {
     /// What the record button should record.
     Record,
     Sure(String, String, Box<dyn FnOnce(&mut App)>),
+    /// Something to read: title, paragraphs, buttons. The first button also closes it.
+    Tell(String, Vec<String>, Vec<(&'static str, Box<dyn FnOnce(&mut App)>)>),
 }
 pub struct Export { rx: mpsc::Receiver<Result<(PathBuf, Vec<String>, Option<musico_core::mix::Mastered>), String>>, pub part: Arc<AtomicU32> }
 
@@ -232,8 +234,7 @@ impl App {
         let file = format!("media:{}", path.file_name().unwrap_or_default().to_string_lossy());
         let start = self.remote.as_ref().map_or(0.0, |r| r.shared.rec_at());
         // what was heard and what came in crossed the interface's buffers: move the take back by that much
-        let held = self.remote.as_ref().map_or(0, |r| r.shared.late.load(Ordering::Relaxed));
-        let late = (f64::from(self.buffer * 2 + held) / f64::from(self.sr)).min(1.0).min(secs * 0.5);
+        let late = self.late().min(1.0).min(secs * 0.5);
         let ins = self.rec_track();
         let n = 1 + self.doc.song().channels.iter().filter(|c| c.name.starts_with("Recording")).count();
         self.edit(|d| { d.add_audio(&file, &format!("Recording {n}"), start, secs, Some(ins), None); if let Some(c) = d.playlist.clips.last_mut() { c.off = late; c.len = ((secs - late) * d.bpm / 60.0).max(0.01); } d.mode = "song".into(); });
@@ -508,7 +509,7 @@ impl App {
         while let Some(d) = self.rec.as_ref().and_then(|r| r.done.try_recv().ok()) { match d { Ok((p, s, k)) => self.recorded(&p, s, k), Err(e) => self.fail(e) } }
         if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w, m)) => { if let Some(m) = m { self.assist.made = Some((f.clone(), m)); } self.assist.last = Some(f.clone()); self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without some sounds of {}: not everything could be loaded.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
     }
-    pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then_some(self.rec_track()); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
+    pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then(|| (self.rec_track(), self.set.num("monitor_vol").unwrap_or(1.0) as f32)); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
 
     /// The theme and the accent that were chosen.
     pub fn dress(&self) { look::set_theme(&self.ctx, if self.set.get("theme").is_empty() { "musico" } else { self.set.get("theme") }, Color32::from_hex(self.set.get("accent")).ok()); }
@@ -545,9 +546,9 @@ impl App {
         let Some(mut a) = self.ask.take() else { return };
         let mut done = None::<u8>;
         let ctx = self.ctx.clone();
-        let m = Modal::new(Id::unique("ask")).show(&ctx, |ui| {
+        let m = Modal::new(Id::unique(("ask", if let Ask::Tell(t, ..) = &a { t.as_str() } else { "" }))).show(&ctx, |ui| {
             ui.set_width(360.0);
-            let title = |ui: &mut Ui, s: &str| { ui.label(RichText::new(s).font(look::bold(16.0))); ui.add_space(6.0); };
+            let title = |ui: &mut Ui, s: &str| { ui.label(RichText::new(s).font(look::head(16.0))); ui.add_space(6.0); };
             let row = |ui: &mut Ui, names: &[&str], done: &mut Option<u8>| { ui.add_space(10.0); ui.with_layout(Layout::right_to_left(Align::Center), |ui| for (i, n) in names.iter().enumerate() {
                 let b = if i == 0 { Button::new(RichText::new(*n).color(th().ink)).fill(th().accent) } else { Button::new(*n) };
                 if ui.add(b).clicked() { *done = Some(i as u8); }
@@ -574,9 +575,10 @@ impl App {
                     }
                 }
                 Ask::Sure(t, s, _) => { title(ui, t); ui.label(s.as_str()); row(ui, &["OK", "Cancel"], &mut done); }
+                Ask::Tell(t, s, b) => { title(ui, t); for s in s { ui.label(s.as_str()); ui.add_space(5.0); } row(ui, &b.iter().map(|b| b.0).collect::<Vec<_>>(), &mut done); }
             }
         });
-        if m.should_close() && !matches!(a, Ask::Recover) && done.is_none() { done = Some(1); }
+        if m.should_close() && !matches!(a, Ask::Recover) && done.is_none() { done = Some(if matches!(a, Ask::Tell(..)) { 0 } else { 1 }); }
         if let Some(k) = done {
             match (a, k) {
                 (Ask::Name(_, s, f), 0) if !s.trim().is_empty() => f(self, s.trim().into()),
@@ -587,6 +589,7 @@ impl App {
                 (Ask::Record, 0) => self.open_recorder(),
                 (Ask::Record, 2) => self.record_notes("Play the keys: every note goes into the pattern. Space stops."),
                 (Ask::Sure(_, _, f), 0) => f(self),
+                (Ask::Tell(_, _, mut b), k) if (k as usize) < b.len() => b.swap_remove(k as usize).1(self),
                 _ => {}
             }
             return;
@@ -609,7 +612,7 @@ impl App {
         if let Some(e) = &self.export {
             let r = Rect::from_center_size(over.center(), vec2(320.0, 86.0));
             p.rect_filled(r, 10, t.panel3); p.rect_stroke(r, 10, Stroke::new(1.0, t.line2), StrokeKind::Inside);
-            look::put(&p, r.min + vec2(18.0, 16.0), Align2::LEFT_TOP, "Exporting WAV…", look::bold(14.0), t.text);
+            look::put(&p, r.min + vec2(18.0, 16.0), Align2::LEFT_TOP, "Exporting WAV…", look::head(14.0), t.text);
             let b = Rect::from_min_size(r.min + vec2(18.0, 50.0), vec2(284.0, 10.0));
             p.rect_filled(b, 5, t.sink1);
             p.rect_filled(Rect::from_min_size(b.min, vec2(b.width() * e.part.load(Ordering::Relaxed) as f32 / 1000.0, 10.0)), 5, t.accent);

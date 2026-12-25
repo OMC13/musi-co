@@ -27,7 +27,7 @@ impl App {
         c.horizontal(|ui| {
             let (dot, _) = ui.allocate_exact_size(vec2(12.0, 18.0), Sense::hover());
             ui.painter().circle_filled(dot.center(), 4.5, match how { How::On { .. } => hex("#3DD47A"), How::Starting => t.amber, _ => t.accent });
-            ui.label(RichText::new(name).font(bold(14.0)).color(color));
+            ui.label(RichText::new(name).font(head(14.0)).color(color));
             ui.label(RichText::new("VST3").font(mono(9.0)).color(t.dim));
         });
         // its window comes up by itself the first time, as in FL Studio
@@ -246,7 +246,7 @@ impl App {
                 let (r, _) = ui.allocate_exact_size(vec2(w, 38.0), Sense::hover());
                 shade(ui.painter(), r, 8, s.plate.0, s.plate.1);
                 icon(ui.painter(), pos2(r.left() + 24.0, r.center().y), 22.0, &u.glyph, s.ink);
-                let n = put(ui.painter(), pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, &u.label, bold(15.0), s.ink);
+                let n = put(ui.painter(), pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, &u.label, crate::look::head(15.0), s.ink);
                 put_in(ui.painter(), Rect::from_min_max(pos2(n.right() + 12.0, r.top() + 1.0), pos2(r.right() - 90.0, r.bottom())), Align::Min, &u.about, ui_font(11.5), alpha(s.ink, 0.8));
                 put(ui.painter(), pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, &u.family.to_uppercase(), bold(9.0), alpha(s.ink, 0.75));
             } else {

@@ -66,7 +66,7 @@ impl App {
             ui.allocate_rect(ws, Sense::click_and_drag());
             shade(ui.painter(), ws, 0, mix(t.ws1, Color32::BLACK, 0.12), t.ws2);
             let top = Rect::from_min_size(ws.min + vec2(26.0, 16.0), vec2(ws.width() - 52.0, 34.0));
-            let r = put(ui.painter(), top.left_center(), Align2::LEFT_CENTER, "Projects", bold(20.0), t.text);
+            let r = put(ui.painter(), top.left_center(), Align2::LEFT_CENTER, "Projects", head(20.0), t.text);
             put(ui.painter(), pos2(r.right() + 12.0, top.center().y + 2.0), Align2::LEFT_CENTER, &format!("{all} song{}", if all == 1 { "" } else { "s" }), ui_font(12.0), t.muted);
             let mut x = top.right();
             let mut right = |w: f32| { x -= w; let r = Rect::from_min_size(pos2(x, top.top() + 2.0), vec2(w, 30.0)); x -= 8.0; r };
@@ -182,7 +182,7 @@ impl App {
         let m = Modal::new(Id::unique("project")).show(&ctx, |ui| {
             ui.set_width(480.0);
             ui.spacing_mut().item_spacing.y = 6.0;
-            ui.label(RichText::new(if song.is_some() { "Edit look" } else { "New project" }).font(bold(16.0)));
+            ui.label(RichText::new(if song.is_some() { "Edit look" } else { "New project" }).font(head(16.0)));
             ui.add_space(8.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {

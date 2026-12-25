@@ -161,7 +161,7 @@ fn microphone_is_heard_and_recorded() {
     let d = Song::starter("t", 120.0);
     let (mut e, mut r) = Engine::new(SR, Planner::new(SR).plan(&d, &bank));
     let mut mic = r.mic.take().unwrap(); let mut rec = r.rec.take().unwrap();
-    r.send(Cmd::Monitor(Some(3))); r.send(Cmd::Record(true));
+    r.send(Cmd::Monitor(Some((3, 1.0)))); r.send(Cmd::Record(true));
     let mut o = vec![0f32; 256];
     let mut heard = 0f32;
     for k in 0..50 { for i in 0..128 { let x = ((k * 128 + i) as f32 * 0.05).sin() * 0.5; mic.push([x, x]).unwrap(); } e.fill(&mut o, 2); heard = heard.max(rms(&o)); }

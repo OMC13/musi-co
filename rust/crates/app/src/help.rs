@@ -32,7 +32,7 @@ fn hero(ui: &mut Ui, title: &str, about: &str) {
         let (r, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
         logo(ui.painter(), r);
         ui.add_space(6.0);
-        ui.vertical(|ui| { ui.label(RichText::new(title).font(bold(17.0))); ui.label(RichText::new(about).size(12.5).color(th().muted)); });
+        ui.vertical(|ui| { ui.label(RichText::new(title).font(head(17.0))); ui.label(RichText::new(about).size(12.5).color(th().muted)); });
     });
     ui.add_space(10.0);
 }
@@ -72,7 +72,7 @@ impl App {
         page(ui, body, |ui| {
             hero(ui, "Musi-Co", &format!("Version {} · made by Omar Cherif in Tunisia", musico_core::VERSION));
             for s in ["A free music studio: patterns, a piano roll, a playlist, a mixer, instruments, effects, VST3 plugins, recording, a looper and live voice effects.", "The whole program is written in Rust. There is no web browser inside it.",
-                "Free software under the GNU General Public License, version 3 or later. You may use it for any music, also to earn money with it.", "The recorded instruments and the sounds of Freesound have licences of their own; the sound library shows them beside each sound."] { ui.label(s); ui.add_space(6.0); }
+                "Free software under the GNU General Public License, version 3 or later. You may use it for any music, also to earn money with it.", "The recorded instruments and the sounds of Freesound have licences of their own; the sound library shows them beside each sound.", "The note check of Voice Live is SwiftF0 by Lars Nieradzik, under the MIT licence."] { ui.label(s); ui.add_space(6.0); }
             ui.horizontal(|ui| {
                 if ui.button("Musi-Co on GitHub").clicked() { ui.ctx().open_url(OpenUrl::new_tab(HOME)); }
                 if ui.button("Report a problem").clicked() { ui.ctx().open_url(OpenUrl::new_tab(format!("{HOME}/issues"))); }
@@ -111,7 +111,7 @@ impl App {
                 if ui.button("Reset").clicked() { self.set_folder_look(&key, None); }
             });
             ui.add_space(6.0);
-            ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover()); folder(ui.painter(), r, c, &g); ui.label(RichText::new(&name).font(bold(15.0))); });
+            ui.horizontal(|ui| { let (r, _) = ui.allocate_exact_size(vec2(54.0, 40.0), Sense::hover()); folder(ui.painter(), r, c, &g); ui.label(RichText::new(&name).font(head(15.0))); });
             ui.add_space(8.0);
             ui.label(RichText::new("Colour").font(bold(12.0)));
             ui.horizontal_wrapped(|ui| {

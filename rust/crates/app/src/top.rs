@@ -47,7 +47,7 @@ impl App {
         if x.hovered() || self.projects.open { ui.painter().rect_filled(x.rect, 8, alpha(t.panel3, 0.8)); }
         logo(ui.painter(), Rect::from_min_size(pos2(r1.left() + 10.0, cy - 13.0), Vec2::splat(26.0)));
         if x.clicked() { if self.projects.open { self.projects.open = false; } else { self.library(); } }
-        put(ui.painter(), pos2(r1.left() + 44.0, cy), Align2::LEFT_CENTER, "Musi-Co", bold(16.0), t.text);
+        put(ui.painter(), pos2(r1.left() + 44.0, cy), Align2::LEFT_CENTER, "Musi-Co", head(16.0), t.text);
 
         let compact = r1.width() < 1500.0;
         let mut m = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(r1.left() + 114.0, cy - 13.0), pos2(r1.left() + 640.0, cy + 13.0))).layout(Layout::left_to_right(Align::Center)));
@@ -212,7 +212,7 @@ impl App {
         if new.is_some() { let c = b.rect.center() + vec2(6.0, -7.0); ui.painter().circle_filled(c, 5.5, t.top1); ui.painter().circle_filled(c, 4.0, t.accent); }
         let b = b.on_hover_text(match &new { Some(v) => format!("Musi-Co {v} is ready"), None => "Updates".into() });
         if b.clicked() && new.is_none() { self.look_for_update(true); }
-        Popup::from_toggle_button_response(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| { ui.set_width(330.0); ui.label(RichText::new("Updates").font(bold(14.0))); self.update_ui(ui); });
+        Popup::from_toggle_button_response(&b).close_behavior(PopupCloseBehavior::CloseOnClickOutside).show(|ui| { ui.set_width(330.0); ui.label(RichText::new("Updates").font(head(14.0))); self.update_ui(ui); });
         x
     }
     /// The window has no frame of its own, so its edges are sized here.

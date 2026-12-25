@@ -92,7 +92,11 @@ impl App {
             if let Some(v) = knob(ui, Rect::from_min_size(r.min + vec2(40.0, 2.0), Vec2::splat(44.0)), "gain", g, &Range::new(-12.0, 36.0, 0.0).unit("dB"), "Microphone gain", t.accent) { self.set.set("mic_gain", v); self.monitor(); }
             let mut hear = self.set.flag("monitor");
             let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(r.left() + 104.0, r.top() + 12.0), r.max)));
-            if u.checkbox(&mut hear, "Hear myself (use headphones)").changed() { self.set.set("monitor", hear); self.monitor(); }
+            if u.checkbox(&mut hear, "Hear myself").on_hover_text("Use headphones: with loudspeakers it whistles.").changed() { self.set.set("monitor", hear); self.monitor(); }
+            let mut vol = self.set.num("monitor_vol").unwrap_or(1.0) * 100.0;
+            let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(r.left() + 214.0, r.top() + 12.0), r.max)));
+            u.spacing_mut().slider_width = 90.0;
+            if u.add_enabled(hear, Slider::new(&mut vol, 0.0..=150.0).suffix("%").fixed_decimals(0)).on_hover_text("How loud you hear yourself. It does not change what is recorded.").changed() { self.set.set("monitor_vol", vol / 100.0); self.monitor(); }
 
             let r = line(ui, 28.0);
             let left = self.mic_check.map(|t| (3.0 - t.elapsed().as_secs_f32()).max(0.0));
@@ -122,7 +126,7 @@ impl App {
             if ready { glow(ui.painter(), b, 21, t.accent); shade(ui.painter(), b, 21, if x.hovered() { mix(t.accent2, Color32::WHITE, 0.15) } else { t.accent2 }, t.accent); } else { raised(ui.painter(), b, 21, false); }
             let ink = if ready { Color32::WHITE } else { t.dim };
             let name = match self.rec_since.filter(|_| self.recording) { Some(at) => { let s = at.elapsed().as_secs(); format!("Stop   {}:{:02}", s / 60, s % 60) } None => "Record".into() };
-            let g = put(ui.painter(), b.center() + vec2(12.0, 0.0), Align2::CENTER_CENTER, &name, bold(15.0), ink);
+            let g = put(ui.painter(), b.center() + vec2(12.0, 0.0), Align2::CENTER_CENTER, &name, head(15.0), ink);
             icon(ui.painter(), pos2(g.left() - 16.0, b.center().y), 16.0, if self.recording { "stop" } else { "rec" }, ink);
             if x.clicked() { if self.recording { self.stop_recording(); } else { self.record_voice(); } }
             let r = line(ui, 18.0);

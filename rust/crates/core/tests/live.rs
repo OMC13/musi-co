@@ -19,7 +19,7 @@ fn hit(k: usize, r: &mut Rng, loud: f32) -> Vec<f32> {
         }
     }).collect()
 }
-fn setup(model: Model) -> Setup { Setup { model, drums: true, pitch: false, both: true, training: false, sens: 0.4, gate: 0.5, steady: 0.5, octave: 0, allowed: [true; 12], chord: Chord::One, tones: [true; 12], pads: [None; MAX], melody: None } }
+fn setup(model: Model) -> Setup { Setup { model, drums: true, pitch: false, both: true, training: false, ai: false, sens: 0.4, gate: 0.5, steady: 0.5, octave: 0, allowed: [true; 12], chord: Chord::One, tones: [true; 12], pads: [None; MAX], melody: None } }
 fn hear(l: &mut Listener, x: &[f32]) -> (Vec<(usize, Do)>, Vec<News>) {
     let (mut a, mut n) = (vec![], vec![]);
     for (b, c) in x.chunks(64).enumerate() { l.hear(c, 0.0, &mut |i, d| a.push((b * 64 + i, d)), &mut |e| n.push(e)); }
@@ -254,4 +254,25 @@ fn separate_notes_play_only_themselves() {
             if steady == 0.5 { assert!(extra <= most && miss <= lost); }
         }
     }
+}
+
+/// The delay test hears its own clicks through a cable that is 90 ms long.
+#[test]
+fn the_round_trip_is_measured() {
+    use musico_core::{engine::{Cmd, Engine}, model::Song, plan::Planner, sample::Bank};
+    let (mut e, mut r) = Engine::new(SR, Planner::new(SR).plan_wait(&Song::new("", 120.0), &Bank::new()));
+    let mut mic = r.mic.take().unwrap();
+    assert!(r.send(Cmd::Live(Some(Box::new(Listener::new(SR, Setup { training: true, ..setup(Model::default()) }))))));
+    assert!(r.send(Cmd::Measure(true)));
+    let mut wire = std::collections::VecDeque::from(vec![0f32; (SR * 0.09) as usize]);
+    let mut got = vec![];
+    for _ in 0..(SR * 7.0) as usize / 128 {
+        for _ in 0..128 { mic.push([wire.pop_front().unwrap(); 2]).unwrap(); }
+        let mut o = [0f32; 256];
+        e.fill(&mut o, 2);
+        wire.extend(o.iter().step_by(2));
+        while let Ok(n) = r.live.pop() { if let News::Round(h) = n { got.push(h); } }
+    }
+    assert_eq!(got.len(), 1);
+    for h in got[0] { assert!((h.expect("every click is heard") - 0.09).abs() < 0.005, "{:?}", got[0]); }
 }

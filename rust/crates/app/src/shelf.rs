@@ -80,7 +80,7 @@ impl App {
             shade(ui.painter(), ws, 0, mix(t.ws1, Color32::BLACK, 0.12), t.ws2);
             let top = Rect::from_min_size(ws.min + vec2(18.0, 12.0), vec2(ws.width() - 36.0, 34.0));
             icon(ui.painter(), pos2(top.left() + 10.0, top.center().y), 20.0, "grid", t.accent);
-            put(ui.painter(), pos2(top.left() + 30.0, top.center().y), Align2::LEFT_CENTER, "Plugin library", bold(17.0), t.text);
+            put(ui.painter(), pos2(top.left() + 30.0, top.center().y), Align2::LEFT_CENTER, "Plugin library", head(17.0), t.text);
             let f = Rect::from_min_size(pos2(top.left() + 190.0, top.top() + 2.0), vec2(320.0, 30.0));
             sunken(ui.painter(), f, 8);
             let e = ui.put(f.shrink2(vec2(10.0, 5.0)), TextEdit::singleline(&mut self.shelf.find).hint_text(RichText::new("Search instruments and effects…").color(t.dim)).frame(Frame::NONE).font(ui_font(13.0)));
@@ -115,7 +115,7 @@ impl App {
                 let mut c = ui.new_child(UiBuilder::new().max_rect(r).id_salt(title));
                 ScrollArea::vertical().id_salt(title).auto_shrink(false).show(&mut c, |ui| {
                     ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                    ui.label(RichText::new(format!("{title}  {}", list.len())).font(bold(14.0)));
+                    ui.label(RichText::new(format!("{title}  {}", list.len())).font(head(14.0)));
                     let mut kinds: Vec<&str> = vec![];
                     for x in &list { if !kinds.contains(&x.cat.as_str()) { kinds.push(&x.cat); } }
                     for k in kinds {
@@ -172,7 +172,7 @@ impl App {
         let r = body.shrink(12.0);
         plate(ui.painter(), Rect::from_min_size(r.min, vec2(156.0, 100.0)), &it, false);
         let x = r.left() + 172.0;
-        put_in(ui.painter(), Rect::from_min_size(pos2(x, r.top()), vec2(r.right() - x, 22.0)), Align::Min, &it.name, bold(16.0), t.text);
+        put_in(ui.painter(), Rect::from_min_size(pos2(x, r.top()), vec2(r.right() - x, 22.0)), Align::Min, &it.name, head(16.0), t.text);
         put_in(ui.painter(), Rect::from_min_size(pos2(x, r.top() + 22.0), vec2(r.right() - x, 18.0)), Align::Min, &it.about, ui_font(12.0), t.muted);
         let row = r.top() + 72.0;
         match it.drag.clone() {

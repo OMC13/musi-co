@@ -91,7 +91,7 @@ impl App {
             icon(ui.painter(), b.center(), 24.0, ic, t.accent2);
             let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(b.right() + 14.0, q.top() + 13.0), pos2(q.right() - 168.0, q.bottom()))));
             u.spacing_mut().item_spacing.y = 3.0;
-            u.label(RichText::new(name).font(bold(14.0)));
+            u.label(RichText::new(name).font(head(14.0)));
             u.label(RichText::new(about).size(11.5).color(t.muted));
             if btn(ui, Rect::from_min_size(pos2(q.right() - 158.0, q.center().y - 16.0), vec2(146.0, 32.0)), ("exp", i), go, i == 1 && free).clicked() && free { if i == 0 { self.export_wav(); } else { self.master_wav(); } }
         }
@@ -113,7 +113,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 8.0;
             let w = ui.available_width() - 12.0;
             let note = |ui: &mut Ui, s: &str| { ui.label(RichText::new(s).size(12.0).color(t.muted)); };
-            ui.label(RichText::new("Mix").font(bold(15.0)));
+            ui.label(RichText::new("Mix").font(head(15.0)));
             note(ui, "Musi-Co listens to every mixer track of the song and says what could be better. A track whose name says vocal or voice is taken as the singer.");
             let (r, _) = ui.allocate_exact_size(vec2(w, 30.0), Sense::hover());
             if let Some((_, p)) = &self.assist.job {
@@ -150,7 +150,7 @@ impl App {
             ui.spacing_mut().item_spacing.y = 8.0;
             let w = ui.available_width() - 12.0;
             let note = |ui: &mut Ui, s: &str| { ui.label(RichText::new(s).size(12.0).color(t.muted)); };
-            ui.label(RichText::new("Master").font(bold(15.0)));
+            ui.label(RichText::new("Master").font(head(15.0)));
             note(ui, "The last step: the whole song at the loudness of released music, with no peak over -1 dB.");
             ui.horizontal(|ui| { ui.label("Loudness"); ui.add(Slider::new(&mut self.assist.lufs, -20.0..=-6.0).step_by(0.5).suffix(" LUFS")); note(ui, "-14 suits YouTube and Spotify"); });
             ui.horizontal(|ui| {

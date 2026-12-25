@@ -132,7 +132,7 @@ impl App {
             ]]),
             Page::Io => {
                 let all = [From::Mic, From::Mix, From::Song];
-                let late = f64::from(self.buffer) * 2.0 / f64::from(self.sr) * 1000.0 + d.s.later;
+                let late = self.round_trip() * 1000.0 + d.s.later;
                 page("INPUT / OUTPUT".into(), vec![
                     vec![opt("SOURCE", at(&all, &c.from), &["MIC", "MIC + SONG", "SONG"], move |a, i| a.deck.s.cfg.from = all[i]), opt("MONITOR", usize::from(c.monitor), &ON, |a, i| a.deck.s.cfg.monitor = i == 1), num("OFFSET", d.s.later, (-100.0, 300.0, 1.0), format!("{:.0} ms", d.s.later), |a, v| a.deck.s.later = v), note("LOOP DELAY", format!("{late:.0} ms"))],
                     vec![num("INPUT LVL", f64::from(c.input), (-60.0, 12.0, 0.5), db(c.input), |a, v| a.deck.s.cfg.input = v as f32), num("OUTPUT LVL", f64::from(c.out), (-60.0, 6.0, 0.5), db(c.out), |a, v| a.deck.s.cfg.out = v as f32)],
@@ -208,7 +208,7 @@ impl App {
     fn loop_in(&mut self, ui: &mut Ui, r: Rect) {
         plate(ui.painter(), r);
         let r = r.shrink(11.0);
-        let a = put(ui.painter(), pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, "MUSI-CO", bold(15.0), Color32::WHITE);
+        let a = put(ui.painter(), pos2(r.left(), r.top() + 9.0), Align2::LEFT_CENTER, "MUSI-CO", head(15.0), Color32::WHITE);
         put(ui.painter(), pos2(a.right() + 8.0, r.top() + 10.0), Align2::LEFT_CENTER, "LOOPER 5", bold(12.0), GO);
         let y = r.top() + 26.0;
         let k = Rect::from_min_size(pos2(r.left(), y), Vec2::splat(46.0));

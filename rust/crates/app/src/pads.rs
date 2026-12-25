@@ -185,7 +185,7 @@ impl App {
         let mut c = ui.new_child(UiBuilder::new().max_rect(r));
         ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
-            ui.label(RichText::new(format!("Pad {}", i + 1)).font(bold(14.0)));
+            ui.label(RichText::new(format!("Pad {}", i + 1)).font(head(14.0)));
             ui.menu_button("Load a kit on all pads…", |ui| for (name, files) in packs::list() { if ui.button(&name).clicked() {
                 let ids: Vec<String> = self.edit(|d| files.iter().take(16).map(|f| d.add_channel(&sound_name(f), NewChannel::Sampler(f))).collect());
                 for (k, id) in ids.iter().enumerate() { self.on_pad(k, id); }

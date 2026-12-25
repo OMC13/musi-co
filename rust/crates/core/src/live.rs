@@ -3,6 +3,7 @@
 //! note is followed every 2.5 ms. Both follow the noise of the room and react only to what stands out from it.
 //! `Listener` runs in the audio thread and never allocates; `Model` is worked out by the window.
 use crate::dsp::{Biquad, Coef, Shape};
+use crate::swift::{Check, PIECE};
 use realfft::num_complex::Complex32;
 use realfft::{RealFftPlanner, RealToComplex};
 use serde::{Deserialize, Serialize};
@@ -294,6 +295,9 @@ pub struct Tracker {
     pub note: Option<i32>, sung: i32, pub raw: Option<f32>, unv: f32, since: f32, hold: f32, hold_max: f32, hold_min: Option<f32>,
     /// The last readings of an unbroken voice, newest last: note, sureness, loudness.
     past: [(f32, f32, f32); PAST], n: usize, new: f32, away: f32, oct: f32, pk: f32, dip: Option<f32>, re: bool,
+    /// What the note check heard, and how long ago (ms). It comes 30 to 50 ms late, so it never starts a note or holds one
+    /// back: it only says which octave the voice is in, which echo and bright vowels hide from the fast reader.
+    ai: Option<(f32, f32)>,
 }
 const PAST: usize = 64;
 fn midi(f: f32) -> f32 { 69.0 + 12.0 * (f / 440.0).log2() }
@@ -303,7 +307,7 @@ fn loud(rms: f32) -> f32 { let db = 20.0 * rms.max(1e-5).log10(); (35.0 + (db + 
 struct Line { mean: f32, /** half tones a second */ slope: f32, /** the farthest reading from the line */ off: f32, sure: f32 }
 
 impl Tracker {
-    fn new() -> Tracker { Tracker { steady: 0.5, octave: 0, al: [true; 12], note: None, sung: 0, raw: None, unv: 0.0, since: 0.0, hold: 0.0, hold_max: 0.0, hold_min: None, past: [(0.0, 0.0, 0.0); PAST], n: 0, new: 0.0, away: 0.0, oct: 0.0, pk: 0.0, dip: None, re: false } }
+    fn new() -> Tracker { Tracker { steady: 0.5, octave: 0, al: [true; 12], note: None, sung: 0, raw: None, unv: 0.0, since: 0.0, hold: 0.0, hold_max: 0.0, hold_min: None, past: [(0.0, 0.0, 0.0); PAST], n: 0, new: 0.0, away: 0.0, oct: 0.0, pk: 0.0, dip: None, re: false, ai: None } }
     /// No new note for a moment: a drum hit just fired, and its burst, or its fading low tail, is not a sung note.
     fn hold_off(&mut self, ms: f32) { self.hold = self.hold.max(ms); self.hold_max = 250.0; self.hold_min = None; self.fresh(); }
     fn fresh(&mut self) { self.n = 0; self.new = 0.0; self.away = 0.0; }
@@ -328,6 +332,7 @@ impl Tracker {
     pub fn feed(&mut self, r: Reading, ev: &mut impl FnMut(Ev)) {
         let (s, dt, rms) = (self.steady.clamp(0.0, 1.0), r.dt, r.rms);
         const SURE: f32 = 0.88;
+        if let Some(a) = &mut self.ai { a.1 += dt; if a.1 > 90.0 { self.ai = None; } }
         if self.hold > 0.0 { self.hold -= dt; }
         if self.hold_max > 0.0 {
             self.hold_max -= dt;
@@ -347,15 +352,21 @@ impl Tracker {
         }
         self.unv = 0.0;
         let mut m = midi(r.f);
+        let mut agreed = None;
+        if let Some((n, age)) = self.ai { let k = ((m - n) / 12.0).round(); if (m - n - 12.0 * k).abs() < 0.7 { m -= 12.0 * k; agreed = Some(age); } }
         // a moment exactly an octave away is a mistake of the pitch reader; an octave leap that holds is real
-        if self.note.is_some() && ((m - self.sung as f32).abs() - 12.0).abs() < 0.7 { self.oct += dt; if self.oct < 50.0 + 50.0 * s { m += if m > self.sung as f32 { -12.0 } else { 12.0 }; } } else { self.oct = 0.0; }
+        if self.note.is_some() && ((m - self.sung as f32).abs() - 12.0).abs() < 0.7 { self.oct += if agreed.is_some() { 1000.0 } else { dt }; if self.oct < 50.0 + 50.0 * s { m += if m > self.sung as f32 { -12.0 } else { 12.0 }; } } else { self.oct = 0.0; }
         self.raw = Some(m);
         // a leap between two readings is not a slide: what came before says nothing about where the voice goes now
         if self.n > 0 && (m - self.past[self.n - 1].0).abs() > 2.0 { self.n = 0; self.new = 0.0; }
         if self.n == PAST { self.past.copy_within(PAST / 2.., 0); self.n = PAST / 2; }
         self.past[self.n] = (m, r.conf, rms); self.n += 1; self.new += dt;
         let start = self.note.is_none() || self.re;
-        if !start { self.since += dt; }
+        if !start {
+            self.since += dt;
+            // the note began in the wrong octave: it moves at once
+            if agreed.is_some_and(|a| a + 5.0 < self.since) && ((m - self.sung as f32).abs() - 12.0).abs() < 0.7 && snap(m, &self.al) != self.sung { self.begin(m, rms, ev); return; }
+        }
         if self.hold > 0.0 { self.fresh(); return; }
         if start {
             // perhaps an octave leap: the next moments tell
@@ -391,13 +402,15 @@ const ON_MS: f32 = 10.0;
 const STAY: f32 = 16.0;
 const ON_SLOPE: f32 = 12.0;
 const SLOPE: f32 = 10.0;
+/// How long a take is listened to, in ms.
+pub const LOOK: u32 = 20;
 const ON_AHEAD: f32 = 0.03;
 
 // ---- the listener ----
 /// What the window decides.
 #[derive(Clone)]
 pub struct Setup {
-    pub model: Model, pub drums: bool, pub pitch: bool, pub both: bool, pub training: bool,
+    pub model: Model, pub drums: bool, pub pitch: bool, pub both: bool, pub training: bool, /** use the note check */ pub ai: bool,
     /// 0 to 1: how soft a hit still counts, how quiet a note, how much wobble is ignored.
     pub sens: f32, pub gate: f32, pub steady: f32, pub octave: i32, pub allowed: Allowed, pub chord: Chord,
     /// The scale chords are built from.
@@ -415,7 +428,12 @@ pub enum News {
     Heard { m: Option<f32>, note: Option<i32>, rms: f32 },
     /// The loudest moment of the last 30 ms with what a mouth sound has to pass, and the same for singing.
     Level { hit: [f32; 2], sung: [f32; 2] },
+    /// The delay test is over: how long after each click a clap came in, in seconds.
+    Round([Option<f32>; CLICKS]),
 }
+/// The delay test: so many clicks, the first after a second, so far apart.
+pub const CLICKS: usize = 8;
+pub const APART: f32 = 0.6;
 /// What to play, at which sample of the block.
 #[derive(Clone, Copy, Debug)]
 pub enum Do { Pad(u8, f32), On(i32, f32), Off(i32) }
@@ -430,6 +448,8 @@ pub struct Listener {
     pub trk: Tracker, lp: Biquad, dec: usize, dc: usize, dsr: f32, dring: Vec<f32>, dn: usize, hop: usize, since: usize, tmax: usize, w: usize, d: Vec<f32>, frame: Vec<f32>, pnoise: f32, tau: f32, shown: u32, playing: ([i32; 4], usize),
     /// Loudest and what has to be passed, for the mouth and for the voice; samples since they were told.
     bar: [[f32; 2]; 2], told: usize,
+    /// The note check, the piece being collected for it, and how many samples it was sent.
+    pub check: Option<Check>, piece: ([f32; PIECE], usize), sent: u64,
 }
 
 impl Listener {
@@ -460,9 +480,11 @@ impl Listener {
             dct: (1..=12).map(|k| std::array::from_fn(|i| (std::f32::consts::PI * k as f32 * (i as f32 + 0.5) / 24.0).cos() * (2f32 / 24.0).sqrt())).collect(),
             time: vec![0.0; 1024], freq: vec![Complex32::default(); 513], pw: vec![0.0; 512], back: vec![0.0; 512], xs: vec![0.0; 256],
             trk: Tracker::new(), lp: Biquad::with(Coef::new(Shape::Low, (0.45 * dsr).min(4000.0), -3.01, 0.0, sr)), dec, dc: 0, dsr, dring: vec![0.0; 2048], dn: 0, hop: (dsr * 0.0025).round() as usize, since: 0, tmax, w,
-            d: vec![1.0; tmax + 2], frame: vec![0.0; w + tmax + 2], pnoise: 0.001, tau: 0.0, shown: 0, playing: ([0; 4], 0), bar: [[0.0; 2]; 2], told: 0,
+            d: vec![1.0; tmax + 2], frame: vec![0.0; w + tmax + 2], pnoise: 0.001, tau: 0.0, shown: 0, playing: ([0; 4], 0), bar: [[0.0; 2]; 2], told: 0, check: None, piece: ([0.0; PIECE], 0), sent: 0,
         }
     }
+    /// Samples a second of what the note check is sent.
+    pub fn slow_rate(&self) -> f32 { self.dsr }
     /// The melody's notes that sound now.
     pub fn sounding(&self) -> &[i32] { &self.playing.0[..self.playing.1] }
     /// New settings in; the old ones come back, to be thrown away elsewhere.
@@ -547,7 +569,7 @@ impl Listener {
         let mut floor = (0.2 * 0.05f32.powf(s)).max(self.noise * (6.0 - 3.0 * s));
         if !train { floor = floor.max(self.set.model.min_peak * (1.5 - 1.2 * s)); }
         let len = |ms: u32| (ms as f32 / 1000.0 * sr).round() as usize;
-        let after = len(if train { 20 } else { self.set.model.ms.max(6) });
+        let after = len(if train { LOOK } else { self.set.model.ms.max(6) });
         for (i, &v) in x.iter().enumerate() {
             let n = self.total + i;
             self.ring[n % RING] = v;
@@ -594,6 +616,11 @@ impl Listener {
             self.dc = 0;
             self.dring[self.dn % 2048] = y;
             self.dn += 1; self.since += 1;
+            if let Some(c) = self.check.as_mut().filter(|_| self.set.ai) {
+                self.piece.0[self.piece.1] = y; self.piece.1 += 1;
+                if self.piece.1 == PIECE { self.piece.1 = 0; if c.to.push(self.piece.0).is_ok() { self.sent += PIECE as u64; } }
+                while let Ok(h) = c.from.pop() { self.trk.ai = (h.sure >= 0.55 && h.m > 30.0 && h.m < 100.0).then(|| (h.m, self.sent.saturating_sub(h.at) as f32 / self.dsr * 1000.0)); }
+            }
             if self.since < self.hop || self.dn < self.w + self.tmax { continue; }
             self.since = 0;
             let r = self.yin();
@@ -646,5 +673,25 @@ impl Listener {
         let den = a - 2.0 * b + c;
         self.tau = best as f32 + if den.abs() > 1e-12 { 0.5 * (a - c) / den } else { 0.0 };
         Reading { f: self.dsr / self.tau, conf: 1.0 - bv, rms, dt }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The fast reader hears the voice an octave too high; the note check, a little later, puts it right.
+    #[test]
+    fn the_note_check_settles_the_octave() {
+        let play = |tell: Option<usize>| {
+            let (mut t, mut got) = (Tracker::new(), vec![]);
+            for i in 0..80 {
+                if let Some(k) = tell && i >= k && (i - k) % 6 == 0 { t.ai = Some((57.02, 35.0)); }
+                t.feed(Reading { f: 440.0, conf: 0.95, rms: 0.1, dt: 2.5 }, &mut |e| got.push(e));
+            }
+            got.into_iter().filter_map(|e| if let Ev::On(p, _) = e { Some(p) } else { None }).collect::<Vec<_>>()
+        };
+        assert_eq!(play(None), [69]);
+        assert_eq!(play(Some(0)), [57]);
+        assert_eq!(play(Some(17)), [69, 57]);
     }
 }

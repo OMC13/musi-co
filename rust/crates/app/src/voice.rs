@@ -10,11 +10,13 @@ use musico_core::engine::Cmd;
 use musico_core::live::*;
 use musico_core::model::{Channel, NewChannel, Note, Song, Step};
 use musico_core::plan::key;
+use musico_core::swift::Check;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 /// Takes in one training, and the most that are kept.
@@ -43,19 +45,22 @@ fn about(k: Kind) -> &'static About { KINDS.iter().find(|a| a.kind == k).unwrap_
 struct Sound { id: String, kind: Kind, name: String, #[serde(default)] takes: Vec<Take> }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
-struct Saved { sounds: Vec<Sound>, drums: bool, pitch: bool, both: bool, sens: f32, gate: f32, steady: f32, octave: i32, ms: u32, /** the root of the scale; none: found by listening */ root: Option<usize>, scale: String, chord: usize, /** notes left out by hand */ off: [bool; 12] }
+struct Saved { sounds: Vec<Sound>, drums: bool, pitch: bool, both: bool, sens: f32, gate: f32, steady: f32, octave: i32, ms: u32, /** the root of the scale; none: found by listening */ root: Option<usize>, scale: String, chord: usize, /** notes left out by hand */ off: [bool; 12],
+    /** the small pitch model listens along */ ai: bool, /** the grid recorded notes go to, in beats; 0: as played */ grid: f64,
+    /** the measured way from the loudspeaker back in through the microphone (ms), and the devices it was measured with */ round: Option<(String, f64)> }
 impl Default for Saved {
     fn default() -> Saved {
         let s = |k: Kind, id: &str| Sound { id: id.into(), kind: k, name: about(k).name.into(), takes: vec![] };
-        Saved { sounds: vec![s(Kind::Kick, "kick"), s(Kind::Snare, "snare"), s(Kind::Hat, "hat"), s(Kind::Ohat, "ohat")], drums: true, pitch: true, both: true, sens: 0.4, gate: 0.5, steady: 0.5, octave: 0, ms: 12, root: None, scale: "chromatic".into(), chord: 0, off: [false; 12] }
+        Saved { sounds: vec![s(Kind::Kick, "kick"), s(Kind::Snare, "snare"), s(Kind::Hat, "hat"), s(Kind::Ohat, "ohat")], drums: true, pitch: true, both: true, sens: 0.4, gate: 0.5, steady: 0.5, octave: 0, ms: 12, root: None, scale: "chromatic".into(), chord: 0, off: [false; 12], ai: true, grid: 0.25, round: None }
     }
 }
 const CHORDS: [(&str, Chord); 5] = [("One note", Chord::One), ("Triads", Chord::Triad), ("Sevenths", Chord::Seventh), ("Power chords", Chord::Power), ("With the octave", Chord::Octave)];
+const GRIDS: [(&str, f64); 3] = [("Snap to 1/16", 0.25), ("Snap to 1/8", 0.5), ("Keep my feel", 0.0)];
 const SPEEDS: [(&str, u32); 3] = [("Fast · 6 ms", 6), ("Balanced · 12 ms", 12), ("Precise · 20 ms", 20)];
 
 /// What the listener was last told, apart from the model.
 #[derive(Clone, PartialEq)]
-struct Told { pads: [Option<(u64, i32)>; MAX], melody: Option<u64>, allowed: Allowed, tones: Allowed, nums: [f32; 3], octave: i32, flags: [bool; 4], chord: Chord, model: u64 }
+struct Told { pads: [Option<(u64, i32)>; MAX], melody: Option<u64>, allowed: Allowed, tones: Allowed, nums: [f32; 3], octave: i32, flags: [bool; 5], chord: Chord, model: u64 }
 
 pub struct Voice {
     path: PathBuf, s: Saved, pub on: bool, model: Option<Model>, rev: u64, told: Option<Told>,
@@ -70,14 +75,16 @@ pub struct Voice {
     pub own: Vec<Channel>,
     /// Since when sound comes only from the other socket of the interface.
     other: Option<Instant>,
+    /// When the delay test began.
+    measuring: Option<Instant>,
 }
 impl Voice {
     pub fn load(path: PathBuf) -> Voice {
         let s: Saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Voice { path, s: Saved { sounds: s.sounds.into_iter().take(MAX).collect(), ..s }, on: false, model: None, rev: 0, told: None, training: None, count: 0, flash: [None; MAX], last: String::new(), trail: VecDeque::new(), note: None, raw: None, hist: [0.0; 12], bars: [[0.0; 2]; 2], held: None, own: vec![], other: None }
+        Voice { path, s: Saved { sounds: s.sounds.into_iter().take(MAX).collect(), ..s }, on: false, model: None, rev: 0, told: None, training: None, count: 0, flash: [None; MAX], last: String::new(), trail: VecDeque::new(), note: None, raw: None, hist: [0.0; 12], bars: [[0.0; 2]; 2], held: None, own: vec![], other: None, measuring: None }
     }
     /// The sound card was opened again: its listener is gone.
-    pub fn lost(&mut self) { self.told = None; }
+    pub fn lost(&mut self) { self.told = None; self.measuring = None; }
     fn save(&self) -> Result<(), String> { serde_json::to_vec(&self.s).map_err(|e| e.to_string()).and_then(|b| musico_core::store::write_safely(&self.path, &b).map_err(|e| format!("Voice Live could not be saved: {e}"))) }
     /// Everything but the takes, to see whether something was changed.
     fn options(&mut self) -> String { let s = std::mem::take(&mut self.s.sounds); let o = serde_json::to_string(&self.s).unwrap_or_default(); self.s.sounds = s; o }
@@ -89,9 +96,16 @@ impl Voice {
         let mut a = match self.s.root.or(self.heard_key().map(|k| k.0)) { Some(r) if !every => allowed(r, &self.s.scale), _ => [true; 12] };
         for (a, off) in a.iter_mut().zip(self.s.off) { *a &= !off; }
         if !a.contains(&true) { a = [true; 12]; }
-        let tones = if !every { a } else { self.heard_key().map_or(a, |(r, minor)| allowed(r, if minor { "minor" } else { "major" })) };
+        let tones = if !every || self.s.off.contains(&true) { a } else { self.heard_key().map_or(a, |(r, minor)| allowed(r, if minor { "minor" } else { "major" })) };
         (a, tones)
     }
+    /// Takes a note out of the scale, or puts it in: from then on the scale is the person's own.
+    fn toggle(&mut self, i: usize) {
+        let mut a = self.scales().0;
+        a[i] ^= true;
+        if a.contains(&true) { self.only(a); }
+    }
+    fn only(&mut self, a: Allowed) { self.s.scale = "chromatic".into(); self.s.off = a.map(|x| !x); }
 }
 
 /// What this song says about the voice: the channel of each sound, and the melody's.
@@ -155,22 +169,73 @@ impl App {
         if v.own.len() > had { self.force_sync(); }
         let v = &mut self.voice;
         let (allowed, tones) = v.scales();
-        let told = Told { pads, melody, allowed, tones, nums: [v.s.sens, v.s.gate, v.s.steady], octave: v.s.octave, flags: [v.s.drums, v.s.pitch, v.s.both, v.training.is_some()], chord: CHORDS[v.s.chord.min(4)].1, model: v.rev };
+        let told = Told { pads, melody, allowed, tones, nums: [v.s.sens, v.s.gate, v.s.steady], octave: v.s.octave, flags: [v.s.drums, v.s.pitch, v.s.both, v.training.is_some() || v.measuring.is_some(), v.s.ai], chord: CHORDS[v.s.chord.min(4)].1, model: v.rev };
         if v.told.as_ref() == Some(&told) { return; }
-        let set = Setup { model: v.model.clone().unwrap_or_default(), drums: v.s.drums, pitch: v.s.pitch, both: v.s.both, training: v.training.is_some(), sens: v.s.sens, gate: v.s.gate, steady: v.s.steady, octave: v.s.octave, allowed, chord: told.chord, tones, pads, melody: told.melody };
-        let c = if v.told.is_none() { Cmd::Live(Some(Box::new(Listener::new(self.sr, set)))) } else { Cmd::LiveSet(Box::new(set)) };
+        let set = Setup { model: v.model.clone().unwrap_or_default(), drums: v.s.drums, pitch: v.s.pitch, both: v.s.both, training: told.flags[3], ai: v.s.ai, sens: v.s.sens, gate: v.s.gate, steady: v.s.steady, octave: v.s.octave, allowed, chord: told.chord, tones, pads, melody: told.melody };
+        let c = if v.told.is_none() { { let mut l = Listener::new(self.sr, set); l.check = Check::start(l.slow_rate()); Cmd::Live(Some(Box::new(l))) } } else { Cmd::LiveSet(Box::new(set)) };
         if self.remote.as_mut().is_some_and(|r| r.send(c)) { self.voice.told = Some(told); }
     }
     /// Where in the pattern the voice was when it made a sound that was understood at `beat`: it followed what left the
     /// loudspeaker one trip through the sound card earlier, and understanding took `ms`.
     fn voice_beat(&self, beat: f64, ms: f64) -> f64 {
         let s = self.doc.song();
-        let late = (f64::from(self.buffer) * 2.0 / f64::from(self.sr)).min(0.3) + ms / 1000.0;
+        let late = self.late().min(0.6) + ms / 1000.0;
         (beat - late * s.bpm / 60.0).rem_euclid(s.pattern_beats(s.cur()))
+    }
+    /// What the round trip was measured with: with anything else, it says nothing.
+    fn trip_key(&self) -> String { format!("{}|{}|{}|{}", self.device, self.mic.as_deref().unwrap_or(""), self.sr, self.buffer) }
+    fn measured(&self) -> Option<f64> { self.voice.s.round.as_ref().filter(|r| r.0 == self.trip_key()).map(|r| r.1 / 1000.0) }
+    /// Seconds through the sound card, out and in again: measured, or else what its buffers say.
+    pub fn round_trip(&self) -> f64 { self.measured().unwrap_or(f64::from(self.buffer) * 2.0 / f64::from(self.sr)) }
+    /// How long after the song's own time something played to it comes in: the round trip, and what plugins hold back.
+    pub fn late(&self) -> f64 { self.round_trip() + self.remote.as_ref().map_or(0.0, |r| f64::from(r.shared.late.load(Ordering::Relaxed))) / f64::from(self.sr) }
+    fn measure(&mut self) {
+        self.voice_on(true);
+        if self.mic.is_none() { return self.fail("The microphone is still starting. Try again when it listens."); }
+        self.stop();
+        self.voice.training = None;
+        self.voice.measuring = Some(Instant::now());
+        self.voice_frame();
+        self.send(Cmd::Measure(true));
+    }
+    fn delay_help(&mut self) {
+        let (ms, card, own) = (self.voice_delay(), self.round_trip() * 1000.0, self.measured().is_some());
+        let mut say = vec![
+            format!("Right now: the sound card {card:.0} ms, understanding the sound {} ms. Under about 30 ms feels instant.", self.voice.s.ms),
+            "• Use headphones with a cable. Bluetooth alone adds 150 ms or more.".into(),
+            "• Plug the microphone and the headphones into the same interface, with its newest driver, and choose ASIO in Settings.".into(),
+            "• Choose the smallest buffer that does not crackle.".into(),
+            "• Turn off “Hear my mic” if you hear yourself twice.".into(),
+            "• If what you record lands late, measure the delay: eight clicks play, and you clap on each. Recordings and the looper then line up by it.".into(),
+        ];
+        say.push(if own { format!("Recordings line up by {card:.0} ms, measured with these devices.") } else { format!("Recordings line up by about {card:.0} ms: what the sound card says, not measured yet.") });
+        let mut keys: Vec<(&'static str, Box<dyn FnOnce(&mut App)>)> = vec![("Close", Box::new(|_| {})), ("Measure my delay", Box::new(|a| a.measure()))];
+        if own { keys.push(("Forget the measurement", Box::new(|a| { a.voice.s.round = None; if let Err(e) = a.voice.save() { a.fail(e); } }))); }
+        self.ask = Some(Ask::Tell(format!("Delay ≈ {ms:.0} ms"), say, keys));
+    }
+    /// From the voice to the sound in the ears, in ms.
+    fn voice_delay(&self) -> f64 { self.round_trip() * 1000.0 + f64::from(self.voice.s.ms) }
+    /// The delay test is over.
+    fn tried(&mut self, heard: &[Option<f32>]) {
+        self.voice.measuring = None;
+        let (title, say) = match trip(heard) {
+            Err(e) => ("The delay was not measured".to_string(), vec![e]),
+            Ok(ms) => {
+                let card = f64::from(self.buffer) * 2.0 / f64::from(self.sr) * 1000.0;
+                self.voice.s.round = Some((self.trip_key(), ms));
+                if let Err(e) = self.voice.save() { self.fail(e); }
+                (format!("Round trip: {ms:.0} ms"), vec![format!("What you record from now on is moved back by {ms:.0} ms, with these devices. The sound card says about {card:.0} ms."),
+                    if ms - card > 40.0 { format!("That is {:.0} ms more: the card, its driver or Bluetooth hides some delay. An interface with its own driver, ASIO in Settings or a smaller buffer will feel much tighter.", ms - card) } else { "That is close, so nothing hides extra delay.".into() }])
+            }
+        };
+        let mut keys: Vec<(&'static str, Box<dyn FnOnce(&mut App)>)> = vec![("OK", Box::new(|_| {}))];
+        if title.starts_with("The") { keys.push(("Try again", Box::new(|a| a.measure()))); }
+        self.ask = Some(Ask::Tell(title, say, keys));
     }
     fn voice_news(&mut self, n: News) {
         let writing = self.recording_notes() && self.playing();
         match n {
+            News::Round(h) => if self.voice.measuring.is_some() { self.tried(&h) },
             News::Take(t) => {
                 let Some(i) = self.voice.training else { return };
                 let v = &mut self.voice;
@@ -184,19 +249,20 @@ impl App {
             News::Hit { hit, vel, beat } => {
                 let v = &mut self.voice;
                 let name = |i: Option<u8>| i.and_then(|i| v.s.sounds.get(i as usize)).map(|s| s.name.clone());
-                v.last = match hit.how { How::Tonal => "A sung note, left to the melody".into(), How::Ignored => format!("Not one of your sounds{}", name(hit.class).map(|n| format!(" (nearest: {n})")).unwrap_or_default()), _ => hit.to.iter().filter_map(|i| name(*i)).collect::<Vec<_>>().join(" + ") + &format!(" · velocity {vel:.0}") };
+                v.last = match hit.how { How::Tonal => "A sung note, left to the melody".into(), How::Ignored => format!("Not one of your sounds{}", name(hit.class).map(|n| format!(" (nearest: {n})")).unwrap_or_default()), _ => hit.to.iter().filter_map(|i| name(*i)).collect::<Vec<_>>().join(" + ") + &format!(" · velocity {vel:.0}{}", if hit.how == How::Trained { format!(" · {:.0}% sure, from your training", hit.sure.clamp(0.0, 1.0) * 100.0) } else { String::new() }) };
                 for i in hit.to.into_iter().flatten() {
                     self.voice.flash[i as usize] = Some(Instant::now());
                     if !writing { continue; }
                     let s = self.song();
                     let Some(c) = self.voice.s.sounds.get(i as usize).and_then(|x| pad_channel(&s, x)) else { continue };
                     let len = (s.pattern_beats(s.cur()) * 4.0).round().max(1.0) as usize;
-                    let at = (self.voice_beat(beat, f64::from(self.voice.s.ms)) * 4.0).round() as usize % len;
+                    let (beat, grid) = (self.voice_beat(beat, f64::from(self.voice.s.ms)), self.voice.s.grid);
+                    let at = (if grid > 0.0 { (beat / grid).round() * grid } else { beat } * 4.0).round() as usize % len;
                     self.edit(|d| {
                         let id = settle(d, &c);
                         let cell = d.cur_mut().data.entry(id).or_default();
-                        if c.kind == "sampler" && cell.notes.is_empty() { if cell.steps.len() <= at { cell.steps.resize(at + 1, Step::OFF); } cell.steps[at] = Step::Vel(f64::from(vel)); }
-                        else { cell.notes.push(Note { s: at as f64 / 4.0, d: 0.25, p: c.root, v: f64::from(vel) as _, ..Default::default() }); }
+                        if c.kind == "sampler" && cell.notes.is_empty() && grid > 0.0 { if cell.steps.len() <= at { cell.steps.resize(at + 1, Step::OFF); } cell.steps[at] = Step::Vel(f64::from(vel)); }
+                        else { cell.notes.push(Note { s: if grid > 0.0 { at as f64 / 4.0 } else { (beat * 1000.0).round() / 1000.0 }, d: 0.25, p: c.root, v: f64::from(vel) as _, ..Default::default() }); }
                     });
                 }
             }
@@ -224,14 +290,14 @@ impl App {
             }
         }
     }
-    /// Writes the melody note that was held into the pattern, on the grid chosen at the top.
+    /// Writes the melody note that was held into the pattern, on the grid chosen for recording.
     pub fn voice_note_end(&mut self, beat: Option<f64>) {
         let Some((ch, s, ps, v)) = self.voice.held.take() else { return };
         let e = self.voice_beat(beat.unwrap_or_else(|| self.pos()), 10.0);
         let song = self.song();
         let len = song.pattern_beats(song.cur());
         let e = if e < s { e + len } else { e };
-        let g = self.snap_beats().min(1.0);
+        let g = self.voice.s.grid;
         let on = |x: f64| if g > 0.0 { (x / g).round() * g } else { x };
         let (a, d) = (on(s), (on(e) - on(s)).max(if g > 0.0 { g } else { 0.06 }));
         let a = a.rem_euclid(len);
@@ -253,12 +319,12 @@ impl App {
         // the cable is in the other socket: say so, instead of listening to silence
         if loud > 0.02 || !on || self.want.pick == Pick::Both { self.voice.other = None; } else if other > 0.08 && self.voice.other.is_none() { self.voice.other = Some(Instant::now()); }
         level(ui.painter(), Rect::from_min_size(pos2(r.right() + 12.0, r.center().y - 6.0), vec2(130.0, 12.0)), if on { loud } else { 0.0 }, true);
-        let ms = f64::from(self.buffer) * 2.0 / f64::from(self.sr) * 1000.0 + f64::from(self.voice.s.ms);
+        let ms = self.voice_delay();
         let c = if ms > 60.0 { t.amber } else { t.pulse };
         let d = Rect::from_min_size(pos2(r.right() + 154.0, top.top() + 4.0), vec2(104.0, 24.0));
         ui.painter().rect(d, 12, alpha(c, 0.08), Stroke::new(1.0, alpha(c, 0.5)), StrokeKind::Inside);
         put_in(ui.painter(), d, Align::Center, &format!("Delay ≈ {ms:.0} ms"), ui_font(11.5), c);
-        ui.interact(d, ui.scope_id().with("delay"), Sense::hover()).on_hover_text("From your voice to the sound in your ears. A smaller buffer or ASIO in Settings makes it shorter.");
+        if ui.interact(d, ui.scope_id().with("delay"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand).on_hover_text("From your voice to the sound in your ears. Click to see how to make it shorter, and to measure it.").clicked() { self.delay_help(); }
         let rec = self.recording_notes();
         let rr = Rect::from_min_max(pos2(top.right() - 172.0, top.top()), top.max);
         if pill(ui, rr, "rec", if rec { "stop" } else { "rec" }, if rec { "Stop recording" } else { "Record into pattern" }, rec, hex("#FF3B30")).on_hover_text("Plays the pattern, and writes what your voice plays into it").clicked() { if rec { self.stop_recording(); } else { self.voice_on(true); self.record_notes("Perform: your voice goes into the pattern. Space stops."); } }
@@ -267,6 +333,11 @@ impl App {
         if pill(ui, hr, "hear", "lib:headphones", "Hear my mic", hear, t.pulse).on_hover_text("Your own voice in the headphones too. With loudspeakers it whistles.").clicked() { self.set.set("monitor", !hear); self.monitor(); }
         let say = Rect::from_min_max(pos2(d.right() + 12.0, top.top()), pos2(hr.left() - 10.0, top.bottom()));
         if let Some(e) = self.trouble.clone().filter(|_| on && self.mic.is_none() && !self.opening) { put_in(ui.painter(), say, Align::Min, &e, ui_font(12.0), t.amber); }
+        else if let Some(at) = self.voice.measuring {
+            let n = ((at.elapsed().as_secs_f32() - 1.0) / APART + 1.0).floor().clamp(0.0, CLICKS as f32);
+            if at.elapsed().as_secs_f32() > 9.0 { self.voice.measuring = None; self.send(Cmd::Measure(false)); }
+            put_in(ui.painter(), say, Align::Min, &format!("Clap, or say “ta”, right on each click: {n} of {CLICKS}"), bold(12.5), t.accent);
+        }
         else if self.voice.other.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) {
             let (n, to) = if self.want.pick == Pick::First { (2, Pick::Second) } else { (1, Pick::First) };
             if btn(ui, say.shrink2(vec2(0.0, 3.0)), "other", &format!("Your mic is in input {n}: use it"), true).clicked() { self.voice.other = None; self.want.pick = to; self.reopen(); }
@@ -290,7 +361,7 @@ impl App {
         let r = r.shrink(13.0);
         let mut on = self.voice.s.drums;
         if led(ui, pos2(r.left() + 7.0, r.top() + 9.0), 5.5, "drums", on, t.pulse, "Your mouth sounds play drums").clicked() || ui.interact(Rect::from_min_size(pos2(r.left() + 18.0, r.top()), vec2(100.0, 20.0)), ui.scope_id().with("drums name"), Sense::click()).on_hover_text("Your mouth sounds play drums").clicked() { on = !on; self.voice.s.drums = on; }
-        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 9.0), Align2::LEFT_CENTER, "Mouth sounds", bold(14.0), if on { t.text } else { t.dim });
+        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 9.0), Align2::LEFT_CENTER, "Mouth sounds", head(14.0), if on { t.text } else { t.dim });
         // how well they are told apart
         if let Some(x) = self.voice.model.as_ref().and_then(|m| m.test) {
             let pair = x.worst.and_then(|(a, b)| Some((self.voice.s.sounds.get(a)?.name.clone(), self.voice.s.sounds.get(b)?.name.clone())));
@@ -330,7 +401,7 @@ impl App {
             p.rect_stroke(ic, 9, Stroke::new(1.0, alpha(color, 0.45 * k)), StrokeKind::Inside);
             icon(p, ic.center(), if lit > 0.5 { side * 0.76 } else { side * 0.64 }, a.icon, if lit > 0.4 { Color32::WHITE } else { alpha(mix(color, Color32::WHITE, 0.25), k) });
             let tx = Rect::from_min_max(pos2(ic.right() + 9.0, ic.top()), pos2(q.right() - 8.0, ic.bottom()));
-            put_in(p, Rect::from_min_size(tx.min, vec2(tx.width(), side * 0.5 + 1.0)), Align::Min, &name, bold(14.0), if on { mix(color, t.text, 0.3) } else { t.dim });
+            put_in(p, Rect::from_min_size(tx.min, vec2(tx.width(), side * 0.5 + 1.0)), Align::Min, &name, head(14.0), if on { mix(color, t.text, 0.3) } else { t.dim });
             let sub = if training { "make the sound…".into() } else if takes == 0 { a.hint.to_string() } else { format!("{takes} takes · {}", a.hint) };
             put_in(p, Rect::from_min_max(pos2(tx.left(), tx.center().y), tx.max), Align::Min, &sub, ui_font(11.0), t.muted);
             let heard = resp.is_pointer_button_down_on() || resp.clicked();
@@ -420,7 +491,7 @@ impl App {
         let r = r.shrink(13.0);
         let mut on = self.voice.s.pitch;
         if led(ui, pos2(r.left() + 7.0, r.top() + 10.0), 5.5, "pitch", on, t.accent, "Your singing, humming and whistling play notes").clicked() || ui.interact(Rect::from_min_size(pos2(r.left() + 18.0, r.top()), vec2(64.0, 20.0)), ui.scope_id().with("pitch name"), Sense::click()).on_hover_text("Your singing, humming and whistling play notes").clicked() { on = !on; self.voice.s.pitch = on; }
-        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Singing", bold(14.0), if on { t.text } else { t.dim });
+        put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Singing", head(14.0), if on { t.text } else { t.dim });
         let s = self.song();
         let own = choice(&s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id));
         let now = match (own, melody_channel(&s, &self.ch)) { (Some(c), _) => c.name.clone(), (_, Cow::Borrowed(c)) => format!("{} (automatic)", c.name), (_, Cow::Owned(c)) => format!("{} (built in)", c.name) };
@@ -429,7 +500,7 @@ impl App {
         let bar = if self.voice.on && on { self.voice.bars[1] } else { [0.0; 2] };
         if let Some(v) = sense(ui, Rect::from_min_size(pos2(r.left(), r.top() + 26.0), vec2(r.width(), 44.0)), "gate", self.voice.s.gate, 0.5, bar, t.accent, "Higher hears a softer voice; lower ignores the room. It does not touch the mouth sounds.") { self.voice.s.gate = v; }
 
-        let foot = 134.0;
+        let foot = 166.0;
         let area = Rect::from_min_max(pos2(r.left(), r.top() + 78.0), pos2(r.right(), r.bottom() - foot));
         let (c, rad) = (area.center(), (area.height().min(area.width()) / 2.0 - 4.0).max(40.0));
         let (a, _) = self.voice.scales();
@@ -449,15 +520,24 @@ impl App {
             for k in 0..6 { p.add(Shape::convex_polygon(vec![v[k], v[k + 1], v[12 - k], v[13 - k]], fill, Stroke::new(0.7, fill))); }
             put(p, pt(mid, 0.85), Align2::CENTER_CENTER, NOTES[i], bold((rad * 0.105).clamp(10.0, 15.0)), if lit { t.ink } else if a[i] { t.text } else { t.dim });
         }
+        // how far from the middle of the note it is
+        let cents = self.voice.raw.map(|m| (m - m.round()) * 100.0);
+        if let Some(c0) = cents {
+            let ink = if c0.abs() < 15.0 { t.pulse } else { t.amber };
+            let at = |k: f32| { let g = -std::f32::consts::FRAC_PI_2 + c0 / 50.0 * std::f32::consts::PI * 0.4 * k; c + vec2(g.cos(), g.sin()) * rad * 0.46 };
+            p.line((0..=12).map(|k| at(k as f32 / 12.0)).collect(), Stroke::new(4.0, ink));
+            p.circle_filled(at(1.0), 3.5, ink);
+            put(p, c + vec2(0.0, rad * 0.07), Align2::CENTER_CENTER, &format!("{:+.0}¢", c0.round() + 0.0), mono((rad * 0.085).clamp(10.0, 13.0)), ink);
+        }
         // where the voice is exactly
         if let Some(m) = self.voice.raw {
             let ang = (m / 12.0 - 0.25).rem_euclid(1.0) * std::f32::consts::TAU;
             let d = vec2(ang.cos(), ang.sin());
             p.line_segment([c + d * rad * 0.52, c + d * rad * 0.68], Stroke::new(3.0, t.pulse));
         }
-        put(p, c - vec2(0.0, rad * 0.12), Align2::CENTER_CENTER, &self.voice.note.map_or("—".into(), |n| format!("{}{}", NOTES[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)), bold((rad * 0.3).clamp(18.0, 44.0)), if self.voice.note.is_some() { t.accent } else { t.dim });
+        put(p, c - vec2(0.0, rad * 0.17), Align2::CENTER_CENTER, &self.voice.note.map_or("—".into(), |n| format!("{}{}", NOTES[n.rem_euclid(12) as usize], n.div_euclid(12) - 1)), bold((rad * 0.3).clamp(18.0, 44.0)), if self.voice.note.is_some() { t.accent } else { t.dim });
         // the last seconds of the voice, as a line
-        let g = Rect::from_center_size(c + vec2(0.0, rad * 0.26), vec2(rad * 0.86, rad * 0.32));
+        let g = Rect::from_center_size(c + vec2(0.0, rad * 0.32), vec2(rad * 0.8, rad * 0.3));
         let seen: Vec<f32> = self.voice.trail.iter().filter_map(|x| *x).collect();
         if let (Some(lo), Some(hi)) = (seen.iter().copied().reduce(f32::min), seen.iter().copied().reduce(f32::max)) {
             let (mid, span) = ((lo + hi) / 2.0, (hi - lo).max(5.0));
@@ -469,7 +549,7 @@ impl App {
         }
         if resp.clicked() && let Some(q) = resp.interact_pointer_pos() {
             let d = q - c;
-            if (0.62..1.05).contains(&(d.length() / rad)) { let i = ((d.angle() / std::f32::consts::TAU + 0.25) * 12.0).round().rem_euclid(12.0) as usize; if a[i] || self.voice.s.off[i] { self.voice.s.off[i] ^= true; } }
+            if (0.62..1.05).contains(&(d.length() / rad)) { let i = ((d.angle() / std::f32::consts::TAU + 0.25) * 12.0).round().rem_euclid(12.0) as usize; self.voice.toggle(i); }
         }
 
         // key, scale, chords
@@ -480,9 +560,23 @@ impl App {
         let auto = match self.voice.heard_key() { Some((k, m)) => format!("Auto: {}{}", NOTES[k], if m { "m" } else { "" }), None => "Auto".into() };
         if let Some(i) = pick(ui, cell(0), "key", &self.voice.s.root.map_or(auto.clone(), |k| NOTES[k % 12].into()), || std::iter::once(auto.clone()).chain(NOTES.iter().map(|n| n.to_string())).collect()) { self.voice.s.root = i.checked_sub(1); self.voice.hist = [0.0; 12]; }
         let sc = SCALES.iter().find(|x| x.0 == self.voice.s.scale).unwrap_or(&SCALES[0]);
-        if let Some(i) = pick(ui, cell(1), "scale", sc.1, || SCALES.iter().map(|x| x.1.to_string()).collect()) { self.voice.s.scale = SCALES[i].0.into(); self.voice.s.off = [false; 12]; }
+        if let Some(i) = pick(ui, cell(1), "scale", if self.voice.s.off.contains(&true) { "My notes" } else { sc.1 }, || SCALES.iter().map(|x| x.1.to_string()).collect()) { self.voice.s.scale = SCALES[i].0.into(); self.voice.s.off = [false; 12]; }
         if let Some(i) = pick(ui, cell(2), "chord", CHORDS[self.voice.s.chord.min(4)].0, || CHORDS.iter().map(|x| x.0.to_string()).collect()) { self.voice.s.chord = i; }
-        let y = y + 52.0;
+        // how it is followed and written down
+        let y = y + 46.0;
+        let mut ai = self.voice.s.ai;
+        const AI: &str = "A small pitch model (SwiftF0) listens along and keeps notes in the right octave. It runs on this computer, with no internet.";
+        let q = cell(0).with_min_y(y).with_max_y(y + 25.0);
+        if led(ui, pos2(q.left() + 7.0, q.center().y), 5.0, "ai", ai, t.pulse, AI).clicked() || ui.interact(q.with_min_x(q.left() + 16.0), ui.scope_id().with("ai name"), Sense::click()).on_hover_text(AI).clicked() { ai = !ai; self.voice.s.ai = ai; }
+        put_in(ui.painter(), q.with_min_x(q.left() + 19.0), Align::Min, "AI note check", ui_font(12.0), if ai { t.text } else { t.dim });
+        if btn(ui, cell(1).with_min_y(y).with_max_y(y + 25.0), "learn", "Use the notes I sang", false).on_hover_text("Keeps only the notes you sang in the last while").clicked() {
+            let sum: f32 = self.voice.hist.iter().sum();
+            if sum < 0.5 { self.say("Sing or hum your melody first, then press this."); } else { let a = self.voice.hist.map(|h| h / sum > 0.04); self.voice.only(a); self.voice.hist = [0.0; 12]; }
+        }
+        let g = cell(2).with_min_y(y).with_max_y(y + 25.0);
+        if let Some(i) = pick(ui, g, "grid", GRIDS.iter().find(|x| x.1 == self.voice.s.grid).unwrap_or(&GRIDS[0]).0, || GRIDS.iter().map(|x| x.0.to_string()).collect()) { self.voice.s.grid = GRIDS[i].1; }
+        ui.interact(g, ui.scope_id().with("grid tip"), Sense::hover()).on_hover_text("Where the notes you record land");
+        let y = y + 38.0;
         let k = |i: usize| Rect::from_min_size(pos2(r.left() + 70.0 * i as f32, y), vec2(66.0, 74.0));
         if let Some(v) = labelled(ui, k(0), "steady", f64::from(self.voice.s.steady), &Range::new(0.0, 1.0, 0.5), "Steadiness", t.accent) { self.voice.s.steady = v as f32; }
         let mut o = Range::new(-3.0, 3.0, 0.0).both();
@@ -495,7 +589,9 @@ impl App {
         let t = th();
         let base = self.voice.note.map_or(48 + 12 * self.voice.s.octave, |n| (n - 5).div_euclid(12) * 12).clamp(12, 96);
         let lit: Vec<i32> = self.voice.note.map_or(vec![], |n| { let (v, k) = chord(n, &self.voice.scales().1, CHORDS[self.voice.s.chord.min(4)].1); v[..k].to_vec() });
-        let resp = ui.interact(r, ui.scope_id().with("keys"), Sense::click()).on_hover_text("Click to hear the instrument");
+        let resp = ui.interact(r, ui.scope_id().with("keys"), Sense::click()).on_hover_text("Click to hear the instrument. Right-click a key to take its note out of your scale, or to put it back. Dark keys are not in it.");
+        let (a, _) = self.voice.scales();
+        let of = |n: i32| a[n.rem_euclid(12) as usize];
         let w = r.width() / 15.0;
         const WHITE: [i32; 7] = [0, 2, 4, 5, 7, 9, 11];
         let white = |i: usize| base + (i / 7) as i32 * 12 + WHITE[i % 7];
@@ -504,16 +600,26 @@ impl App {
         for i in 0..15 {
             let q = Rect::from_min_size(pos2(r.left() + w * i as f32, r.top()), vec2(w - 1.0, r.height()));
             let on = lit.contains(&white(i));
-            p.rect_filled(q, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, if on { t.accent } else { hex("#E4E6EA") });
-            if i % 7 == 0 { put(p, pos2(q.center().x, q.bottom() - 7.0), Align2::CENTER_CENTER, &format!("C{}", white(i).div_euclid(12) - 1), bold(8.5), if on { t.ink } else { hex("#6B707B") }); }
+            p.rect_filled(q, CornerRadius { nw: 0, ne: 0, sw: 3, se: 3 }, if on { t.accent } else if of(white(i)) { hex("#E4E6EA") } else { hex("#7B7F88") });
+            if i % 7 == 0 { put(p, pos2(q.center().x, q.bottom() - 7.0), Align2::CENTER_CENTER, &format!("C{}", white(i).div_euclid(12) - 1), bold(8.5), if on { t.ink } else { hex("#4B4F58") }); }
         }
-        for (n, q) in (0..15).filter_map(black) { p.rect_filled(q, CornerRadius { nw: 0, ne: 0, sw: 2, se: 2 }, if lit.contains(&n) { t.accent } else { hex("#1B1D22") }); }
+        for (n, q) in (0..15).filter_map(black) { p.rect_filled(q, CornerRadius { nw: 0, ne: 0, sw: 2, se: 2 }, if lit.contains(&n) { t.accent } else { hex("#1B1D22") }); if !of(n) && !lit.contains(&n) { p.circle_filled(pos2(q.center().x, q.bottom() - 7.0), 2.0, hex("#7B7F88")); } }
+        let under = |at: Pos2| (0..15).filter_map(black).find(|x| x.1.contains(at)).map_or_else(|| white((((at.x - r.left()) / w) as usize).min(14)), |x| x.0);
+        if resp.secondary_clicked() && let Some(at) = resp.interact_pointer_pos() { self.voice.toggle(under(at).rem_euclid(12) as usize); }
         if (resp.is_pointer_button_down_on() || resp.clicked()) && ui.input(|i| i.pointer.primary_pressed()) && let Some(at) = resp.interact_pointer_pos() {
-            let n = (0..15).filter_map(black).find(|x| x.1.contains(at)).map_or_else(|| white((((at.x - r.left()) / w) as usize).min(14)), |x| x.0);
+            let n = under(at);
             let s = self.song();
             if let Some(k) = self.place(&melody_channel(&s, &self.ch).id) { self.send(Cmd::On { ch: k, pitch: n, vel: 100.0 }); self.send(Cmd::Off { ch: k, pitch: n }); }
         }
     }
+}
+/// The round trip in ms, from how late each clap came in. The first one only finds the beat.
+fn trip(heard: &[Option<f32>]) -> Result<f64, String> {
+    let mut v: Vec<f32> = heard.iter().skip(1).filter_map(|x| *x).collect();
+    if v.len() < 4 { return Err(format!("Only {} of the claps were heard. Look at the level of the microphone, and clap a little louder.", v.len())); }
+    v.sort_by(f32::total_cmp);
+    if v[v.len() - 1] - v[0] > 0.12 { return Err("The claps were too uneven to tell. Try again, as steadily as you can.".into()); }
+    Ok((f64::from(v[v.len() / 2]) * 1000.0).round().max(0.0))
 }
 /// A round button with an icon.
 fn pill(ui: &mut Ui, r: Rect, id: &str, ic: &str, label: &str, on: bool, color: Color32) -> Response {
@@ -558,6 +664,13 @@ mod tests {
     use super::*;
     use musico_core::{engine::Engine, plan::Planner, sample::Bank};
 
+    #[test]
+    fn the_round_trip_is_the_middle_clap() {
+        let some = |v: &[f32]| v.iter().map(|x| (*x >= 0.0).then_some(*x)).collect::<Vec<_>>();
+        assert_eq!(trip(&some(&[0.4, 0.05, 0.052, 0.06, -1.0, 0.048, 0.051])), Ok(51.0));
+        assert!(trip(&some(&[0.05, 0.05, 0.05, 0.05, -1.0])).is_err());
+        assert!(trip(&some(&[0.05, 0.05, 0.3, 0.05, 0.05])).is_err());
+    }
     /// A song with nothing in its rack: every mouth sound and the singing still play something, until told not to.
     #[test]
     fn an_empty_song_can_be_heard() {
