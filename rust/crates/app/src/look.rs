@@ -190,6 +190,9 @@ fn trace(pm: &mut tiny_skia::Pixmap, d: &str, w: f32, strength: f32) -> Option<(
 }
 /// Icons the old interface drew with its own markup.
 const EXTRA: &[(&str, &str, bool)] = &[
+    ("t:draw", "M4 20l1-4.5L16.5 4l3.5 3.5L8.5 19zM14 6.5L17.5 10", true), ("t:paint", "M20.5 3.5c-3 .8-8.5 6.2-10.5 9.5l1.8 1.8c3.3-2 8-7.8 8.7-11.3zM9 14c-2.5 0-3 1.8-3.2 3.5S4.5 20 3 20c3.5 1.5 8 .5 8-3.700", true),
+    ("t:erase", "M8.5 19.5L3 14l9.5-9.5L20 12l-7.5 7.5zM8 9l7.5 7.500M12 19.500h8.500", true), ("t:mute", "M3 9.5v5h4l5 4.5V5L7 9.5zM16.5 9.5l5 5M21.5 9.5l-5 5", true), ("t:magnet", "M5 3v9a7 7 0 0 0 14 0V3h-4.5v9a2.5 2.5 0 0 1-5 0V3zM5 7h4.500M14.5 7H19", true),
+    ("prev", "M16 4.5v15L6 12z", false), ("next", "M8 4.5v15L18 12z", false), ("export", "M12 15V3M7.5 7.5L12 3l4.5 4.500M4 14v6h16v-6", true),
     ("crescent", "M15 4.2a8.5 8.5 0 1 0 0 15.6a7.9 7.9 0 1 1 0-15.6zM17 8.4l1.1 2.3 2.5.3-1.8 1.7.5 2.5-2.3-1.2-2.3 1.2.5-2.5-1.8-1.7 2.5-.3z", false),
     ("down", "M12 3v12M7 10l5 5 5-5M4 20h16", true), ("loop", "M17 2l4 4-4 4M3 11V9a3 3 0 0 1 3-3h15M7 22l-4-4 4-4M21 13v2a3 3 0 0 1-3 3H3", true), ("files", "M2.5 4.5h7.2l2 2.8h9.8v12.2h-19z", false), ("play", "M7 4.5v15l12.5-7.5z", false), ("stop", "M6 6h12v12H6z", false), ("rec", "M12 5a7 7 0 1 0 0 14a7 7 0 1 0 0-14z", false), ("prev", "M16 5v14l-10-7z", false), ("next", "M8 5v14l10-7z", false),
     ("gear", "M12 8.6a3.4 3.4 0 1 0 0 6.8a3.4 3.4 0 1 0 0-6.8zM10.4 2.5h3.2l.5 2.6l1.9.8l2.2-1.5l2.3 2.3l-1.5 2.2l.8 1.9l2.6.5v3.2l-2.6.5l-.8 1.9l1.5 2.2l-2.3 2.3l-2.2-1.5l-1.9.8l-.5 2.6h-3.2l-.5-2.6l-1.9-.8l-2.2 1.5l-2.3-2.3l1.5-2.2l-.8-1.9l-2.6-.5v-3.2l2.6-.5l.8-1.9l-1.5-2.2l2.3-2.3l2.2 1.5l1.9-.8z", true),

@@ -312,7 +312,7 @@ impl App {
             if (writing && !project) || self.ask.is_some() || self.projects.dialog() { continue; }
             if m.command {
                 match k {
-                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_project(), Key::O if m.shift => self.open_file(), Key::O => if self.projects.open { self.projects.open = false; } else { self.library(); }, Key::R if m.shift => { self.open_copilot(2); self.master_wav(); } Key::R => self.export_wav(),
+                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_project(), Key::O if m.shift => self.open_file(), Key::O => if self.projects.open { self.projects.open = false; } else { self.library(); }, Key::R if m.shift => { self.open_copilot(2); self.master_wav(); } Key::R => self.wins.toggle(&ctx, Win::Export),
                     Key::Z if m.shift => { self.doc.redo(); } Key::Z => { if !self.doc.undo() { self.say("Nothing to undo"); } } Key::Y => { self.doc.redo(); }
                     Key::T => self.set_typing(!self.typing), Key::A => self.select_all(), Key::B => self.duplicate(), Key::Q => self.quantize(),
                     _ => {}
@@ -506,7 +506,7 @@ impl App {
         }
         if self.mic_check.is_some_and(|t| t.elapsed().as_secs_f32() > 3.0) && self.remote.as_ref().is_some_and(|r| r.shared.recording.load(Ordering::Relaxed)) { self.send(Cmd::Record(false)); if let Some(r) = &self.rec { r.stop(); } }
         while let Some(d) = self.rec.as_ref().and_then(|r| r.done.try_recv().ok()) { match d { Ok((p, s, k)) => self.recorded(&p, s, k), Err(e) => self.fail(e) } }
-        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w, m)) => { if let Some(m) = m { self.assist.made = Some((f.clone(), m)); } self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without some sounds of {}: not everything could be loaded.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
+        if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w, m)) => { if let Some(m) = m { self.assist.made = Some((f.clone(), m)); } self.assist.last = Some(f.clone()); self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without some sounds of {}: not everything could be loaded.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
     }
     pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then_some(self.rec_track()); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
 

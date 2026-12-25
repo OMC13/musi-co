@@ -299,7 +299,7 @@ impl App {
             if it(ui, "Rename the song…", "") { self.rename_song(); }
             ui.menu_button("Auto-save", |ui| { let now = self.set.num("autosave").unwrap_or(0.0); for m in crate::settings::EVERY { if ui.selectable_label(now == m, crate::settings::every(m)).clicked() { self.set.set("autosave", m); } } });
             ui.separator();
-            if it(ui, "Export WAV…", "Ctrl+R") { self.export_wav(); }
+            if it(ui, "Export WAV…", "Ctrl+R") { self.wins.open(&self.ctx.clone(), Win::Export); }
             if it(ui, "Master and export…", "Ctrl+Shift+R") { self.open_copilot(2); self.master_wav(); }
             if it(ui, "Add a sound file…", "") && let Some(f) = crate::app::ask_sound() { self.add_sound_file(&f, None); }
             ui.separator();

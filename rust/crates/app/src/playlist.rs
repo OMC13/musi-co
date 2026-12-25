@@ -35,7 +35,7 @@ impl App {
         let s = self.song();
         let mut x = head.left();
         let tools = [Tool::Draw, Tool::Paint, Tool::Delete, Tool::Mute];
-        let b: Vec<(&str, bool)> = ["Draw", "Paint", "Delete", "Mute"].into_iter().zip(tools.iter().map(|k| *k == self.tool)).collect();
+        let b: Vec<(&str, bool)> = ["t:draw|Draw", "t:paint|Paint", "t:erase|Delete", "t:mute|Mute"].into_iter().zip(tools.iter().map(|k| *k == self.tool)).collect();
         if let Some(i) = self.head_btns(ui, &mut x, head, &b) { self.tool = tools[i]; }
         x += 8.0;
         if let Some(i) = self.head_btns(ui, &mut x, head, &[("−", false), ("+", false)]) { self.list.zoom = (self.list.zoom * if i == 0 { 0.75 } else { 1.333 }).clamp(3.0, 300.0); }

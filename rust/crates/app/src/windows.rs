@@ -7,9 +7,9 @@ use musico_core::store::Settings;
 use serde_json::json;
 
 #[derive(Clone, PartialEq, Debug)]
-pub enum Win { Playlist, Rack, Mixer, Piano, Settings, Pads, Keys, Recorder, Voice, Looper, Sounds, Agents, Copilot, Patterns, Beats, Icons, Support, About, Try, Inst(String), Fx(String) }
+pub enum Win { Playlist, Rack, Mixer, Piano, Settings, Pads, Keys, Recorder, Voice, Looper, Sounds, Agents, Copilot, Patterns, Beats, Icons, Support, About, Export, Try, Inst(String), Fx(String) }
 impl Win {
-    fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", Win::Recorder => "recorder", Win::Voice => "voice", Win::Looper => "looper", Win::Sounds => "sounds", Win::Agents => "agents", Win::Copilot => "copilot", Win::Patterns => "patterns", Win::Beats => "beats", Win::Icons => "icons", Win::Support => "support", Win::About => "about", _ => return None }) }
+    fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", Win::Recorder => "recorder", Win::Voice => "voice", Win::Looper => "looper", Win::Sounds => "sounds", Win::Agents => "agents", Win::Copilot => "copilot", Win::Patterns => "patterns", Win::Beats => "beats", Win::Icons => "icons", Win::Support => "support", Win::About => "about", Win::Export => "export", _ => return None }) }
     fn id(&self) -> Id { Id::unique(("win", format!("{self:?}"))) }
     fn layer(&self) -> LayerId { LayerId::new(Order::Middle, self.id()) }
     fn min(&self) -> Vec2 { match self { Win::Try => vec2(560.0, 220.0), Win::Inst(_) => vec2(520.0, 220.0), Win::Fx(_) => vec2(300.0, 140.0), Win::Mixer => vec2(480.0, 280.0), Win::Voice => vec2(820.0, 560.0), Win::Looper => vec2(920.0, 560.0), Win::Sounds => vec2(560.0, 300.0), _ => vec2(380.0, 200.0) } }
@@ -24,7 +24,7 @@ pub const HEAD: f32 = 32.0;
 impl Wins {
     pub fn load(set: &Settings) -> Wins {
         let mut w = Wins { all: vec![], fresh: true, snap: None, grab: None, space: Vec2::splat(700.0) };
-        for k in [Win::Playlist, Win::Rack, Win::Mixer, Win::Piano, Win::Settings, Win::Pads, Win::Keys, Win::Recorder, Win::Voice, Win::Looper, Win::Sounds, Win::Agents, Win::Copilot, Win::Patterns, Win::Beats, Win::Icons, Win::Support, Win::About] {
+        for k in [Win::Playlist, Win::Rack, Win::Mixer, Win::Piano, Win::Settings, Win::Pads, Win::Keys, Win::Recorder, Win::Voice, Win::Looper, Win::Sounds, Win::Agents, Win::Copilot, Win::Export, Win::Patterns, Win::Beats, Win::Icons, Win::Support, Win::About] {
             let v = &set.v.get("windows").and_then(|v| v.get(k.save_name()?)).cloned().unwrap_or_default();
             let n = |i: usize| v["r"][i].as_f64().map(|x| x as f32);
             if let (Some(a), Some(b), Some(c), Some(d)) = (n(0), n(1), n(2), n(3)) {
@@ -49,12 +49,18 @@ impl Wins {
     }
     fn place(&self, w: &Win) -> Rect {
         let n = self.all.iter().filter(|o| o.open && matches!(o.win, Win::Inst(_) | Win::Fx(_))).count() as f32 % 6.0 * 26.0;
-        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Settings => (pos2(160.0, 30.0), vec2(860.0, 620.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Copilot => (pos2(560.0, 24.0), vec2(540.0, 640.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(70.0, 14.0), vec2(1110.0, 660.0)), Win::Voice => (pos2(120.0, 14.0), vec2(1000.0, 660.0)), Win::Patterns => (pos2(60.0, 60.0), vec2(580.0, 360.0)), Win::Beats => (pos2(120.0, 40.0), vec2(900.0, 600.0)), Win::Icons => (pos2(270.0, 60.0), vec2(560.0, 520.0)), Win::Support | Win::About => (pos2(300.0, 50.0), vec2(560.0, 470.0)), Win::Try => (pos2(240.0, 60.0), vec2(740.0, 250.0)), Win::Pads => (pos2(200.0, 40.0), vec2(620.0, 520.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
+        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Settings => (pos2(160.0, 30.0), vec2(860.0, 620.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Copilot => (pos2(560.0, 24.0), vec2(540.0, 640.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(70.0, 14.0), vec2(1110.0, 660.0)), Win::Voice => (pos2(120.0, 14.0), vec2(1000.0, 660.0)), Win::Patterns => (pos2(60.0, 60.0), vec2(580.0, 360.0)), Win::Beats => (pos2(120.0, 40.0), vec2(900.0, 600.0)), Win::Icons => (pos2(270.0, 60.0), vec2(560.0, 520.0)), Win::Export => (pos2(330.0, 90.0), vec2(560.0, 390.0)), Win::Support | Win::About => (pos2(300.0, 50.0), vec2(560.0, 470.0)), Win::Try => (pos2(240.0, 60.0), vec2(740.0, 250.0)), Win::Pads => (pos2(200.0, 40.0), vec2(620.0, 520.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
             Win::Inst(_) => (pos2(90.0 + n, 40.0 + n), vec2(760.0, 470.0)), Win::Fx(_) => (pos2(260.0 + n, 70.0 + n), vec2(470.0, 250.0)), _ => (pos2(40.0, 40.0), vec2(800.0, 420.0)) };
         Rect::from_min_size(p, s)
     }
     pub fn open(&mut self, ctx: &Context, w: Win) {
         if let Some(o) = self.all.iter_mut().find(|o| o.win == w) { o.open = true; } else { let rect = self.place(&w); self.all.push(One { rect, open: true, full: false, back: None, fit: matches!(w, Win::Inst(_) | Win::Fx(_)), win: w.clone() }); }
+        // on a small screen: all of it in sight, and smaller if it must be
+        let space = self.space;
+        if let Some(o) = self.all.iter_mut().find(|o| o.win == w && !o.full) {
+            let size = o.rect.size().min(space.max(w.min()));
+            o.rect = Rect::from_min_size(o.rect.min.min((space - size).to_pos2()).max(Pos2::ZERO), size);
+        }
         ctx.move_to_top(w.layer());
     }
     pub fn close(&mut self, w: &Win) { if let Some(o) = self.all.iter_mut().find(|o| o.win == *w) { o.open = false; } self.all.retain(|o| o.open || o.win.save_name().is_some()); }
@@ -224,7 +230,7 @@ impl App {
         let x = |a: &str, b: &str, c| (a.to_string(), b.to_string(), c);
         match w {
             Win::Playlist => x("Playlist · Arrangement", "win:playlist", hex("#5BC0F8")), Win::Rack => (format!("Channel rack · {}", s.cur().name), "win:rack".into(), hex("#9BD36A")), Win::Mixer => x("Mixer", "win:mixer", t.amber),
-            Win::Piano => (format!("Piano roll · {}", s.channel(&self.ch).map_or("", |c| c.name.as_str())), "win:piano".into(), t.accent), Win::Settings => x("Settings", "win:gear", hex("#8C9BFF")), Win::Recorder => x("Recorder", "mic", t.accent), Win::Agents => x("AI agents", "sparkle", t.pulse), Win::Copilot => x("AI Co-pilot", "win:copilot", t.accent), Win::Sounds => x("Sound library", "down", hex("#D9A066")), Win::Looper => x("Looper", "win:looper", hex("#35D46A")), Win::Voice => x("Voice Live", "win:voicelive", hex("#FF8A3D")), Win::Patterns => x("Patterns", "win:patterns", hex("#FF8A3D")), Win::Beats => x("Pattern templates", "grid", hex("#FF8A3D")), Win::Icons => x("Icon library", "files", t.pulse), Win::Support => x("Support Musi-Co", "heart", hex("#FF4D6D")), Win::About => x("About Musi-Co", "note", t.accent), Win::Try => (self.try_name(), "piano".into(), t.accent), Win::Pads => x("Drum pad", "win:drumpad", t.pulse), Win::Keys => x("Shortcuts", "keyboard", t.muted),
+            Win::Piano => (format!("Piano roll · {}", s.channel(&self.ch).map_or("", |c| c.name.as_str())), "win:piano".into(), t.accent), Win::Settings => x("Settings", "win:gear", hex("#8C9BFF")), Win::Recorder => x("Recorder", "mic", t.accent), Win::Agents => x("AI agents", "sparkle", t.pulse), Win::Copilot => x("AI Co-pilot", "win:copilot", t.accent), Win::Sounds => x("Sound library", "down", hex("#D9A066")), Win::Looper => x("Looper", "win:looper", hex("#35D46A")), Win::Voice => x("Voice Live", "win:voicelive", hex("#FF8A3D")), Win::Patterns => x("Patterns", "win:patterns", hex("#FF8A3D")), Win::Beats => x("Pattern templates", "grid", hex("#FF8A3D")), Win::Icons => x("Icon library", "files", t.pulse), Win::Support => x("Support Musi-Co", "heart", hex("#FF4D6D")), Win::About => x("About Musi-Co", "note", t.accent), Win::Export => x("Export", "export", t.accent), Win::Try => (self.try_name(), "piano".into(), t.accent), Win::Pads => x("Drum pad", "win:drumpad", t.pulse), Win::Keys => x("Shortcuts", "keyboard", t.muted),
             Win::Inst(id) => s.channel(id).map_or(x("", "note", t.muted), |c| { let u = musico_core::defs::instrument(c.synth.as_deref().unwrap_or("sampler")); (c.name.clone(), u.map_or("note", |u| &u.glyph).into(), hex(&c.color)) }),
             Win::Fx(id) => s.mixer.iter().enumerate().find_map(|(i, m)| m.fx.iter().find(|f| f.id == *id).map(|f| (format!("{} · {}", f.label(), if i == 0 { "Master".into() } else { format!("{i} {}", m.name) }), "knob".to_string(), t.accent))).unwrap_or(x("", "knob", t.muted)),
         }
@@ -232,7 +238,7 @@ impl App {
     fn view(&mut self, ui: &mut Ui, w: &Win, head: Rect, body: Rect) {
         match w {
             Win::Playlist => self.playlist_ui(ui, head, body), Win::Rack => self.rack_ui(ui, head, body), Win::Mixer => self.mixer_ui(ui, body), Win::Piano => self.piano_ui(ui, head, body),
-            Win::Settings => self.settings_ui(ui, body), Win::Recorder => self.recorder_ui(ui, body), Win::Voice => self.voice_ui(ui, body), Win::Looper => self.looper_ui(ui, body), Win::Sounds => self.sounds_ui(ui, body), Win::Agents => self.agents_ui(ui, body), Win::Copilot => self.copilot_ui(ui, body), Win::Patterns => self.patterns_ui(ui, body), Win::Beats => self.beats_ui(ui, body), Win::Icons => self.icons_ui(ui, body), Win::Support => self.support_ui(ui, body), Win::About => self.about_ui(ui, body), Win::Try => self.try_ui(ui, body), Win::Pads => self.pads_ui(ui, head, body), Win::Keys => self.keys_ui(ui, body),
+            Win::Settings => self.settings_ui(ui, body), Win::Recorder => self.recorder_ui(ui, body), Win::Voice => self.voice_ui(ui, body), Win::Looper => self.looper_ui(ui, body), Win::Sounds => self.sounds_ui(ui, body), Win::Agents => self.agents_ui(ui, body), Win::Copilot => self.copilot_ui(ui, body), Win::Patterns => self.patterns_ui(ui, body), Win::Beats => self.beats_ui(ui, body), Win::Icons => self.icons_ui(ui, body), Win::Support => self.support_ui(ui, body), Win::About => self.about_ui(ui, body), Win::Export => self.export_ui(ui, body), Win::Try => self.try_ui(ui, body), Win::Pads => self.pads_ui(ui, head, body), Win::Keys => self.keys_ui(ui, body),
             Win::Inst(id) => self.inst_ui(ui, head, body, id), Win::Fx(id) => self.fx_ui(ui, head, body, id),
         }
     }
@@ -240,9 +246,16 @@ impl App {
     pub fn head_btns(&self, ui: &mut Ui, x: &mut f32, r: Rect, names: &[(&str, bool)]) -> Option<usize> {
         let mut hit = None;
         for (i, (n, on)) in names.iter().enumerate() {
-            let w = line(ui.painter(), n, ui_font(12.0), th().text, 200.0).size().x + 16.0;
+            // “icon|words”
+            let (ic, n) = n.split_once('|').unwrap_or(("", n));
+            let room = match (ic, n) { ("", _) => 0.0, (_, "") => 8.0, _ => 19.0 };
+            let w = line(ui.painter(), n, ui_font(12.0), th().text, 200.0).size().x + 16.0 + room;
             if *x + w > r.right() { break; }
-            if btn(ui, Rect::from_min_size(pos2(*x, r.top()), vec2(w.max(26.0), r.height())), ("h", n), n, *on).clicked() { hit = Some(i); }
+            let q = Rect::from_min_size(pos2(*x, r.top()), vec2(w.max(26.0), r.height()));
+            if btn(ui, q, ("h", n, ic), "", *on).clicked() { hit = Some(i); }
+            let c = if *on { th().ink } else { th().text };
+            if !ic.is_empty() { icon(ui.painter(), pos2(if n.is_empty() { q.center().x } else { q.left() + 15.0 }, q.center().y), 13.0, ic, c); }
+            put_in(ui.painter(), Rect::from_min_max(pos2(q.left() + 4.0 + room, q.top()), pos2(q.right() - 4.0, q.bottom())), Align::Center, n, ui_font(12.0), c);
             *x += w.max(26.0) + 5.0;
         }
         hit

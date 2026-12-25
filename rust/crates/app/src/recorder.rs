@@ -94,6 +94,11 @@ impl App {
             let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(r.left() + 104.0, r.top() + 12.0), r.max)));
             if u.checkbox(&mut hear, "Hear myself (use headphones)").changed() { self.set.set("monitor", hear); self.monitor(); }
 
+            let r = line(ui, 28.0);
+            let left = self.mic_check.map(|t| (3.0 - t.elapsed().as_secs_f32()).max(0.0));
+            if btn(ui, Rect::from_min_size(r.min, vec2(162.0, 26.0)), "check", &match left { Some(s) => format!("Recording… {s:.0}"), None => "Mic check (3 s)".into() }, left.is_some()).clicked() { if ready { self.check_mic(); } else { self.fail("Turn the microphone on first."); } }
+            put_in(ui.painter(), Rect::from_min_max(pos2(r.left() + 174.0, r.top()), r.max), Align::Min, "Records three seconds and plays them", ui_font(11.5), t.muted);
+
             step(ui, "3", "Mixer track of the take");
             let r = line(ui, 27.0);
             let s = self.song();
@@ -111,16 +116,17 @@ impl App {
             }
 
             step(ui, "4", "Record");
-            let r = line(ui, 42.0);
-            let b = Rect::from_min_size(r.min, vec2(150.0, 40.0));
+            let r = line(ui, 46.0);
+            let b = Rect::from_min_size(r.min, vec2(r.width(), 42.0));
             let x = ui.interact(b, ui.scope_id().with("rec"), if ready { Sense::click() } else { Sense::hover() });
-            if self.recording { shade(ui.painter(), b, 20, t.accent2, t.accent); } else { raised(ui.painter(), b, 20, x.hovered() && ready); }
-            let ink = if self.recording { t.ink } else if ready { t.text } else { t.dim };
-            icon(ui.painter(), pos2(b.left() + 24.0, b.center().y), 16.0, if self.recording { "stop" } else { "rec" }, if self.recording { t.ink } else if ready { t.accent } else { t.dim });
-            put(ui.painter(), pos2(b.left() + 44.0, b.center().y), Align2::LEFT_CENTER, if self.recording { "Stop" } else { "Record" }, bold(14.0), ink);
+            if ready { glow(ui.painter(), b, 21, t.accent); shade(ui.painter(), b, 21, if x.hovered() { mix(t.accent2, Color32::WHITE, 0.15) } else { t.accent2 }, t.accent); } else { raised(ui.painter(), b, 21, false); }
+            let ink = if ready { Color32::WHITE } else { t.dim };
+            let name = match self.rec_since.filter(|_| self.recording) { Some(at) => { let s = at.elapsed().as_secs(); format!("Stop   {}:{:02}", s / 60, s % 60) } None => "Record".into() };
+            let g = put(ui.painter(), b.center() + vec2(12.0, 0.0), Align2::CENTER_CENTER, &name, bold(15.0), ink);
+            icon(ui.painter(), pos2(g.left() - 16.0, b.center().y), 16.0, if self.recording { "stop" } else { "rec" }, ink);
             if x.clicked() { if self.recording { self.stop_recording(); } else { self.record_voice(); } }
-            let note = match self.rec_since.filter(|_| self.recording) { Some(at) => { let s = at.elapsed().as_secs(); format!("{}:{:02}", s / 60, s % 60) } None => "Plays from the marker. Space stops.".into() };
-            put_in(ui.painter(), Rect::from_min_max(pos2(b.right() + 14.0, r.top()), r.max), Align::Min, &note, if self.recording { mono(15.0) } else { ui_font(11.5) }, if self.recording { t.accent } else { t.muted });
+            let r = line(ui, 18.0);
+            put_in(ui.painter(), r, Align::Min, "The song plays from the marker while you record. Space stops.", ui_font(11.5), t.muted);
         });
         if w != self.want && !self.recording { self.want = w; self.reopen(); }
     }

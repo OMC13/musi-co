@@ -31,13 +31,13 @@ impl App {
             if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height())), "rollch", &name, || chans.iter().map(|c| c.name.clone()).collect()) { self.ch = chans[i].id.clone(); self.roll.sel.clear(); self.roll.seen = false; }
             x += w + 6.0;
         }
-        if let Some(i) = self.head_btns(ui, &mut x, head, &[("Draw", !self.roll.erase), ("Delete", self.roll.erase)]) { self.roll.erase = i == 1; }
+        if let Some(i) = self.head_btns(ui, &mut x, head, &[("t:draw|Draw", !self.roll.erase), ("t:erase|Delete", self.roll.erase)]) { self.roll.erase = i == 1; }
         if x + 76.0 < head.right() {
             let now = crate::menus::LENGTHS.iter().find(|l| (l.0 - self.roll.len).abs() < 1e-6).map_or_else(|| format!("{:.2}", self.roll.len), |l| l.1.into());
             if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(70.0, head.height())), "notelen", &now, || crate::menus::LENGTHS.iter().map(|l| l.1.into()).collect()) { self.roll.len = crate::menus::LENGTHS[i].0; }
             x += 75.0;
         }
-        match self.head_btns(ui, &mut x, head, &[("Quantize", false), ("Clear", false), ("−", false), ("+", false)]) {
+        match self.head_btns(ui, &mut x, head, &[("t:magnet|Quantize", false), ("Clear", false), ("−", false), ("+", false)]) {
             Some(0) => self.quantize(),
             Some(1) => { let id = self.ch.clone(); self.roll.sel.clear(); self.edit(|d| if let Some(c) = d.cur_mut().data.get_mut(&id) { c.notes.clear(); }); }
             Some(k) => self.roll.zoom = (self.roll.zoom * if k == 2 { 0.75 } else { 1.333 }).clamp(12.0, 600.0),

@@ -15,8 +15,8 @@ use std::time::Duration;
 /// How an export is finished.
 #[derive(Clone)]
 pub struct Finish { pub lufs: f64, pub like: Option<PathBuf> }
-pub struct Assist { job: Option<(mpsc::Receiver<Option<Report>>, Arc<AtomicU32>)>, pub report: Option<Report>, lufs: f64, like: Option<PathBuf>, pub made: Option<(PathBuf, mix::Mastered)>, /** kept here, so that the audio thread is never the one to throw a whole song away */ heard: Vec<Arc<musico_core::sample::Sample>> }
-impl Default for Assist { fn default() -> Assist { Assist { job: None, report: None, lufs: -14.0, like: None, made: None, heard: vec![] } } }
+pub struct Assist { job: Option<(mpsc::Receiver<Option<Report>>, Arc<AtomicU32>)>, pub report: Option<Report>, lufs: f64, like: Option<PathBuf>, pub made: Option<(PathBuf, mix::Mastered)>, /** the last file that was exported */ pub last: Option<PathBuf>, /** kept here, so that the audio thread is never the one to throw a whole song away */ heard: Vec<Arc<musico_core::sample::Sample>> }
+impl Default for Assist { fn default() -> Assist { Assist { job: None, report: None, lufs: -14.0, like: None, made: None, last: None, heard: vec![] } } }
 impl Assist { pub fn keep(&mut self, s: Arc<musico_core::sample::Sample>) { self.heard.push(s); if self.heard.len() > 3 { self.heard.remove(0); } } }
 pub fn told(r: &Report) -> Value {
     json!({"mix_lufs": r.lufs, "mix_peak_db": r.peak_db, "tracks": r.tracks.iter().map(|t| json!({"track": t.0, "name": t.1, "lufs": t.2, "peak_db": t.3, "voice": t.4})).collect::<Vec<_>>(), "suggestions": r.advice.iter().map(|a| json!({"id": a.id, "title": a.title, "why": a.why})).collect::<Vec<_>>()})
@@ -71,6 +71,41 @@ impl App {
         self.export_to(f, None, Some(how));
     }
 
+    /// Two ways out: the mix as it is, or mastered; and the file that came out.
+    pub fn export_ui(&mut self, ui: &mut Ui, body: Rect) {
+        let t = th();
+        let s = self.song();
+        let r = body.shrink2(vec2(16.0, 14.0));
+        let whole = !s.playlist.clips.is_empty();
+        let secs = if whole { s.playlist.clips.iter().map(|c| c.start + c.len).fold(0.0, f64::max) } else { s.pattern_beats(s.cur()) } * 60.0 / s.bpm;
+        put_in(ui.painter(), Rect::from_min_size(r.min, vec2(r.width(), 20.0)), Align::Min, &format!("{} · about {}:{:02}", if whole { "The whole song in the playlist".into() } else { format!("The pattern “{}”: the playlist is empty", s.cur().name) }, secs as u64 / 60, secs as u64 % 60), ui_font(12.5), t.muted);
+        let lufs = self.assist.lufs;
+        let like = self.assist.like.as_ref().and_then(|p| p.file_name()).map(|n| format!(" It takes on the tone of {}.", n.to_string_lossy()));
+        let free = self.export.is_none();
+        for (i, (ic, name, about, go)) in [("lib:wave", "WAV mix".to_string(), "Exactly as you hear it. For more work in another program.".to_string(), "Export…"), ("win:copilot", format!("Mastered WAV ({lufs:.0} LUFS)"), format!("Loud and ready for streaming.{} Its loudness and a reference song are in the AI Co-pilot, under Master.", like.unwrap_or_default()), "Master and export…")].into_iter().enumerate() {
+            let q = Rect::from_min_size(r.min + vec2(0.0, 30.0 + 98.0 * i as f32), vec2(r.width(), 88.0));
+            shade(ui.painter(), q, 10, t.panel3, t.panel);
+            ui.painter().rect_stroke(q, 10, Stroke::new(1.0, t.line), StrokeKind::Inside);
+            let b = Rect::from_center_size(pos2(q.left() + 38.0, q.center().y), Vec2::splat(46.0));
+            shade(ui.painter(), b, 10, alpha(t.accent, 0.3), alpha(t.accent, 0.1));
+            icon(ui.painter(), b.center(), 24.0, ic, t.accent2);
+            let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(b.right() + 14.0, q.top() + 13.0), pos2(q.right() - 168.0, q.bottom()))));
+            u.spacing_mut().item_spacing.y = 3.0;
+            u.label(RichText::new(name).font(bold(14.0)));
+            u.label(RichText::new(about).size(11.5).color(t.muted));
+            if btn(ui, Rect::from_min_size(pos2(q.right() - 158.0, q.center().y - 16.0), vec2(146.0, 32.0)), ("exp", i), go, i == 1 && free).clicked() && free { if i == 0 { self.export_wav(); } else { self.master_wav(); } }
+        }
+        let q = Rect::from_min_max(pos2(r.left(), r.top() + 232.0), r.max);
+        let Some(f) = self.assist.last.clone() else { put_in(ui.painter(), Rect::from_min_size(q.min, vec2(q.width(), 20.0)), Align::Min, "The file goes where you choose; the song's own “exports” folder is offered first.", ui_font(11.5), t.dim); return };
+        ui.painter().rect(q, 10, alpha(t.pulse, 0.07), Stroke::new(1.0, alpha(t.pulse, 0.4)), StrokeKind::Inside);
+        put_in(ui.painter(), Rect::from_min_size(q.min + vec2(14.0, 9.0), vec2(q.width() - 28.0, 20.0)), Align::Min, &f.file_name().unwrap_or_default().to_string_lossy(), bold(13.0), t.text);
+        let made = self.assist.made.as_ref().filter(|m| m.0 == f).map(|(_, m)| format!("From {:.1} to {:.1} LUFS, peak {:.1} dB", m.before, m.after, m.peak_db));
+        put_in(ui.painter(), Rect::from_min_size(q.min + vec2(14.0, 28.0), vec2(q.width() - 28.0, 16.0)), Align::Min, &made.unwrap_or_else(|| f.parent().map_or(String::new(), |p| p.display().to_string())), ui_font(11.5), t.muted);
+        let mut u = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(q.min + vec2(14.0, 50.0), q.max)).layout(Layout::left_to_right(Align::Min)));
+        if u.button("Listen").clicked() { match musico_core::sample::decode(&f) { Ok(s) => self.hear(Arc::new(s)), Err(e) => self.fail(e) } }
+        if u.button("Stop").clicked() { self.send(musico_core::engine::Cmd::Preview(None)); }
+        if cfg!(windows) && u.button("Show the file").clicked() { let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", f.display())).spawn(); }
+    }
     fn mix_ui(&mut self, ui: &mut Ui, body: Rect) {
         let t = th();
         let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(18.0, 12.0))));

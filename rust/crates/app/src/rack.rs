@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 #[derive(Default)]
 pub struct Rack { pub sel: HashSet<String>, paint: Option<bool>, x: f32, band: Option<(Pos2, HashSet<String>)>, lamp: Option<bool>, steps: Option<String> }
-const H: f32 = 30.0;
+const H: f32 = 34.0;
 const LEFT: f32 = 250.0;
 
 impl App {
@@ -17,8 +17,9 @@ impl App {
         let t = th();
         let s = self.song();
         let mut x = head.left();
-        let w = 150f32.min(head.right() - x - 130.0);
-        if w > 60.0 { self.pattern_pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height())), "rackpat"); x += w + 6.0; }
+        let w = 150f32.min(head.right() - x - 192.0);
+        if w > 60.0 && self.head_btns(ui, &mut x, head, &[("prev|", false)]).is_some() { self.step_pattern(-1); }
+        if w > 60.0 { self.pattern_pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(w, head.height())), "rackpat"); x += w + 5.0; if self.head_btns(ui, &mut x, head, &[("next|", false)]).is_some() { self.step_pattern(1); } x += 5.0; }
         match self.head_btns(ui, &mut x, head, &[("+ bar", false), ("− bar", false)]) {
             Some(0) => self.edit(|d| { let n = d.pattern_beats(d.cur()) / d.sig; d.cur_mut().bars = Some(n + 1.0); }),
             Some(_) => self.edit(|d| {
@@ -93,9 +94,12 @@ impl App {
                     let p = u.painter();
                     let alt = (i % per) / 4 % 2 == 1;
                     let (a, z) = match v { Some(_) => (t.step_on1, t.step_on2), None if alt => (t.step_alt1, t.step_alt2), None => (t.step1, t.step2) };
+                    let mine = hex(&c.color);
+                    // a step that plays now shines in the colour of its channel
+                    if beat == Some(i) && v.is_some() { glow(p, b, 3, mine); }
                     shade(p, b, 3, a, z);
                     p.rect_stroke(b, 3, Stroke::new(1.0, if beat == Some(i) { t.accent } else { t.line }), StrokeKind::Outside);
-                    if let Some(v) = v { let h = 2.0 + (b.height() - 6.0) * (v / 127.0) * 0.35; p.rect_filled(Rect::from_min_max(pos2(b.left() + 3.0, b.bottom() - 2.0 - h), pos2(b.right() - 3.0, b.bottom() - 2.0)), 1, t.accent); }
+                    if let Some(v) = v { let h = 2.0 + (b.height() - 6.0) * (v / 127.0) * 0.35; p.rect_filled(Rect::from_min_max(pos2(b.left() + 3.0, b.bottom() - 2.0 - h), pos2(b.right() - 3.0, b.bottom() - 2.0)), 1, mine); }
                     let over = ptr.is_some_and(|q| b.expand2(vec2(1.5, 1.0)).contains(q)) && whole.contains_pointer();
                     if !over { continue; }
                     if ctrl && let Some(v) = v {

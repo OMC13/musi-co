@@ -47,8 +47,8 @@ impl App {
         let p = ui.painter();
         if let Some(c) = m.extra.get("color").and_then(serde_json::Value::as_str) { p.rect_filled(Rect::from_min_size(r.min + vec2(7.0, 1.0), vec2(r.width() - 14.0, 3.0)), 1, hex(c)); }
         if m.armed { p.circle_filled(r.min + vec2(11.0, 14.0), 4.0, hex("#FF3B30")); }
-        let feeds = self.doc.song().channels.iter().filter(|c| c.insert.unwrap_or(0) == i).count();
-        if feeds > 0 { put(p, pos2(r.right() - 7.0, r.top() + 14.0), Align2::RIGHT_CENTER, &format!("{feeds} ch"), mono(8.0), t.dim); }
+        let from = self.doc.song().channels.iter().filter(|c| c.insert.unwrap_or(0) == i).count();
+        if from > 0 { put(p, pos2(r.right() - 7.0, r.top() + 14.0), Align2::RIGHT_CENTER, &format!("{from} ch"), mono(8.0), t.dim); }
         let y = r.top() + 49.0;
         if led(ui, pos2(if i == 0 { r.center().x } else { r.left() + 19.0 }, y), 5.0, ("mm", i), !m.mute, t.pulse, "On or off").clicked() { self.edit(|d| d.mixer[i].mute ^= true); }
         if i > 0 && small(ui, Rect::from_center_size(pos2(r.right() - 20.0, y), vec2(18.0, 16.0)), ("solo", i), "S", m.solo, "Only this track").clicked() { self.edit(|d| d.mixer[i].solo ^= true); }
@@ -57,14 +57,23 @@ impl App {
             if let Some(v) = knob(ui, Rect::from_center_size(pos2(r.center().x, top + 14.0), Vec2::splat(27.0)), ("mp", i), f64::from(m.pan), &Range::new(-1.0, 1.0, 0.0).both(), "Pan", t.pulse) { self.edit(|d| d.mixer[i].pan = v as f32); }
             top += 34.0;
         }
-        let f = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), r.bottom() - 34.0));
+        let f = Rect::from_min_max(pos2(r.left(), top), pos2(r.right(), r.bottom() - 54.0));
         let lv = self.levels.get(i).copied().unwrap_or_default();
         for (c, v) in lv.iter().enumerate() { meter(ui.painter(), Rect::from_min_max(pos2(r.left() + 10.0 + 6.0 * c as f32, f.top() + 6.0), pos2(r.left() + 15.0 + 6.0 * c as f32, f.bottom() - 6.0)), *v); }
         if let Some(v) = fader(ui, Rect::from_min_max(pos2(r.left() + 28.0, f.top()), pos2(r.right() - 6.0, f.bottom())), ("mf", i), f64::from(m.vol_db), &Range::new(-48.0, 6.0, 0.0).unit("dB"), "Volume") { self.edit(|d| d.mixer[i].vol_db = v as f32); }
         let p = ui.painter();
-        put(p, pos2(r.center().x, r.bottom() - 24.0), Align2::CENTER_CENTER, &format!("{:.1}", m.vol_db), mono(10.0), t.muted);
+        put(p, pos2(r.center().x, r.bottom() - 45.0), Align2::CENTER_CENTER, &format!("{:.1}", m.vol_db), mono(10.0), t.muted);
         let n = m.fx.len();
-        put(p, pos2(r.center().x, r.bottom() - 10.0), Align2::CENTER_CENTER, &if n > 0 { format!("{n} FX") } else { "–".into() }, mono(9.0), if n > 0 { hex("#C98BFF") } else { t.dim });
+        put(p, pos2(r.center().x, r.bottom() - 32.0), Align2::CENTER_CENTER, &if n > 0 { format!("{n} FX") } else { "–".into() }, mono(9.0), if n > 0 { hex("#C98BFF") } else { t.dim });
+        // where it goes
+        let q = Rect::from_min_max(pos2(r.left() + 7.0, r.bottom() - 23.0), pos2(r.right() - 7.0, r.bottom() - 6.0));
+        if i == 0 { put(p, q.center(), Align2::CENTER_CENTER, "OUT", mono(9.0), t.dim); return; }
+        let s = self.song();
+        let to = m.route.unwrap_or(0).min(s.mixer.len() - 1);
+        let x = small(ui, q, ("route", i), &format!("→ {}", if to == 0 { "M".into() } else { to.to_string() }), to != 0, "Where this track goes. Click to choose another");
+        let mut new = None;
+        Popup::menu(&x).show(|ui| ScrollArea::vertical().max_height(320.0).show(ui, |ui| for k in (0..s.mixer.len()).filter(|k| *k != i && !feeds(&s, *k, i)) { if ui.selectable_label(k == to, if k == 0 { "Master".into() } else { format!("{k} · {}", s.mixer[k].name) }).clicked() { new = Some(k); ui.close(); } }));
+        if let Some(k) = new { self.edit(|d| d.mixer[i].route = Some(k)); }
     }
 
     fn slots(&mut self, ui: &mut Ui, s: &Song, r: Rect) {
