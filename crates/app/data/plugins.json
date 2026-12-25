@@ -1,0 +1,327 @@
+[
+ {
+  "key": "surge-xt",
+  "name": "Surge XT",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "Huge hybrid synth: wavetable, FM, virtual analog, 2000+ presets.",
+  "repo": "surge-synthesizer/releases-xt",
+  "page": "https://surge-synthesizer.github.io/",
+  "patterns": [
+   "win64.*pluginsonly.*\\.zip$",
+   "win64.*\\.zip$",
+   "win64.*\\.exe$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "dexed",
+  "name": "Dexed",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "DX7-style FM synth: electric pianos, bells, basses.",
+  "repo": "asb2m10/dexed",
+  "page": "https://asb2m10.github.io/dexed/",
+  "patterns": [
+   "win.*\\.zip$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "obxf",
+  "name": "OB-Xf",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "Warm polyphonic analog-style synth.",
+  "repo": "surge-synthesizer/OB-Xf",
+  "page": "https://github.com/surge-synthesizer/OB-Xf",
+  "patterns": [
+   "win.*\\.zip$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "odin2",
+  "name": "Odin 2",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "24-voice semi-modular synth with great basses and leads.",
+  "repo": "TheWaveWarden/odin2",
+  "page": "https://thewavewarden.com/odin2",
+  "patterns": [
+   "win.*\\.zip$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "airwindows",
+  "name": "Airwindows Consolidated",
+  "kind": "Effects",
+  "license": "MIT",
+  "about": "Hundreds of Airwindows mixing effects in one plugin.",
+  "repo": "baconpaul/airwin2rack",
+  "page": "https://github.com/baconpaul/airwin2rack",
+  "patterns": [
+   "airwindows.*win.*\\.zip$",
+   "win.*\\.zip$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "chowtape",
+  "name": "CHOW Tape Model",
+  "kind": "Effect",
+  "license": "GPL-3.0",
+  "about": "Analog tape saturation and warmth.",
+  "repo": "jatinchowdhury18/AnalogTapeModel",
+  "page": "https://chowdsp.com/products.html#tape",
+  "patterns": [
+   "win.*\\.zip$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "vaporizer2",
+  "name": "Vaporizer2",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "Hybrid wavetable synth with 4 oscillators, filters and a huge modulation matrix.",
+  "repo": "VASTDynamics/Vaporizer2",
+  "page": "https://github.com/VASTDynamics/Vaporizer2",
+  "patterns": [
+   "win.*\\.zip$",
+   "win.*\\.exe$",
+   "\\.zip$"
+  ]
+ },
+ {
+  "key": "sfizz",
+  "name": "sfizz",
+  "kind": "Instrument",
+  "license": "BSD-2",
+  "about": "SFZ sample player: load thousands of free sampled instruments (pianos, orchestras, drums).",
+  "repo": "sfztools/sfizz",
+  "page": "https://sfz.tools/sfizz/",
+  "patterns": [
+   "win64.*\\.exe$",
+   "win.*\\.exe$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "cardinal",
+  "name": "Cardinal",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "A whole modular synth studio (VCV Rack modules) inside one plugin.",
+  "repo": "DISTRHO/Cardinal",
+  "page": "https://cardinal.kx.studio/",
+  "patterns": [
+   "win64.*\\.zip$",
+   "win64.*\\.exe$",
+   "win.*\\.exe$"
+  ]
+ },
+ {
+  "key": "ninjas2",
+  "name": "Ninjas 2",
+  "kind": "Instrument",
+  "license": "GPL-3.0",
+  "about": "Sample slicer: chop loops and play the slices from your keyboard.",
+  "repo": "clearly-broken-software/ninjas2",
+  "page": "https://github.com/clearly-broken-software/ninjas2",
+  "patterns": [
+   "win.*64.*\\.zip$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "dragonfly",
+  "name": "Dragonfly Reverb",
+  "kind": "Effects",
+  "license": "GPL-3.0",
+  "about": "Beautiful hall, room, plate and early-reflection reverbs.",
+  "repo": "michaelwillis/dragonfly-reverb",
+  "page": "https://michaelwillis.github.io/dragonfly-reverb/",
+  "patterns": [
+   "win.*64.*\\.zip$",
+   "windows.*\\.zip$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "chowmatrix",
+  "name": "ChowMatrix",
+  "kind": "Effect",
+  "license": "BSD-3",
+  "about": "Creative tree-shaped delay for lush echoes and textures.",
+  "repo": "Chowdhury-DSP/ChowMatrix",
+  "page": "https://chowdsp.com/products.html#matrix",
+  "patterns": [
+   "win.*64.*\\.exe$",
+   "win.*\\.exe$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "byod",
+  "name": "BYOD",
+  "kind": "Effects",
+  "license": "GPL-3.0",
+  "about": "Build-your-own guitar pedalboard: drives, amps, cabs, modulation.",
+  "repo": "Chowdhury-DSP/BYOD",
+  "page": "https://chowdsp.com/products.html#byod",
+  "patterns": [
+   "win.*64.*\\.exe$",
+   "win.*\\.exe$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "wolfshaper",
+  "name": "Wolf Shaper",
+  "kind": "Effect",
+  "license": "GPL-3.0",
+  "about": "Draw your own distortion curve.",
+  "repo": "wolf-plugins/wolf-shaper",
+  "page": "https://wolf-plugins.github.io/wolf-shaper/",
+  "patterns": [
+   "win.*64.*\\.zip$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "lsp",
+  "name": "LSP Plugins",
+  "kind": "Effects",
+  "license": "LGPL-3.0",
+  "about": "Pro mixing toolkit: parametric EQs, compressors, gates, limiters, analyzers.",
+  "repo": "lsp-plugins/lsp-plugins",
+  "page": "https://lsp-plug.in/",
+  "patterns": [
+   "vst3.*windows.*x86_64.*\\.zip$",
+   "windows.*\\.zip$",
+   "win.*\\.zip$"
+  ]
+ },
+ {
+  "key": "vital",
+  "name": "Vital",
+  "kind": "Instrument",
+  "license": "Free (account)",
+  "about": "Popular free wavetable synth. Download from the official site.",
+  "repo": null,
+  "page": "https://vital.audio/",
+  "patterns": []
+ },
+ {
+  "key": "labs",
+  "name": "Spitfire LABS",
+  "kind": "Instrument",
+  "license": "Free",
+  "about": "Free sampled instruments: pianos, strings, choirs, guitars and textures.",
+  "repo": null,
+  "page": "https://labs.spitfireaudio.com/",
+  "patterns": []
+ },
+ {
+  "key": "decent",
+  "name": "Decent Sampler",
+  "kind": "Instrument",
+  "license": "Free",
+  "about": "Sample player with hundreds of free libraries.",
+  "repo": null,
+  "page": "https://www.decentsamples.com/product/decent-sampler-plugin/",
+  "patterns": []
+ },
+ {
+  "key": "tal-noisemaker",
+  "name": "TAL-NoiseMaker",
+  "kind": "Instrument",
+  "license": "Free",
+  "about": "Classic free analog-style synth.",
+  "repo": null,
+  "page": "https://tal-software.com/products/tal-noisemaker",
+  "patterns": []
+ },
+ {
+  "key": "tyrelln6",
+  "name": "u-he Tyrell N6",
+  "kind": "Instrument",
+  "license": "Free",
+  "about": "Warm analog polysynth from u-he.",
+  "repo": null,
+  "page": "https://u-he.com/products/tyrelln6/",
+  "patterns": []
+ },
+ {
+  "key": "ott",
+  "name": "Xfer OTT",
+  "kind": "Effect",
+  "license": "Free",
+  "about": "The famous multiband upward/downward compressor.",
+  "repo": null,
+  "page": "https://xferrecords.com/freeware",
+  "patterns": []
+ },
+ {
+  "key": "supermassive",
+  "name": "Valhalla Supermassive",
+  "kind": "Effect",
+  "license": "Free",
+  "about": "Huge reverbs and delays for space and ambience.",
+  "repo": null,
+  "page": "https://valhalladsp.com/shop/reverb/valhalla-supermassive/",
+  "patterns": []
+ },
+ {
+  "key": "tdrnova",
+  "name": "TDR Nova",
+  "kind": "Effect",
+  "license": "Free",
+  "about": "Dynamic EQ: tame harsh vocals and boomy bass.",
+  "repo": null,
+  "page": "https://www.tokyodawn.net/tdr-nova/",
+  "patterns": []
+ },
+ {
+  "key": "kilohearts",
+  "name": "Kilohearts Essentials",
+  "kind": "Effects",
+  "license": "Free",
+  "about": "30+ free effects: chorus, delay, distortion, EQ, phaser and more.",
+  "repo": null,
+  "page": "https://kilohearts.com/products/kilohearts_essentials",
+  "patterns": []
+ },
+ {
+  "key": "youlean",
+  "name": "Youlean Loudness Meter",
+  "kind": "Effect",
+  "license": "Free",
+  "about": "Measure LUFS for YouTube, Spotify and TikTok.",
+  "repo": null,
+  "page": "https://youlean.co/youlean-loudness-meter/",
+  "patterns": []
+ },
+ {
+  "key": "melda",
+  "name": "MeldaProduction Free Bundle",
+  "kind": "Effects",
+  "license": "Free",
+  "about": "37 free mixing and mastering effects.",
+  "repo": null,
+  "page": "https://www.meldaproduction.com/MFreeFxBundle",
+  "patterns": []
+ },
+ {
+  "key": "ample-guitar",
+  "name": "Ample Guitar M Lite II",
+  "kind": "Instrument",
+  "license": "Free",
+  "about": "Sampled acoustic guitar.",
+  "repo": null,
+  "page": "https://www.amplesound.net/en/pro-pd.asp?id=7",
+  "patterns": []
+ }
+]
