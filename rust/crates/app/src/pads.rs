@@ -191,6 +191,7 @@ impl App {
                 for (k, id) in ids.iter().enumerate() { self.on_pad(k, id); }
                 self.say(format!("{name} is on the pads"));
             } });
+            if ui.button("Use the channel rack's drums").on_hover_text("The pads as they were at first").clicked() { self.edit(|d| { d.extra.remove("drumpad"); }); }
             let now = p.ch.as_deref().and_then(|c| s.channel(c)).map_or("Empty", |c| c.name.as_str());
             ui.label("Sound");
             let list: Vec<_> = s.channels.iter().filter(|c| c.kind != "audio").collect();

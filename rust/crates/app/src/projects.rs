@@ -27,8 +27,8 @@ fn read_cover(p: &Path) -> Option<ColorImage> {
     Some(ColorImage::from_rgba_unmultiplied([N as usize; 2], &im))
 }
 fn face(p: &Painter, r: Rect, colour: Color32, glyph: &str, pic: Option<TextureId>) {
-    if let Some(id) = pic { p.add(epaint::RectShape::filled(r, 9, Color32::WHITE).with_texture(id, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)))); return; }
-    shade(p, r, 9, mix(colour, Color32::WHITE, 0.08), mix(colour, Color32::BLACK, 0.5));
+    if let Some(id) = pic { p.add(epaint::RectShape::filled(r, 12, Color32::WHITE).with_texture(id, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)))); return; }
+    shade(p, r, 12, mix(colour, Color32::WHITE, 0.14), mix(colour, Color32::BLACK, 0.55));
     icon(p, r.center(), r.width() * 0.32, &format!("lib:{glyph}"), Color32::from_white_alpha(240));
 }
 
@@ -65,6 +65,11 @@ impl App {
             ui.set_clip_rect(ws);
             ui.allocate_rect(ws, Sense::click_and_drag());
             shade(ui.painter(), ws, 0, mix(t.ws1, Color32::BLACK, 0.12), t.ws2);
+            // a warm light from the corner
+            let mut m = Mesh::default();
+            m.colored_vertex(ws.min, alpha(t.accent, 0.13));
+            for k in 0..=24 { let g = k as f32 / 24.0 * std::f32::consts::FRAC_PI_2; m.colored_vertex(ws.min + vec2(g.cos() * 900.0, g.sin() * 560.0), Color32::TRANSPARENT); if k > 0 { m.add_triangle(0, k, k + 1); } }
+            ui.painter().add(m);
             let top = Rect::from_min_size(ws.min + vec2(26.0, 16.0), vec2(ws.width() - 52.0, 34.0));
             let r = put(ui.painter(), top.left_center(), Align2::LEFT_CENTER, "Projects", head(20.0), t.text);
             put(ui.painter(), pos2(r.right() + 12.0, top.center().y + 2.0), Align2::LEFT_CENTER, &format!("{all} song{}", if all == 1 { "" } else { "s" }), ui_font(12.0), t.muted);
@@ -92,8 +97,8 @@ impl App {
             let area = Rect::from_min_max(pos2(top.left(), top.bottom() + 14.0), pos2(top.right() + 10.0, foot.top() - 10.0));
             let mut c = ui.new_child(UiBuilder::new().max_rect(area));
             const GAP: f32 = 16.0;
-            let n = ((area.width() - 14.0 + GAP) / (176.0 + GAP)).floor().max(1.0);
-            let w = ((area.width() - 14.0 + GAP) / n - GAP).min(230.0);
+            let n = ((area.width() - 14.0 + GAP) / (204.0 + GAP)).floor().max(1.0);
+            let w = ((area.width() - 14.0 + GAP) / n - GAP).min(236.0);
             let size = vec2(w, w + 52.0);
             let mut cards: Vec<Option<&Listed>> = if q.is_empty() { vec![None] } else { vec![] };
             cards.extend(list.iter().map(Some));
@@ -102,25 +107,34 @@ impl App {
                 for row in cards.chunks(n as usize) { ui.horizontal(|ui| for l in row {
                     let (r, x) = ui.allocate_exact_size(size, Sense::click());
                     if !ui.is_rect_visible(r) { continue; }
-                    let sq = Rect::from_min_size(r.min, Vec2::splat(w)).shrink(7.0);
+                    let sq = Rect::from_min_size(r.min, Vec2::splat(w));
                     let cur = l.is_some_and(|l| l.folder == here);
-                    ui.painter().rect_filled(r, 12, if x.hovered() { t.panel3 } else { t.panel });
-                    ui.painter().rect_stroke(r, 12, Stroke::new(if cur { 1.6 } else { 1.0 }, if cur { t.accent } else { t.line }), StrokeKind::Inside);
+                    let back = if x.hovered() { t.panel3 } else { t.panel };
+                    if cur { glow(ui.painter(), r, 12, alpha(t.accent, 0.7)); }
+                    // the cover fills the card up to its edges; the words lie over its foot
+                    let foot = |ui: &Ui| {
+                        ui.painter().rect_filled(Rect::from_min_max(pos2(r.left(), sq.bottom() - 6.0), r.max), CornerRadius { nw: 0, ne: 0, sw: 12, se: 12 }, back);
+                        ui.painter().rect_stroke(r, 12, Stroke::new(if cur { 2.0 } else { 1.0 }, if cur { t.accent } else if x.hovered() { t.line2 } else { t.line }), StrokeKind::Inside);
+                    };
                     let text = |a: &str, b: &str, dot: bool| {
                         put_in(ui.painter(), Rect::from_min_size(pos2(r.left() + 12.0, sq.bottom() + 5.0), vec2(w - if dot { 38.0 } else { 24.0 }, 20.0)), Align::Min, a, bold(13.0), t.text);
                         put_in(ui.painter(), Rect::from_min_size(pos2(r.left() + 12.0, sq.bottom() + 25.0), vec2(w - 24.0, 18.0)), Align::Min, b, ui_font(11.0), t.muted);
                         if dot { ui.painter().circle_filled(pos2(r.right() - 16.0, sq.bottom() + 15.0), 4.0, t.amber); }
                     };
                     let Some(l) = l else {
-                        sunken(ui.painter(), sq, 9);
-                        icon(ui.painter(), sq.center(), 40.0, "plus", if x.hovered() { t.accent } else { t.muted });
+                        ui.painter().rect_filled(r, 12, alpha(t.panel, if x.hovered() { 0.9 } else { 0.45 }));
+                        let k = r.shrink(1.0);
+                        ui.painter().extend(Shape::dashed_line(&[k.left_top(), k.right_top(), k.right_bottom(), k.left_bottom(), k.left_top()], Stroke::new(1.0, if x.hovered() { t.accent } else { t.dim }), 5.0, 4.0));
+                        ui.painter().circle_filled(sq.center(), 27.0, alpha(t.accent, if x.hovered() { 0.4 } else { 0.2 }));
+                        icon(ui.painter(), sq.center(), 24.0, "plus", t.accent);
                         text("New project", "Start an empty song", false);
                         if x.clicked() { act = Some(Do::New); }
                         continue;
                     };
                     let pic = self.cover_of(l);
                     face(ui.painter(), sq, hex(&l.colour), &l.icon, pic);
-                    text(&l.name, &format!("{} BPM · {} ch · {}", (l.bpm * 100.0).round() / 100.0, l.channels, ago(l.modified)), l.unsaved);
+                    foot(ui);
+                    text(&l.name, &format!("{} BPM · {} channel{} · {}", (l.bpm * 100.0).round() / 100.0, l.channels, if l.channels == 1 { "" } else { "s" }, ago(l.modified)), l.unsaved);
                     if cur || l.old {
                         let g = line(ui.painter(), if cur { "Open now" } else { "installed Musi-Co" }, bold(10.0), Color32::WHITE, w);
                         let b = Rect::from_min_size(sq.min + vec2(7.0, 7.0), g.size() + vec2(14.0, 7.0));

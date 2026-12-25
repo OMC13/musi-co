@@ -101,22 +101,17 @@ impl App {
             kids.extend(group(1, "mix", "Mixer", "mixer", t.amber, s.mixer.len(), &mut || s.mixer.iter().enumerate().map(|(i, m)| leaf(2, &if i == 0 { m.name.clone() } else { format!("{i} · {}", m.name) }, t.amber, Leaf::Track(i), "Click to choose this mixer track")).collect()));
             kids
         }));
-        out.extend(group(0, "inst", "Instruments", "piano", hex("#FF5A3C"), defs().instruments.len(), &mut || defs().instruments.iter().flat_map(|(k, u)| {
-            let c = hex(&u.color);
-            group(1, &format!("i:{k}"), &u.label, &u.glyph, c, u.presets.len(), &mut || u.presets.keys().map(|p| leaf(2, p, c, Leaf::Drag(Drag::Inst(k.clone(), p.clone())), "Click to try it, double-click or drag to add it")).collect())
-        }).collect()));
-        let fc = hex("#8C9BFF");
-        out.extend(group(0, "fx", "Effects", "knob", fc, defs().effects.len(), &mut || defs().effects.iter().map(|(k, u)| leaf(1, &u.label, fc, Leaf::Drag(Drag::Fx(k.clone())), &format!("{}. Double-click to add it to the selected mixer track, or drag it onto one", u.about.trim_end_matches('.')))).collect()));
         let vc = hex("#B78CFF");
         let (list, running) = { let s = self.vst.scan.lock().unwrap_or_else(|p| p.into_inner()); (s.list.clone(), s.running) };
         let part = |inst: bool| list.iter().filter(|f| f.inst == inst).map(|f| leaf(2, &f.name, vc, Leaf::Drag(if inst { Drag::Inst(f.key(), String::new()) } else { Drag::Fx(f.key()) }), &format!("{} · {}. Double-click or drag to add it", f.vendor, f.kind))).collect::<Vec<_>>();
-        out.extend(group(0, "vst", if running { "Plugins (looking…)" } else { "Plugins" }, "plug", vc, 2, &mut || {
-            let n = list.iter().filter(|f| f.inst).count();
-            let mut kids = group(1, "vi", "Instruments", "piano", vc, n, &mut || part(true));
-            kids.extend(group(1, "vf", "Effects", "knob", vc, list.len() - n, &mut || part(false)));
-            kids.push(leaf(1, "Get free plugins…", hex("#9BD04A"), Leaf::Do(0), "Opens the sound library"));
-            kids
-        }));
+        let (vi, note) = (list.iter().filter(|f| f.inst).count(), if running { " (looking…)" } else { "" });
+        let vst = |key: &str, name: &str, inst: bool, n: usize| group(1, key, &format!("{name}{note}"), "plug", vc, n, &mut || { let mut v = part(inst); v.push(leaf(2, "Get free plugins…", hex("#9BD04A"), Leaf::Do(0), "Opens the sound library")); v });
+        out.extend(group(0, "inst", "Instruments", "piano", hex("#FF5A3C"), defs().instruments.len() + 1, &mut || defs().instruments.iter().flat_map(|(k, u)| {
+            let c = hex(&u.color);
+            group(1, &format!("i:{k}"), &u.label, &u.glyph, c, u.presets.len(), &mut || u.presets.keys().map(|p| leaf(2, p, c, Leaf::Drag(Drag::Inst(k.clone(), p.clone())), "Click to try it, double-click or drag to add it")).collect())
+        }).chain(vst("vi", "VST3 instruments", true, vi)).collect()));
+        let fc = hex("#8C9BFF");
+        out.extend(group(0, "fx", "Effects", "knob", fc, defs().effects.len() + 1, &mut || defs().effects.iter().map(|(k, u)| leaf(1, &u.label, fc, Leaf::Drag(Drag::Fx(k.clone())), &format!("{}. Double-click to add it to the selected mixer track, or drag it onto one", u.about.trim_end_matches('.')))).chain(vst("vf", "VST3 effects", false, list.len() - vi)).collect()));
         let sound = |depth: u8, src: &str, c: Color32| leaf(depth, &sound_name(src), c, Leaf::Drag(Drag::Sound(src.into())), "Click to hear it, double-click to add it, or drag it to the rack or playlist");
         out.extend(group(0, "packs", "Packs", "box", t.pulse, self.browser.packs.len(), &mut || {
             let mut v: Vec<Row> = self.browser.packs.iter().flat_map(|p| {
