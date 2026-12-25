@@ -271,6 +271,9 @@ impl App {
             let (n, to) = if self.want.pick == Pick::First { (2, Pick::Second) } else { (1, Pick::First) };
             if btn(ui, say.shrink2(vec2(0.0, 3.0)), "other", &format!("Your mic is in input {n}: use it"), true).clicked() { self.voice.other = None; self.want.pick = to; self.reopen(); }
         }
+        else if on && !self.voice.s.drums && !self.voice.s.pitch {
+            if btn(ui, say.shrink2(vec2(0.0, 3.0)), "both", "Mouth sounds and singing are off: turn on", true).clicked() { (self.voice.s.drums, self.voice.s.pitch) = (true, true); }
+        }
         else { put_in(ui.painter(), say, Align::Min, &self.voice.last, bold(12.5), t.text); }
 
         let rest = Rect::from_min_max(pos2(b.left(), top.bottom() + 12.0), b.max);
@@ -286,7 +289,7 @@ impl App {
         sunken(ui.painter(), r, 12);
         let r = r.shrink(13.0);
         let mut on = self.voice.s.drums;
-        if led(ui, pos2(r.left() + 7.0, r.top() + 9.0), 5.5, "drums", on, t.pulse, "Your mouth sounds play drums").clicked() { on = !on; self.voice.s.drums = on; }
+        if led(ui, pos2(r.left() + 7.0, r.top() + 9.0), 5.5, "drums", on, t.pulse, "Your mouth sounds play drums").clicked() || ui.interact(Rect::from_min_size(pos2(r.left() + 18.0, r.top()), vec2(100.0, 20.0)), ui.scope_id().with("drums name"), Sense::click()).on_hover_text("Your mouth sounds play drums").clicked() { on = !on; self.voice.s.drums = on; }
         put(ui.painter(), pos2(r.left() + 22.0, r.top() + 9.0), Align2::LEFT_CENTER, "Mouth sounds", bold(14.0), if on { t.text } else { t.dim });
         // how well they are told apart
         if let Some(x) = self.voice.model.as_ref().and_then(|m| m.test) {
@@ -416,7 +419,7 @@ impl App {
         sunken(ui.painter(), r, 12);
         let r = r.shrink(13.0);
         let mut on = self.voice.s.pitch;
-        if led(ui, pos2(r.left() + 7.0, r.top() + 10.0), 5.5, "pitch", on, t.accent, "Your singing, humming and whistling play notes").clicked() { on = !on; self.voice.s.pitch = on; }
+        if led(ui, pos2(r.left() + 7.0, r.top() + 10.0), 5.5, "pitch", on, t.accent, "Your singing, humming and whistling play notes").clicked() || ui.interact(Rect::from_min_size(pos2(r.left() + 18.0, r.top()), vec2(64.0, 20.0)), ui.scope_id().with("pitch name"), Sense::click()).on_hover_text("Your singing, humming and whistling play notes").clicked() { on = !on; self.voice.s.pitch = on; }
         put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Singing", bold(14.0), if on { t.text } else { t.dim });
         let s = self.song();
         let own = choice(&s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id));

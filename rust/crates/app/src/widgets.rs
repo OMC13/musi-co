@@ -155,7 +155,7 @@ pub fn led(ui: &mut Ui, c: Pos2, rad: f32, id: impl std::hash::Hash + std::fmt::
     let (t, p) = (th(), ui.painter());
     if on { p.circle_filled(c, rad + 3.5, alpha(color, 0.16)); }
     p.circle_filled(c, rad, if on { color } else { t.sink1 });
-    p.circle_stroke(c, rad, Stroke::new(1.0, t.line));
+    p.circle_stroke(c, rad, Stroke::new(if on { 1.0 } else { 1.4 }, if on { t.line } else { t.muted }));
     if on { p.circle_filled(c - Vec2::splat(rad * 0.3), rad * 0.35, Color32::from_white_alpha(150)); }
     r.on_hover_text(hint)
 }
