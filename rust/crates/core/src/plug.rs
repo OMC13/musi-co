@@ -41,6 +41,8 @@ impl PlugVoice {
     fn release(&mut self, p: u8, at: u32) { if let Some(i) = self.held.iter().position(|h| h.0 == p) { self.held.swap_remove(i); self.put(Note { at, on: false, pitch: p, vel: 0.0 }); } }
     pub fn note_off(&mut self, pitch: i32) { if let Ok(p) = u8::try_from(pitch) { self.release(p, 0); } }
     pub fn all_off(&mut self) { while let Some((p, _)) = self.held.pop() { self.put(Note { at: 0, on: false, pitch: p, vel: 0.0 }); } }
+    /// The notes that are held now.
+    pub fn held(&self) -> impl Iterator<Item = u8> + '_ { self.held.iter().map(|h| h.0) }
     pub fn begin(&mut self, when: &When) {
         let mut i = 0;
         while i < self.held.len() {

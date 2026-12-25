@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub spot: Option<(Pos2, crate::menus::Spot, bool)>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub projects: crate::projects::Projects, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads, pub shelf: crate::shelf::Shelf,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub projects: crate::projects::Projects, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads, pub shelf: crate::shelf::Shelf, pub eyes: crate::viz::Eyes,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, pub shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, pub quitting: bool,
 }
 
@@ -85,7 +85,7 @@ impl App {
         let ctx2 = ctx.clone();
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), changed: None, wins, browser: crate::browser::Browser::new(&ctx2, &dirs, &set), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, projects: Default::default(), voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, projects: Default::default(), voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(), eyes: Default::default(),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
@@ -659,7 +659,12 @@ impl eframe::App for App {
         self.show_hint(ui);
         self.asks();
         self.notes_to_user(rest);
-        for f in ctx.input(|i| i.raw.dropped_files.clone()) { self.import(f.path()); }
+        for f in ctx.input(|i| i.raw.dropped_files.clone()) {
+            let song = f.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("musico"));
+            // a sound let go over the channel rack becomes a channel, anywhere else a clip
+            let rack = ctx.pointer_latest_pos().and_then(|p| self.wins.at(&ctx, p)) == Some(Win::Rack);
+            if song || !rack { self.import(f.path()); } else { match musico_core::sample::decode(f.path()).and_then(|_| self.doc.import_media(f.path())) { Ok(n) => self.add_sampler(&n), Err(e) => self.fail(e) } }
+        }
 
         if self.doc.in_gesture() && !ctx.input(|i| i.pointer.any_down()) { self.doc.end(); }
         self.sync();
@@ -670,6 +675,7 @@ impl eframe::App for App {
         self.cloud_frame();
         self.pads_frame();
         self.shelf_frame();
+        self.eyes_frame();
         if self.kept.elapsed() > Duration::from_secs(5) { self.kept = Instant::now(); if let Err(e) = self.doc.keep() { self.fail(e); }
             // saved by itself, if that was asked for; the clock starts with the first change
             if !self.doc.dirty() { self.changed = None; } else {

@@ -7,6 +7,19 @@ use std::sync::{Arc, Condvar, Mutex, mpsc};
 pub struct Sample { pub l: Vec<f32>, pub r: Option<Vec<f32>>, pub sr: f32 }
 impl Sample {
     pub fn secs(&self) -> f64 { self.l.len() as f64 / f64::from(self.sr) }
+    /// The note it sounds at, or none when it has no clear pitch, like most drums.
+    pub fn root(&self) -> Option<i32> {
+        const N: usize = 2048;
+        let (d, sr) = (&self.l, self.sr);
+        // the loudest stretch near the start, and what comes after it
+        let mut best = (0f32, 0usize);
+        for i in (0..(d.len().saturating_sub(N * 3)).min((self.sr * 4.0) as usize)).step_by(512) { let e: f32 = d[i..i + N].iter().step_by(4).map(|x| x * x).sum(); if e > best.0 * 1.05 { best = (e, i); } }
+        let mut v: Vec<f32> = (0..4).map(|k| best.1 + k * N).take_while(|o| o + N * 2 <= d.len()).filter_map(|o| pitch(&d[o..o + 2 * N], sr)).map(|f| 69.0 + 12.0 * (f / 440.0).log2()).collect();
+        if v.len() < 2 { return None; }
+        v.sort_by(f32::total_cmp);
+        let mid = v[v.len() / 2];
+        (v.iter().filter(|m| (*m - mid).abs() < 0.6).count() >= v.len().div_ceil(2)).then(|| (mid.round() as i32).clamp(24, 96))
+    }
     /// The loudest points in `n` slices, for drawing.
     pub fn peaks(&self, n: usize) -> Vec<f32> {
         let len = self.l.len();
@@ -133,6 +146,19 @@ impl Bank {
     }
 }
 
+/// The pitch of a stretch twice as long as the window, in Hz (YIN).
+fn pitch(d: &[f32], sr: f32) -> Option<f32> {
+    let n = d.len() / 2;
+    let (min, max) = ((sr / 1500.0) as usize, ((sr / 50.0) as usize).min(n - 1));
+    let (mut cm, mut run) = (vec![1f32; max + 1], 0f32);
+    for lag in 1..=max { let s: f32 = (0..n).map(|i| (d[i] - d[i + lag]).powi(2)).sum(); run += s; cm[lag] = if run > 0.0 { s * lag as f32 / run } else { 1.0 }; }
+    let mut lag = (min.max(2)..=max).find(|&l| cm[l] < 0.15)?;
+    while lag < max && cm[lag + 1] < cm[lag] { lag += 1; }
+    let (a, b, c) = (cm[lag - 1], cm[lag], *cm.get(lag + 1).unwrap_or(&cm[lag]));
+    let den = a + c - 2.0 * b;
+    Some(sr / (lag as f32 + if den == 0.0 { 0.0 } else { (a - c) / (2.0 * den) }))
+}
+
 /// The file behind a sound name, if it is one.
 pub fn file_of(src: &str, roots: &Roots) -> Option<PathBuf> {
     let safe = |s: &str| !s.split(['/', '\\']).any(|p| p == "..") && !Path::new(s).is_absolute() && !s.contains(':');
@@ -165,4 +191,19 @@ pub fn write_wav(path: &Path, l: &[f32], r: Option<&[f32]>, sr: u32) -> Result<(
     let q = |x: f32| (x.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
     for i in 0..l.len() { w.write_sample(q(l[i])).map_err(e)?; if let Some(r) = r { w.write_sample(q(r[i])).map_err(e)?; } }
     w.finalize().map_err(e)
+}
+
+#[cfg(test)]
+mod root_tests {
+    use super::*;
+    #[test]
+    fn finds_the_root_note() {
+        let make = |f: &dyn Fn(f32) -> f32| Sample { l: (0..48000).map(|i| f(i as f32 / 48000.0)).collect(), r: None, sr: 48000.0 };
+        let saw = |hz: f32| move |t: f32| 2.0 * (t * hz).fract() - 1.0;
+        assert_eq!(make(&saw(220.0)).root(), Some(57));
+        assert_eq!(make(&saw(82.4)).root(), Some(40));
+        let mut x = 7u32;
+        let noise: Vec<f32> = (0..48000).map(|_| { x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); x as f32 / u32::MAX as f32 - 0.5 }).collect();
+        assert_eq!(Sample { l: noise, r: None, sr: 48000.0 }.root(), None);
+    }
 }

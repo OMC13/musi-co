@@ -385,6 +385,8 @@ impl Voices {
         }
     }
     pub fn all_off(&mut self) { self.held = 0; let sr = self.sr; for v in self.v.iter_mut().filter(|v| v.on) { v.release(true, sr); if v.plk.on { v.on = false; } } }
+    /// Every note that has begun: its pitch, its layer, whether it began in the last `n` samples, and whether it is held.
+    pub fn each(&self, n: u32, f: &mut impl FnMut(i32, u8, bool, bool)) { for v in self.v.iter().filter(|v| v.on && v.start == 0 && v.age > 0) { f(v.pitch, v.layer, v.age <= n, !v.released); } }
     pub fn active(&self) -> usize { self.v.iter().filter(|v| v.on).count() }
 
     fn take(&mut self) -> usize {

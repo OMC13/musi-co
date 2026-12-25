@@ -15,17 +15,49 @@ pub const METERS: usize = 128;
 pub const SCOPE: usize = 2048;
 
 /// What the engine tells the window, read without waiting.
+/// How many channels can be looked at closely at once.
+pub const EYES: usize = 4;
+const WAVE: usize = 1024;
+/// A close look at one channel, for the pictures in its instrument's window: its wave, its notes and its layers.
+pub struct Eye { chan: AtomicU32, at: AtomicU32, wave: Vec<AtomicU32>, notes: [AtomicU32; 4], hits: Vec<AtomicU32>, layers: [AtomicU32; 4] }
+impl Eye {
+    fn new() -> Eye { let z = || AtomicU32::new(0); Eye { chan: AtomicU32::new(u32::MAX), at: z(), wave: (0..WAVE).map(|_| z()).collect(), notes: [z(), z(), z(), z()], hits: (0..128).map(|_| z()).collect(), layers: [z(), z(), z(), z()] } }
+    /// Looks at a channel, by its place in the plan, or at none.
+    pub fn watch(&self, chan: Option<u32>) { self.chan.store(chan.unwrap_or(u32::MAX), Relaxed); }
+    pub fn wave(&self) -> Vec<f32> { let a = self.at.load(Relaxed) as usize; (0..WAVE).map(|i| f32::from_bits(self.wave[(a + i) % WAVE].load(Relaxed))).collect() }
+    /// The notes that are held now.
+    pub fn notes(&self) -> Vec<i32> { (0..128).filter(|p| self.notes[*p as usize / 32].load(Relaxed) >> (p % 32) & 1 == 1).collect() }
+    /// How often each note has begun.
+    pub fn hits(&self) -> Vec<u32> { self.hits.iter().map(|h| h.load(Relaxed)).collect() }
+    /// How many notes each layer of a layered instrument plays.
+    pub fn layers(&self) -> [u32; 4] { std::array::from_fn(|i| self.layers[i].load(Relaxed)) }
+    fn see(&self, l: &[f32], r: &[f32], v: Option<&Voices>, held: impl Iterator<Item = u8>) {
+        let a = self.at.load(Relaxed) as usize;
+        for i in 0..l.len() { self.wave[(a + i) % WAVE].store(((l[i] + r[i]) * 0.5).to_bits(), Relaxed); }
+        self.at.store(((a + l.len()) % WAVE) as u32, Relaxed);
+        let (mut bits, mut layers) = ([0u32; 4], [0u32; 4]);
+        let mut note = |p: i32, layer: u8, began: bool, holds: bool| {
+            let Some(h) = usize::try_from(p).ok().and_then(|p| self.hits.get(p)) else { return };
+            if began { h.store(h.load(Relaxed).wrapping_add(1), Relaxed); }
+            if holds { bits[p as usize / 32] |= 1 << (p % 32); if let Some(n) = layers.get_mut(layer as usize) { *n += 1; } }
+        };
+        if let Some(v) = v { v.each(l.len() as u32, &mut note); }
+        for p in held { let was = self.notes[p as usize / 32].load(Relaxed) >> (p % 32) & 1 == 1; note(i32::from(p), 0, !was, true); }
+        for i in 0..4 { self.notes[i].store(bits[i], Relaxed); self.layers[i].store(layers[i], Relaxed); }
+    }
+}
+
 pub struct Shared {
     pub playing: AtomicBool, pub recording: AtomicBool, pos: AtomicU64, rec_at: AtomicU64, load: AtomicU32,
     peaks: Vec<[AtomicU32; 2]>, chans: Vec<AtomicU32>, scope: Vec<AtomicU32>, at: AtomicU32, pub input: [AtomicU32; 2],
     /// How many samples plugins hold the mix back.
-    pub late: AtomicU32, pub voices: AtomicU32,
+    pub late: AtomicU32, pub voices: AtomicU32, pub eyes: [Eye; EYES],
 }
 impl Shared {
     fn new() -> Shared {
         let z = || AtomicU32::new(0);
         Shared { playing: AtomicBool::new(false), recording: AtomicBool::new(false), pos: AtomicU64::new(0), rec_at: AtomicU64::new(0), load: z(), peaks: (0..METERS).map(|_| [z(), z()]).collect(), chans: (0..METERS).map(|_| z()).collect(),
-            scope: (0..SCOPE).map(|_| z()).collect(), at: z(), input: [z(), z()], late: z(), voices: z() }
+            scope: (0..SCOPE).map(|_| z()).collect(), at: z(), input: [z(), z()], late: z(), voices: z(), eyes: std::array::from_fn(|_| Eye::new()) }
     }
     pub fn pos(&self) -> f64 { f64::from_bits(self.pos.load(Relaxed)) }
     /// The beat where the last recording began.
@@ -293,13 +325,15 @@ impl Engine {
                 _ => continue,
             };
             if rt.gain < 0.0 { rt.gain = c.gain; rt.pan = c.pan; }
-            if !sound { (rt.gain, rt.pan) = (c.gain, c.pan); if !c.late.on() { continue; } tl = [0.0; N]; tr = [0.0; N]; }
+            let eye = self.shared.eyes.iter().find(|e| e.chan.load(Relaxed) == ci as u32);
+            if !sound { (rt.gain, rt.pan) = (c.gain, c.pan); if !c.late.on() { if let Some(e) = eye { e.see(&[0.0; N], &[0.0; N], None, std::iter::empty()); } continue; } tl = [0.0; N]; tr = [0.0; N]; }
             let g0 = rt.gain; let dg = (c.gain - g0) / N as f32;
             rt.gain = c.gain; rt.pan += (c.pan - rt.pan) * 0.3;
             let (k, law) = strip_pan(rt.pan, mono);
             let b = &mut self.bus[c.insert.min(n_ins - 1)];
             let mut peak = 0f32;
             for i in 0..N { let g = g0 + dg * i as f32; (tl[i], tr[i]) = law.apply(k, tl[i] * g, tr[i] * g); peak = peak.max(tl[i].abs()); }
+            if let Some(e) = eye { e.see(&tl, &tr, rt.voices.as_ref(), rt.plug.iter().flat_map(|p| p.held())); }
             c.late.run(&mut tl, &mut tr);
             for i in 0..N { b.inl[i] += tl[i]; b.inr[i] += tr[i]; }
             if let Some(m) = self.shared.chans.get(ci) { Shared::up(m, peak); }

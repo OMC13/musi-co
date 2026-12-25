@@ -262,3 +262,21 @@ fn slow_plugins_do_not_pull_the_song_apart() {
     let off = a.iter().zip(&b).fold(0f32, |m, (x, y)| m.max((x - y).abs()));
     assert!(off < 1e-4 && rms(&a) > 0.01, "the two differ by {off}");
 }
+
+#[test]
+fn an_eye_sees_the_notes_of_a_channel() {
+    let mut s = Song::new("Eye", 120.0);
+    let id = s.add_channel("Lead", NewChannel::Synth("osc3", ""));
+    let k = s.channels.iter().position(|c| c.id == id).unwrap() as u32;
+    let plan = Planner::new(48000.0).plan(&std::sync::Arc::new(s), &Bank::new());
+    let (mut e, mut r) = Engine::new(48000.0, plan);
+    r.shared.eyes[1].watch(Some(k));
+    let run = |e: &mut Engine| for _ in 0..40 { e.fill(&mut [0.0; 512], 2); };
+    r.send(Cmd::On { ch: k, pitch: 60, vel: 100.0 });
+    run(&mut e);
+    assert_eq!((r.shared.eyes[1].notes(), r.shared.eyes[1].hits()[60]), (vec![60], 1));
+    assert!(r.shared.eyes[1].wave().iter().any(|x| x.abs() > 0.01));
+    r.send(Cmd::Off { ch: k, pitch: 60 });
+    run(&mut e);
+    assert!(r.shared.eyes[1].notes().is_empty() && r.shared.eyes[0].hits()[60] == 0);
+}

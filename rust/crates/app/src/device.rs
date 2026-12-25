@@ -1,5 +1,5 @@
 //! The windows of an instrument and of an effect.
-use crate::app::App;
+use crate::app::{App, Ask};
 use crate::look::*;
 use crate::widgets::*;
 use crate::windows::Win;
@@ -137,54 +137,174 @@ impl App {
         }
     }
 
+    /// The window of an instrument, in the instrument's own colours.
     pub fn inst_ui(&mut self, ui: &mut Ui, head: Rect, body: Rect, id: &str) {
-        let t = th();
         let s = self.song();
         let Some(c) = s.channel(id) else { return self.wins.close(&Win::Inst(id.into())) };
         let kind = match c.kind.as_str() { "sampler" => "sampler", "synth" => c.synth.as_deref().unwrap_or(""), _ => "" };
-        let color = hex(&c.color);
+        let skin = skin(kind);
+        let old = skin.map(|s| {
+            shade(ui.painter(), body, CornerRadius { nw: 0, ne: 0, sw: 9, se: 9 }, s.theme.win, s.theme.bg);
+            ui.visuals_mut().override_text_color = Some(s.theme.text);
+            dress(s.theme)
+        });
+        self.inst_body(ui, head, body, c, kind, skin);
+        if let Some(t) = old { dress(t); }
+    }
+
+    /// Volume, pan, mixer track and root note of a channel.
+    fn strip_line(&mut self, ui: &mut Ui, r: Rect, c: &Channel, color: Color32) {
+        let t = th();
+        let (s, id) = (self.song(), c.id.as_str());
+        ui.painter().rect_filled(r, 8, alpha(t.panel2, 0.75));
+        ui.painter().rect_stroke(r, 8, Stroke::new(1.0, t.line), StrokeKind::Inside);
+        let y = r.center().y;
+        let name = |ui: &Ui, x: f32, a: &str, b: &str| { put(ui.painter(), pos2(x, y - 7.0), Align2::LEFT_CENTER, a, ui_font(10.5), t.muted); put(ui.painter(), pos2(x, y + 7.0), Align2::LEFT_CENTER, b, mono(10.0), t.text); };
+        let x = r.left() + 10.0;
+        if let Some(v) = knob(ui, Rect::from_center_size(pos2(x + 16.0, y), Vec2::splat(34.0)), "vol", f64::from(c.vol), &Range::new(0.0, 1.25, 0.78), "Volume", color) { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.vol = v as f32; }); }
+        name(ui, x + 38.0, "Volume", &format!("{:.0}%", c.vol * 100.0));
+        if let Some(v) = knob(ui, Rect::from_center_size(pos2(x + 114.0, y), Vec2::splat(34.0)), "pan", f64::from(c.pan), &Range::new(-1.0, 1.0, 0.0).both(), "Pan", color) { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.pan = v as f32; }); }
+        name(ui, x + 136.0, "Pan", &if c.pan.abs() < 0.01 { "Centre".into() } else { format!("{}{:.0}", if c.pan < 0.0 { "L" } else { "R" }, c.pan.abs() * 100.0) });
+        let label = |i: usize| s.mixer.get(i).map_or(String::new(), |m| if i == 0 { "Master".into() } else { format!("{i} · {}", m.name) });
+        put(ui.painter(), pos2(x + 194.0, y), Align2::LEFT_CENTER, "Mixer", ui_font(11.0), t.muted);
+        if let Some(i) = pick(ui, Rect::from_center_size(pos2(x + 300.0, y), vec2(140.0, 25.0)), "ins", &label(c.insert.unwrap_or(0)), || (0..s.mixer.len()).map(label).collect()) { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.insert = Some(i); }); }
+        if r.right() < x + 500.0 || c.kind == "vst" { return; }
+        put(ui.painter(), pos2(x + 384.0, y), Align2::LEFT_CENTER, "Root note", ui_font(11.0), t.muted);
+        if let Some(i) = pick(ui, Rect::from_center_size(pos2(x + 478.0, y), vec2(66.0, 25.0)), "root", &note_name(c.root), || (36..85).map(note_name).collect()) { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.root = 36 + i as i32; }); }
+    }
+
+    /// The user's own presets of an instrument, kept in the settings.
+    fn own_presets(&self, kind: &str) -> Vec<(String, Params)> { self.set.v.get("presets").and_then(|v| v.get(kind)).and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_object()?.iter().map(|(k, v)| (k.clone(), v.clone())).collect()))).collect() }
+    fn keep_preset(&mut self, kind: &str, name: &str, p: Option<&Params>) {
+        let mut v = self.set.v.get("presets").cloned().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        if !v[kind].is_object() { v[kind] = json!({}); }
+        if let Some(o) = v[kind].as_object_mut() { match p { Some(p) => { o.insert(name.into(), json!(p)); } None => { o.remove(name); } } }
+        self.set.set("presets", v);
+    }
+    /// ‹ the presets › and Save, in the title bar.
+    fn preset_line(&mut self, ui: &mut Ui, x: &mut f32, head: Rect, c: &Channel, kind: &str, u: &Unit) {
+        if u.presets.is_empty() || head.width() < 150.0 { return; }
+        let names: Vec<&String> = u.presets.keys().collect();
+        let own = self.own_presets(kind);
+        let set = c.preset.clone().unwrap_or_default();
+        let mine = own.iter().find(|(_, p)| set.is_empty() && *p == c.params).map(|x| x.0.clone());
+        let now = if let Some(m) = &mine { format!("★ {m}") } else if set.is_empty() { "(custom)".into() } else { format!("{set}{}", if c.params.is_empty() { "" } else { " *" }) };
+        let cell = |x: &mut f32, w: f32| { let r = Rect::from_min_size(pos2(*x, head.top()), vec2(w, head.height())); *x += w + 4.0; r };
+        let (n, at) = (names.len(), names.iter().position(|p| **p == set));
+        let mut go = None;
+        if btn(ui, cell(x, 22.0), "prev", "‹", false).on_hover_text("Previous preset").clicked() { go = Some(at.map_or(n - 1, |i| (i + n - 1) % n)); }
+        let w = 170f32.min(head.right() - *x - 160.0).max(60.0);
+        if let Some(i) = pick(ui, cell(x, w), "preset", &now, || names.iter().map(|s| s.to_string()).chain(own.iter().map(|o| format!("★ {}", o.0))).collect()) { go = Some(i); }
+        if btn(ui, cell(x, 22.0), "next", "›", false).on_hover_text("Next preset").clicked() { go = Some(at.map_or(0, |i| (i + 1) % n)); }
+        if let Some(i) = go {
+            let (preset, params) = if i < n { (names[i].clone(), Params::default()) } else { (String::new(), own[i - n].1.clone()) };
+            self.edit(|d| if let Some(c) = d.channel_mut(&c.id) { c.preset = Some(preset); c.params = params; });
+        }
+        let k = kind.to_string();
+        if let Some(m) = mine {
+            if btn(ui, cell(x, 54.0), "del", "Delete", false).on_hover_text("Delete this preset of yours").clicked() { self.ask = Some(Ask::Sure(format!("Delete the preset “{m}”?"), "Sounds that use it stay as they are.".into(), Box::new(move |a| a.keep_preset(&k, &m, None)))); }
+        } else if btn(ui, cell(x, 54.0), "save", "Save", false).on_hover_text("Save these settings as your own preset").clicked() {
+            let p = resolve(u, c.preset.as_deref(), &c.params);
+            self.ask = Some(Ask::Name("Save preset as".into(), c.name.clone(), Box::new(move |a, n| { a.keep_preset(&k, &n, Some(&p)); a.say("Preset saved"); })));
+        }
+    }
+
+    fn inst_body(&mut self, ui: &mut Ui, head: Rect, body: Rect, c: &Channel, kind: &str, skin: Option<&Skin>) {
+        const KH: f32 = 76.0;
+        const LINE: f32 = 46.0;
+        let t = th();
+        let id = c.id.as_str();
+        let color = if skin.is_some() { t.accent } else { hex(&c.color) };
+        let keys = Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0));
+        let line = Rect::from_min_size(body.min + vec2(10.0, 8.0), vec2(body.width() - 20.0, LINE));
+        let mut x = head.left();
         let Some(u) = instrument(kind) else {
             if c.kind == "vst" {
-                let mut x = head.left();
                 if self.head_btns(ui, &mut x, head, &[("Piano roll", false)]).is_some() { self.ch = id.into(); self.wins.open(&self.ctx.clone(), Win::Piano); }
-                const KH: f32 = 76.0;
-                self.plugin_ui(ui, Rect::from_min_max(body.min + vec2(12.0, 10.0), pos2(body.right() - 12.0, body.bottom() - KH - 6.0)), id, &c.name, color);
-                self.keys_strip(ui, Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0)), id);
+                self.strip_line(ui, line, c, color);
+                self.plugin_ui(ui, Rect::from_min_max(pos2(body.left() + 12.0, line.bottom() + 8.0), pos2(body.right() - 12.0, body.bottom() - KH - 6.0)), id, &c.name, color);
+                self.keys_strip(ui, keys, id);
                 return;
             }
             let msg = match c.kind.as_str() { "audio" => "A recording or sound in the playlist. Its level is on its mixer track.", _ => "This version does not know this kind of channel. It stays in the song." };
             put_in(ui.painter(), body, Align::Center, msg, ui_font(13.0), t.muted);
             return;
         };
-        let mut x = head.left();
-        let own = c.preset.clone().unwrap_or_default();
-        let changed = !c.params.is_empty();
-        if head.width() > 150.0 && !u.presets.is_empty() {
-            let names: Vec<&String> = u.presets.keys().collect();
-            let now = if own.is_empty() { "Preset".to_string() } else { format!("{own}{}", if changed { " *" } else { "" }) };
-            if let Some(i) = pick(ui, Rect::from_min_size(pos2(x, head.top()), vec2(190f32.min(head.width() - 70.0), head.height())), "preset", &now, || names.iter().map(|s| s.to_string()).collect()) { let n = names[i].clone(); self.edit(|d| if let Some(c) = d.channel_mut(id) { c.preset = Some(n); c.params.clear(); }); }
-            x += 196f32.min(head.width() - 64.0);
-        }
+        self.preset_line(ui, &mut x, head, c, kind, u);
         if self.head_btns(ui, &mut x, head, &[("Piano roll", false)]).is_some() { self.ch = id.into(); self.wins.open(&self.ctx.clone(), Win::Piano); }
+        self.strip_line(ui, line, c, color);
 
-        const KH: f32 = 76.0;
-        let area = Rect::from_min_max(body.min + vec2(10.0, 8.0), pos2(body.right() - 4.0, body.bottom() - KH - 6.0));
+        let area = Rect::from_min_max(pos2(body.left() + 10.0, line.bottom() + 8.0), pos2(body.right() - 4.0, body.bottom() - KH - 6.0));
         let p = resolve(u, c.preset.as_deref(), &c.params);
-        let area = if kind == "real" { self.real_line(ui, area, musico_core::defs::text(&p, "lib")) } else { area };
+        let area = if kind == "real" { self.real_line(ui, area, text(&p, "lib")) } else { area };
         let mut inner = ui.new_child(UiBuilder::new().max_rect(area));
         let mut out = vec![];
         ScrollArea::vertical().auto_shrink(false).show(&mut inner, |ui| {
             let w = area.width() - 14.0;
-            let (hr, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
-            icon(ui.painter(), hr.min + vec2(8.0, 9.0), 14.0, &u.glyph, color);
-            put_in(ui.painter(), Rect::from_min_max(hr.min + vec2(22.0, 0.0), hr.max), Align::Min, &format!("{} · {}", u.label, u.about), ui_font(11.5), t.muted);
+            // its name plate
+            if let Some(s) = skin {
+                let (r, _) = ui.allocate_exact_size(vec2(w, 38.0), Sense::hover());
+                shade(ui.painter(), r, 8, s.plate.0, s.plate.1);
+                icon(ui.painter(), pos2(r.left() + 24.0, r.center().y), 22.0, &u.glyph, s.ink);
+                let n = put(ui.painter(), pos2(r.left() + 46.0, r.center().y), Align2::LEFT_CENTER, &u.label, bold(15.0), s.ink);
+                put_in(ui.painter(), Rect::from_min_max(pos2(n.right() + 12.0, r.top() + 1.0), pos2(r.right() - 90.0, r.bottom())), Align::Min, &u.about, ui_font(11.5), alpha(s.ink, 0.8));
+                put(ui.painter(), pos2(r.right() - 12.0, r.center().y), Align2::RIGHT_CENTER, &u.family.to_uppercase(), bold(9.0), alpha(s.ink, 0.75));
+            } else {
+                let (r, _) = ui.allocate_exact_size(vec2(w, 20.0), Sense::hover());
+                icon(ui.painter(), r.min + vec2(8.0, 9.0), 14.0, &u.glyph, color);
+                put_in(ui.painter(), Rect::from_min_max(r.min + vec2(22.0, 0.0), r.max), Align::Min, &format!("{} · {}", u.label, u.about), ui_font(11.5), t.muted);
+            }
+            // what it does, seen
             if kind == "sampler" { self.sample_view(ui, id, c, &p, w, color); }
+            let (r, _) = ui.allocate_exact_size(vec2(w, if skin.is_some() && kind != "real" { 116.0 } else { 84.0 }), Sense::hover());
+            let part = |a: f32, b: f32| Rect::from_min_max(pos2(r.left() + r.width() * a + if a > 0.0 { 3.0 } else { 0.0 }, r.top()), pos2(r.left() + r.width() * b - if b < 1.0 { 3.0 } else { 0.0 }, r.bottom()));
+            if self.picture(ui.painter(), part(0.0, 0.68), id, kind) { self.wave_view(ui.painter(), part(0.68, 1.0), id, color); }
+            else if kind == "osc3" { self.wave_view(ui.painter(), part(0.0, 0.34), id, color); crate::viz::oscillators(ui.painter(), part(0.34, 0.67), &p); crate::viz::envelope(ui.painter(), part(0.67, 1.0), &p); }
+            else { self.wave_view(ui.painter(), part(0.0, 0.5), id, color); crate::viz::envelope(ui.painter(), part(0.5, 1.0), &p); }
             let (at, _) = ui.allocate_exact_size(vec2(w, 0.0), Sense::hover());
-            out = self.controls(ui, Rect::from_min_size(at.min, vec2(w, 10.0)), u, &p, color);
-            self.wins.fit(&Win::Inst(id.into()), ui.min_rect().height() + KH + if kind == "real" { 52.0 } else { 22.0 });
+            out = if kind == "citra" { self.layers(ui, Rect::from_min_size(at.min, vec2(w, 10.0)), u, &p) } else { self.controls(ui, Rect::from_min_size(at.min, vec2(w, 10.0)), u, &p, color) };
+            self.wins.fit(&Win::Inst(id.into()), ui.min_rect().height() + KH + LINE + 8.0 + if kind == "real" { 52.0 } else { 22.0 });
         });
         if !out.is_empty() { self.edit(|d| if let Some(c) = d.channel_mut(id) { for (k, v) in out { c.params.insert(k, v); } }); }
-        self.keys_strip(ui, Rect::from_min_max(pos2(body.left() + 1.0, body.bottom() - KH), body.max - vec2(1.0, 1.0)), id);
+        self.keys_strip(ui, keys, id);
+    }
+
+    /// Citra: four instruments side by side, each with its preset, level, pan and octave.
+    fn layers(&mut self, ui: &mut Ui, r: Rect, u: &Unit, p: &Params) -> Vec<(String, Value)> {
+        let t = th();
+        let mut out = vec![];
+        let w = (r.width() - 24.0) / 4.0;
+        for (i, col) in ["#FFB627", "#9BD04A", "#FF7A3D", "#F2D94E"].iter().enumerate() {
+            let (n, col) = (i + 1, hex(col));
+            let k = |s: &str| format!("l{n}_{s}");
+            let on = musico_core::defs::num(p, &k("on")) > 0.5;
+            let b = Rect::from_min_size(r.min + vec2(i as f32 * (w + 8.0), 0.0), vec2(w, 168.0));
+            ui.painter().rect_filled(b, 9, alpha(t.panel2, if on { 0.95 } else { 0.5 }));
+            ui.painter().rect_stroke(b, 9, Stroke::new(1.0, if on { col } else { t.line }), StrokeKind::Inside);
+            if led(ui, b.min + vec2(17.0, 17.0), 5.0, ("on", n), on, col, &format!("Layer {n} on or off")).clicked() { out.push((k("on"), json!(u8::from(!on)))); }
+            put(ui.painter(), b.min + vec2(32.0, 17.0), Align2::LEFT_CENTER, &format!("Layer {n}"), bold(12.5), if on { t.text } else { t.muted });
+            let eng = text(p, &k("engine"));
+            let own = instrument(eng);
+            icon(ui.painter(), pos2(b.right() - 18.0, b.top() + 17.0), 16.0, own.map_or("note", |u| &u.glyph), if on { col } else { t.dim });
+            let list: Vec<&(String, Unit)> = defs().instruments.iter().filter(|(k, _)| !["citra", "sampler", "real"].contains(&k.as_str())).collect();
+            let row = |y: f32| Rect::from_min_size(b.min + vec2(9.0, y), vec2(w - 18.0, 25.0));
+            if let Some(j) = pick(ui, row(34.0), ("eng", n), own.map_or("", |u| &u.label), || list.iter().map(|x| x.1.label.clone()).collect()) {
+                out.extend([(k("engine"), json!(list[j].0)), (k("preset"), json!(list[j].1.presets.keys().next())), (k("on"), json!(1))]);
+            }
+            let names: Vec<String> = own.map(|u| u.presets.keys().cloned().collect()).unwrap_or_default();
+            if let Some(j) = pick(ui, row(63.0), ("pre", n), text(p, &k("preset")), || names.clone()) { out.push((k("preset"), json!(names[j]))); }
+            let kw = (w - 8.0) / 3.0;
+            for (j, (s, name)) in [("vol", "Level"), ("pan", "Pan"), ("oct", "Octave")].into_iter().enumerate() {
+                let Some(d) = u.defs.iter().find(|d| d.k == k(s)) else { continue };
+                if let Some(v) = labelled(ui, Rect::from_min_size(b.min + vec2(4.0 + j as f32 * kw, 93.0), vec2(kw, 74.0)), &d.k, f64::from(musico_core::defs::num(p, &d.k)), &Range::of(d), name, col) { out.push((d.k.clone(), json!(v))); }
+            }
+        }
+        let y = r.top() + 176.0;
+        if let Some(d) = u.defs.iter().find(|d| d.k == "volume") && let Some(v) = labelled(ui, Rect::from_min_size(pos2(r.left(), y), vec2(70.0, 74.0)), "volume", f64::from(musico_core::defs::num(p, "volume")), &Range::of(d), "Volume", t.accent) { out.push(("volume".into(), json!(v))); }
+        let g = ui.painter().layout("Citra plays up to four instruments at once from one channel. Pick an instrument and preset for each layer, then balance them.".into(), ui_font(12.0), t.muted, r.width() - 90.0);
+        ui.painter().galley(pos2(r.left() + 82.0, y + 22.0), g, t.muted);
+        ui.allocate_rect(Rect::from_min_size(r.min, vec2(r.width(), 252.0)), Sense::hover());
+        out
     }
 
     fn sample_view(&mut self, ui: &mut Ui, id: &str, c: &Channel, p: &Params, w: f32, color: Color32) {
@@ -208,6 +328,16 @@ impl App {
         put(ui.painter(), r.min + vec2(9.0, 10.0), Align2::LEFT_CENTER, &crate::app::sound_name(&src), ui_font(11.0), t.muted);
         if btn(ui, Rect::from_min_size(pos2(r.right() - 84.0, r.top() + 6.0), vec2(78.0, 21.0)), "load", "Open…", false).clicked() && let Some(f) = crate::app::ask_sound() {
             match self.doc.import_media(&f) { Ok(n) => self.edit(|d| if let Some(c) = d.channel_mut(id) { c.name = crate::app::sound_name(&n); c.sample = Some(n); }), Err(e) => self.fail(e) }
+        }
+        let y = r.top() + 6.0;
+        let across = musico_core::defs::num(p, "track") > 0.5;
+        if btn(ui, Rect::from_min_size(pos2(r.right() - 206.0, y), vec2(116.0, 21.0)), "across", "Play across keys", across).on_hover_text("On: the sound is re-pitched across the keys from its root note. Off: every key plays it as it is, best for drums.").clicked() { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.params.insert("track".into(), json!(u8::from(!across))); }); }
+        if btn(ui, Rect::from_min_size(pos2(r.right() - 318.0, y), vec2(106.0, 21.0)), "root", "Find root note", false).on_hover_text("Listens to the sound and sets its root note, so every key plays in tune").clicked() {
+            match self.bank.wait(&src).map(|s| s.root()) {
+                Ok(Some(n)) => { let n = n.clamp(36, 84); self.edit(|d| if let Some(c) = d.channel_mut(id) { c.root = n; c.params.insert("track".into(), json!(1)); }); self.say(format!("Root note set to {}", note_name(n))); }
+                Ok(None) => self.fail("This sound has no clear pitch, like most drums, so the root note stays as it is."),
+                Err(e) => self.fail(e),
+            }
         }
         if x.clicked() { self.preview(&src); }
         if let Some(d) = x.dnd_release_payload::<crate::app::Drag>() && let crate::app::Drag::Sound(n) = (*d).clone() { self.edit(|d| if let Some(c) = d.channel_mut(id) { c.name = crate::app::sound_name(&n); c.sample = Some(n); }); }

@@ -10,6 +10,7 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 { a.lerp_to_gamma(b, t) }
 pub fn alpha(c: Color32, a: f32) -> Color32 { c.gamma_multiply(a) }
 
 macro_rules! theme { ($($f:ident = $k:literal),* $(,)?) => {
+    #[derive(Clone)]
     pub struct Theme { pub dark: bool, $(pub $f: Color32),* }
     impl Theme {
         fn read(v: &serde_json::Value) -> Theme { Theme { dark: v["dark"].as_bool().unwrap_or(true), $($f: hex(v[$k].as_str().unwrap_or("#888888"))),* } }
@@ -28,6 +29,36 @@ thread_local! {
 
 /// The colours in use.
 pub fn th() -> &'static Theme { NOW.get().expect("a theme is set at start") }
+
+/// Draws with other colours until the ones it returns are put back.
+pub fn dress(t: &'static Theme) -> &'static Theme { let old = th(); NOW.set(Some(t)); old }
+
+/// How the window of an instrument looks: its colours, its name plate, and whether the plate is light.
+pub struct Skin { pub theme: &'static Theme, pub plate: (Color32, Color32), pub ink: Color32 }
+/// Background, plate, panels, accents and the ink on the plate.
+const SKINS: [(&[&str], [&str; 9]); 9] = [
+    (&["winds"], ["#4A2E17", "#2A190B", "#C68B4E", "#5A3416", "#4E3119", "#E9B872", "#F6D29A", "#F6E6CE", "#FFFFFF"]), (&["brass"], ["#3B2C08", "#1E1603", "#FFE9A3", "#C08A1C", "#3E300C", "#FFD166", "#FFE29A", "#FFF4D6", "#2A1A00"]),
+    (&["strings"], ["#4A1E0D", "#260C04", "#B5532A", "#3E1406", "#4A1F0D", "#E4874E", "#F3B07E", "#FBE6D6", "#FFFFFF"]), (&["mallets"], ["#3A2618", "#1E130B", "#A45C2C", "#5C2F12", "#3C2718", "#F2A65A", "#FFC98F", "#FBEBDD", "#FFFFFF"]),
+    (&["membrane"], ["#33271A", "#1A130C", "#F7E7C6", "#A98850", "#362A1A", "#E7C58F", "#F5DDB5", "#F7EBD8", "#2A1A08"]), (&["mezwed"], ["#0F3358", "#061A30", "#E70013", "#A3000E", "#0E3559", "#FF3B4A", "#FF7A84", "#F4F1EA", "#FFFFFF"]),
+    (&["keys", "organ"], ["#22252C", "#14161B", "#2A2D35", "#121419", "#262A32", "#5BC0F8", "#9BDCFF", "#ECEAE4", "#FFFFFF"]), (&["pluck"], ["#2E2012", "#170F07", "#8C5A2B", "#4A2C12", "#32230F", "#2FD3B5", "#7FEBD6", "#F6E9D8", "#FFFFFF"]),
+    (&["citra"], ["#2E2208", "#161003", "#FFD36B", "#E98A35", "#2F240A", "#FFB627", "#FFD36B", "#FFF4D6", "#2A1700"]),
+];
+const REAL: [&str; 9] = ["#33241A", "#16100B", "#8A5A32", "#4A2E18", "#251B12", "#E2A75C", "#F4C987", "#FBEEDC", "#FFF3E2"];
+pub fn skin(kind: &str) -> Option<&'static Skin> {
+    static ALL: std::sync::OnceLock<HashMap<&'static str, Skin>> = std::sync::OnceLock::new();
+    ALL.get_or_init(|| SKINS.iter().flat_map(|(ks, c)| ks.iter().map(move |k| (*k, c))).chain([("real", &REAL)]).map(|(k, c)| {
+        let c = c.map(hex);
+        let mut t = Theme::read(&defs().themes["musico"]);
+        let dark = |x| mix(c[4], Color32::BLACK, x);
+        (t.bg, t.bg2, t.win) = (c[1], c[1], c[0]);
+        (t.panel, t.panel2, t.panel3) = (c[4], c[4], mix(c[4], Color32::WHITE, 0.08));
+        (t.line, t.line2) = (dark(0.6), mix(c[4], c[7], 0.18));
+        (t.text, t.muted, t.dim) = (c[7], mix(c[7], c[4], 0.3), mix(c[7], c[4], 0.5));
+        (t.accent, t.accent2, t.ink) = (c[5], c[6], hex("#1A1206"));
+        (t.raise1, t.raise2, t.sink1, t.sink2) = (mix(c[4], Color32::WHITE, 0.14), mix(c[4], Color32::WHITE, 0.04), dark(0.55), dark(0.4));
+        (k, Skin { theme: Box::leak(Box::new(t)), plate: (c[2], c[3]), ink: c[8] })
+    }).collect()).get(kind)
+}
 
 pub fn set_theme(ctx: &Context, name: &str) {
     let all = &defs().themes;

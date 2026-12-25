@@ -26,6 +26,7 @@ mod settings;
 mod shelf;
 mod top;
 mod update;
+mod viz;
 mod vst;
 mod widgets;
 mod windows;

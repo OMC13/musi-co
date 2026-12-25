@@ -17,13 +17,13 @@ impl Win {
 
 /// Places are kept relative to the workspace.
 struct One { win: Win, rect: Rect, open: bool, full: bool, back: Option<Rect>, fit: bool }
-pub struct Wins { all: Vec<One>, fresh: bool, snap: Option<Rect>, grab: Option<Vec2> }
+pub struct Wins { all: Vec<One>, fresh: bool, snap: Option<Rect>, grab: Option<Vec2>, space: Vec2 }
 
 pub const HEAD: f32 = 32.0;
 
 impl Wins {
     pub fn load(set: &Settings) -> Wins {
-        let mut w = Wins { all: vec![], fresh: true, snap: None, grab: None };
+        let mut w = Wins { all: vec![], fresh: true, snap: None, grab: None, space: Vec2::splat(700.0) };
         for k in [Win::Playlist, Win::Rack, Win::Mixer, Win::Piano, Win::Settings, Win::Pads, Win::Keys, Win::Recorder, Win::Voice, Win::Looper, Win::Sounds, Win::Agents, Win::Assist, Win::Cloud, Win::Patterns, Win::Beats, Win::Icons, Win::Support, Win::About] {
             let v = &set.v.get("windows").and_then(|v| v.get(k.save_name()?)).cloned().unwrap_or_default();
             let n = |i: usize| v["r"][i].as_f64().map(|x| x as f32);
@@ -59,7 +59,14 @@ impl Wins {
     }
     pub fn close(&mut self, w: &Win) { if let Some(o) = self.all.iter_mut().find(|o| o.win == *w) { o.open = false; } self.all.retain(|o| o.open || o.win.save_name().is_some()); }
     /// A new instrument or effect window becomes as tall as what is in it.
-    pub fn fit(&mut self, w: &Win, body: f32) { if let Some(o) = self.all.iter_mut().find(|o| o.win == *w && o.fit) { o.fit = false; o.rect.max.y = o.rect.min.y + HEAD + body; } }
+    pub fn fit(&mut self, w: &Win, body: f32) { if let Some(o) = self.all.iter_mut().find(|o| o.win == *w && o.fit) { 
+        // no taller than the workspace, and all of it in sight
+        o.fit = false;
+        let h = (HEAD + body).min(self.space.y.max(300.0));
+        o.rect = Rect::from_min_size(pos2(o.rect.min.x, o.rect.min.y.min((self.space.y - h).max(0.0))), vec2(o.rect.width(), h));
+    } }
+    /// The window under a point of the workspace.
+    pub fn at(&self, ctx: &Context, p: Pos2) -> Option<Win> { let l = ctx.layer_id_at(p)?; self.all.iter().find(|o| o.open && o.win.layer() == l).map(|o| o.win.clone()) }
     pub fn is_open(&self, w: &Win) -> bool { self.all.iter().any(|o| o.open && o.win == *w) }
     pub fn toggle(&mut self, ctx: &Context, w: Win) { if self.is_open(&w) && self.top(ctx).as_ref() == Some(&w) { self.close(&w); } else { self.open(ctx, w); } }
     pub fn close_devices(&mut self) { self.all.retain(|o| o.win.save_name().is_some()); }
@@ -72,6 +79,7 @@ impl Wins {
 
 impl App {
     pub fn workspace(&mut self, ui: &mut Ui, ws: Rect) {
+        self.wins.space = ws.size();
         let t = th();
         shade(ui.painter(), ws, 0, t.ws1, t.ws2);
         if self.wins.fresh { self.wins.arrange(ws.size()); self.wins.fresh = false; }
