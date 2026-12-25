@@ -1,7 +1,2 @@
-__pycache__/
-*.pyc
-.venv/
-build/
-dist/
-*.zip
+target/
 .DS_Store

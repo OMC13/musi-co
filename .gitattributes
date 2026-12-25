@@ -1,0 +1,3 @@
+* text=auto
+*.lock linguist-generated
+crates/core/data/* linguist-generated

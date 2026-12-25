@@ -1,0 +1,141 @@
+# Builds and tests Musi-Co on Windows, with ASIO, for pull requests and for release.yml.
+# It publishes nothing: the files are only kept with the run.
+name: Build
+on:
+  pull_request:
+    paths-ignore: ["docs/**", "*.md"]
+  workflow_call:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: build-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      # the program must start on a computer that has no Visual C++ files installed
+      RUSTFLAGS: -C target-cpu=x86-64-v2 -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: rust-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: rust-${{ runner.os }}-
+      # asio-sys can fetch the SDK itself, but the headers of the current one include each other
+      # from the SDK's own folder, which asio-sys doesn't pass to the compiler. The define is for bindgen
+      # alone, which reads the headers with a Clang a little older than Visual Studio's headers ask for
+      - name: ASIO SDK
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/asio.zip" https://www.steinberg.net/asiosdk
+          7z x -bd -o"$RUNNER_TEMP/asio" "$RUNNER_TEMP/asio.zip" > /dev/null
+          sdk=$(cygpath -m "$(dirname "$(dirname "$(find "$RUNNER_TEMP/asio" -name asiodrivers.h | head -1)")")")
+          ls "$sdk" "$sdk/host/pc"
+          { echo "CPAL_ASIO_DIR=$sdk"; echo "CXXFLAGS=-I$sdk"; echo "BINDGEN_EXTRA_CLANG_ARGS=-I$sdk -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"; } >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --release --workspace
+      # A virtual cable from the speakers to the microphone, and an ASIO driver on top of it: recording is
+      # tested for real, through Windows and through ASIO
+      - name: Virtual sound card
+        id: card
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          foreach ($s in "AudioEndpointBuilder", "Audiosrv") { Set-Service $s -StartupType Automatic; Start-Service $s }
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip -OutFile cable.zip
+          Expand-Archive cable.zip cable
+          $store = [Security.Cryptography.X509Certificates.X509Store]::new("TrustedPublisher", "LocalMachine")
+          $store.Open("ReadWrite")
+          Get-ChildItem cable -Include *.cat, *.sys -Recurse | ForEach-Object { (Get-AuthenticodeSignature $_).SignerCertificate } | Where-Object { $_ } | ForEach-Object { $store.Add($_) }
+          $store.Close()
+          Start-Process -Wait cable\VBCABLE_Setup_x64.exe -ArgumentList "-i", "-h" -WorkingDirectory "$PWD\cable"
+          foreach ($k in "", "\NonPackaged") { New-Item -Force "HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone$k" | Set-ItemProperty -Name Value -Value Allow }
+          gh release download -R dechamps/FlexASIO -p "*.exe" -O flexasio.exe
+          Start-Process -Wait .\flexasio.exe -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+          Start-Sleep 3
+          Get-CimInstance Win32_SoundDevice | Format-Table Name, Status
+          Get-ChildItem HKLM:\SOFTWARE\ASIO | Format-Table Name
+      - name: Record through Windows
+        if: steps.card.outcome == 'success'
+        timeout-minutes: 3
+        run: cargo test --release -p musico -- --ignored --nocapture windows_sound
+      - name: Record through ASIO
+        if: ${{ !cancelled() && steps.card.outcome == 'success' }}
+        timeout-minutes: 3
+        run: cargo test --release -p musico -- --ignored --nocapture asio_sound
+      - name: Build
+        run: cargo build --release -p musico
+      # the plugins of DPF run on Windows too: load them, play them, save them, end one by force
+      - name: Free plugins to test with
+        id: plugins
+        continue-on-error: true
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view -R DISTRHO/DPF-Plugins --json assets --jq ".assets[].name"
+          gh release download -R DISTRHO/DPF-Plugins -p "*win64*" -D dpf
+          Get-ChildItem dpf -Filter *.zip | ForEach-Object { Expand-Archive $_ dpf\all }
+          Get-ChildItem dpf\all -Recurse -Filter *.vst3 | Format-Table FullName
+          "MUSICO_TEST_VST3=$PWD\dpf\all" | Out-File -Append $env:GITHUB_ENV
+      - name: Play VST3 plugins
+        if: steps.plugins.outcome == 'success'
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          cargo test --release -p musico -- --ignored --nocapture plugins_play
+      - name: Start it and take a picture
+        continue-on-error: true
+        timeout-minutes: 3
+        run: |
+          export MUSICO_HOME="$RUNNER_TEMP/home" MUSICO_SHOT="$RUNNER_TEMP/window.png" MUSICO_SHOT_AFTER=90
+          ./target/release/musico.exe
+          cat "$RUNNER_TEMP/home/crash.txt" 2>/dev/null || true
+          test -f "$RUNNER_TEMP/window.png"
+      # an agent starts the program with pipes for its input and output, though it has no console
+      - name: Speak MCP to it, and fetch a recorded note
+        timeout-minutes: 3
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | ./target/release/musico.exe --mcp | tee mcp.txt | head -c 300
+          grep -q write_notes mcp.txt
+          cargo test --release -p musico -- --ignored a_real_recording
+      # install it as a person would, start the installed program, take it off again; then over the older Musi-Co
+      # and a test version, the way the older one updates itself
+      - name: Installer
+        timeout-minutes: 8
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $env:PATH += ";C:\Program Files (x86)\NSIS"
+          if (!(Get-Command makensis -ErrorAction SilentlyContinue)) { choco install nsis -y --no-progress | Out-Null }
+          $v = (Select-String -Path Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          New-Item -Force -ItemType Directory out | Out-Null
+          $setup = "$PWD\out\Musi-Co-Setup-x64.exe"
+          makensis -V2 "-DVERSION=$v" "-DEXE=$PWD\target\release\musico.exe" "-DOUT=$setup" installer\musico.nsi
+          if ($LASTEXITCODE) { exit 1 }
+          Copy-Item target\release\musico.exe out\Musi-Co-Rust-x64.exe
+          ./installer/test.ps1 $setup
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Musi-Co
+          path: out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: window
+          path: ${{ runner.temp }}/window.png
