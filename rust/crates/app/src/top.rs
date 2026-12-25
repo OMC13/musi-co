@@ -21,7 +21,10 @@ impl App {
         ui.painter().hline(r1.x_range(), r1.bottom(), Stroke::new(1.0, alpha(t.line, 0.6)));
         ui.painter().hline(r2.x_range(), r2.bottom(), Stroke::new(1.0, t.line));
         let cy = r1.center().y;
+        let x = ui.interact(Rect::from_min_size(pos2(r1.left() + 6.0, cy - 15.0), vec2(104.0, 30.0)), Id::unique("logo"), Sense::click()).on_hover_text(if self.projects.open { "Back to the song" } else { "Project library" });
+        if x.hovered() || self.projects.open { ui.painter().rect_filled(x.rect, 8, alpha(t.panel3, 0.8)); }
         logo(ui.painter(), Rect::from_min_size(pos2(r1.left() + 10.0, cy - 13.0), Vec2::splat(26.0)));
+        if x.clicked() { if self.projects.open { self.projects.open = false; } else { self.library(); } }
         put(ui.painter(), pos2(r1.left() + 44.0, cy), Align2::LEFT_CENTER, "Musi-Co", bold(16.0), t.text);
 
         let mut m = ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos2(r1.left() + 116.0, cy - 13.0), pos2(r1.left() + 600.0, cy + 13.0))).layout(Layout::left_to_right(Align::Center)));
@@ -191,17 +194,20 @@ impl App {
         let it = |ui: &mut Ui, n: &str, k: &str| ui.add(Button::new(n).shortcut_text(k).frame(false).min_size(vec2(218.0, 0.0))).clicked();
         let ctx = self.ctx.clone();
         menu(ui, "FILE", &mut |ui| {
-            if it(ui, "New song", "Ctrl+N") { self.new_song(); }
-            if it(ui, "My songs…", "Ctrl+O") { self.library(); }
+            if it(ui, "New project…", "Ctrl+N") { self.new_project(); }
+            if it(ui, "Project library", "Ctrl+O") { self.library(); }
             if it(ui, "Open a .musico file…", "Ctrl+Shift+O") { self.open_file(); }
             ui.separator();
             if it(ui, "Save", "Ctrl+S") { self.save(); }
             if it(ui, "Save as a .musico file…", "Ctrl+Shift+S") { self.save_file(); }
             if it(ui, "Rename the song…", "") { self.rename_song(); }
+            ui.menu_button("Auto-save", |ui| { let now = self.set.num("autosave").unwrap_or(0.0); for m in crate::settings::EVERY { if ui.selectable_label(now == m, crate::settings::every(m)).clicked() { self.set.set("autosave", m); } } });
             ui.separator();
             if it(ui, "Export WAV…", "Ctrl+R") { self.export_wav(); }
             if it(ui, "Master and export…", "Ctrl+Shift+R") { self.open_assist(); self.master_wav(); }
             if it(ui, "Add a sound file…", "") && let Some(f) = crate::app::ask_sound() { self.add_sound_file(&f, None); }
+            ui.separator();
+            if it(ui, "Open the song's folder", "") { let f = self.doc.folder.clone(); self.show_folder(&f); }
         });
         menu(ui, "EDIT", &mut |ui| {
             if it(ui, "Undo", "Ctrl+Z") { self.doc.undo(); }
@@ -244,16 +250,31 @@ impl App {
             if it(ui, "Plugin library", "F8") { self.open_shelf(); }
             if it(ui, "Browser", "Alt+F8") { self.browser.open ^= true; }
             ui.separator();
+            let mut snap = !self.set.flag("no_snap");
+            if ui.checkbox(&mut snap, "Windows snap to edges").changed() { self.set.set("no_snap", !snap); }
             if it(ui, "Arrange the windows", "") { self.arrange = true; }
             ui.menu_button("Colours", |ui| for (k, v) in &defs().themes { if ui.selectable_label(self.set.get("theme") == k, v["label"].as_str().unwrap_or(k)).clicked() { self.set.set("theme", k.as_str()); set_theme(&ctx, k); } });
         });
+        menu(ui, "OPTIONS", &mut |ui| {
+            if it(ui, "Settings", "F10") { self.wins.open(&ctx, Win::Settings); }
+            if it(ui, "AI agents (MCP)", "") { self.open_agents(); }
+            if it(ui, "Icon library", "") { self.wins.open(&ctx, Win::Icons); }
+            if it(ui, "Record audio…", "") { self.open_recorder(); }
+            if it(ui, "Look for plugins again", "") { self.scan_plugins(); }
+            ui.separator();
+            if ui.checkbox(&mut self.metro, "Metronome").changed() { let m = self.metro; self.send(Cmd::Metronome(m)); }
+            let mut on = self.typing;
+            if ui.checkbox(&mut on, "The keyboard plays notes (Ctrl+T)").changed() { self.set_typing(on); }
+        });
         menu(ui, "HELP", &mut |ui| {
             if it(ui, "Shortcuts", "F1") { self.wins.open(&ctx, Win::Keys); }
-            if it(ui, "AI agents (MCP)", "") { self.open_agents(); }
-            if it(ui, "Settings", "F10") { self.wins.open(&ctx, Win::Settings); }
-            ui.separator();
             if let Some(v) = self.update_waits().map(String::from) { if it(ui, &format!("Update to Musi-Co {v}…"), "") { self.wins.open(&ctx, Win::Settings); } }
             else if it(ui, "Look for a newer version", "") { self.look_for_update(true); self.wins.open(&ctx, Win::Settings); }
+            if it(ui, "Musi-Co on GitHub", "") { ctx.open_url(OpenUrl::new_tab(crate::help::HOME)); }
+            if it(ui, "Report a problem", "") { ctx.open_url(OpenUrl::new_tab(format!("{}/issues", crate::help::HOME))); }
+            ui.separator();
+            if it(ui, "Support Musi-Co ♥", "") { self.wins.open(&ctx, Win::Support); }
+            if it(ui, "About Musi-Co", "") { self.wins.open(&ctx, Win::About); }
             ui.label(RichText::new(format!("Musi-Co {} (Rust)", musico_core::VERSION)).color(th().dim).size(11.0));
         });
     }

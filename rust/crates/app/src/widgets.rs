@@ -193,3 +193,10 @@ pub fn pick(ui: &mut Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, no
     });
     out
 }
+
+/// Marks everything in a text field that just got the keyboard, so typing replaces it.
+pub fn mark_all(ctx: &Context, id: Id, s: &str) {
+    let mut st = text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    st.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(s.chars().count()))));
+    st.store(ctx, id);
+}

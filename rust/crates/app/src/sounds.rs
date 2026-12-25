@@ -127,7 +127,7 @@ impl App {
                 }
                 Msg::Heard(r) => { self.sounds.hearing = None; match r { Ok(s) => self.preview(&s), Err(e) => self.fail(e) } }
                 Msg::Added(r) => match r {
-                    Ok((src, name)) => { self.ch = self.edit(|d| d.add_channel(&name, NewChannel::Sampler(&src))); self.wins.open(&self.ctx.clone(), Win::Rack); self.browser.look(&self.dirs); self.say(format!("“{name}” is in the channel rack")); }
+                    Ok((src, name)) => { self.ch = self.edit(|d| d.add_channel(&name, NewChannel::Sampler(&src))); self.wins.open(&self.ctx.clone(), Win::Rack); self.browser_look(); self.say(format!("“{name}” is in the channel rack")); }
                     Err(e) => self.fail(e),
                 },
                 Msg::Plugin(k, r) => {

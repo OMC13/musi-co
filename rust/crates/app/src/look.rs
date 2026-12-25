@@ -144,7 +144,24 @@ const EXTRA: &[(&str, &str, bool)] = &[
     ("keyboard", "M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M18 10h.01M8 14h8", true), ("metronome", "M9 3h6l3.5 17h-13zM12 16L18 6M7 16h10", true), ("playlist", "M3 5h10v3.5H3zM8 10.2h13v3.5H8zM3 15.5h9V19H3z", false),
     ("rack", "M3 4h4v3.6H3zM9 4h3v3.6H9zM13.5 4h3v3.6h-3zM18 4h3v3.6h-3zM3 10h4v3.6H3zM9 10h3v3.6H9zM13.5 10h3v3.6h-3zM18 10h3v3.6h-3zM3 16h4v3.6H3zM9 16h3v3.6H9zM13.5 16h3v3.6h-3zM18 16h3v3.6h-3z", false),
     ("roll", "M3 3h4v18H3zM9 5h6v3H9zM14 10h7v3h-7zM9 15h5v3H9z", false), ("faders", "M5 3v18M12 3v18M19 3v18M2.8 8h4.4M9.8 15h4.4M16.8 6h4.4", true), ("pads", "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", false),
-    ("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", true), ("plus", "M12 5v14M5 12h14", true), ("max", "M5 5h14v14H5z", true), ("close", "M6 6l12 12M18 6L6 18", true),
+    ("trash", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5", true), ("plus", "M12 5v14M5 12h14", true), ("max", "M5 5h14v14H5z", true), ("close", "M6 6l12 12M18 6L6 18", true), ("more", "M5 12h.01M12 12h.01M19 12h.01", true),
+    // the pictures of songs without a cover
+    ("lib:note", "M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM21 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", true),
+    ("lib:notes", "M10 17V4c3 1 7 3 7 8M10 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0z", true),
+    ("lib:mic", "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3M8 22h8", true),
+    ("lib:drum", "M4 8c0-2 3.6-3.5 8-3.5S20 6 20 8s-3.6 3.5-8 3.5S4 10 4 8zM4 8v8c0 2 3.6 3.5 8 3.5s8-1.5 8-3.5V8M15.5 2 12 8M8.5 2 12 8", true),
+    ("lib:keys", "M3 4h18v16H3zM7.5 4v9h2V4M14.5 4v9h2V4M8.5 13v7M15.5 13v7M12 4v16", true),
+    ("lib:wave", "M2 12h3l3-8 4 16 4-12 3 4h3", true),
+    ("lib:headphones", "M3 18v-6a9 9 0 0 1 18 0v6M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z", true),
+    ("lib:guitar", "M21 3l-8 8M19 1.5l3.5 3.5M12.5 10.5a3.5 3.5 0 0 0-4.6-.4 2.6 2.6 0 0 0-.8 2.3C4.3 12.6 2 14.5 2 17c0 2.8 2.2 5 5 5 2.5 0 4.4-2.3 4.6-5.1a2.6 2.6 0 0 0 2.3-.8 3.5 3.5 0 0 0-.4-4.6zM7.5 16.5h.01", true),
+    ("lib:vinyl", "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 12h.01", true),
+    ("lib:bolt", "M13 2 4 14h7l-1 8 9-12h-7z", true),
+    ("lib:fire", "M12 22c4 0 7-3 7-7 0-4.5-3-6.5-4-9.5-1 2-2 3-3 3 0-3-1-5.5-3-7.5 0 4.5-4 7-4 14 0 4 3 7 7 7z", true),
+    ("lib:star", "M12 2.5l2.9 6.4 7 .7-5.2 4.7 1.5 6.9L12 17.6l-6.2 3.6 1.5-6.9L2.1 9.6l7-.7z", true),
+    ("lib:heart", "M12 20.5s-7.5-4.6-9.3-9.2C1.4 8 3.4 4.5 7 4.5c2.1 0 3.6 1.2 5 3 1.4-1.8 2.9-3 5-3 3.6 0 5.6 3.5 4.3 6.8-1.8 4.6-9.3 9.2-9.3 9.2z", true),
+    ("lib:moon", "M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10z", true),
+    ("lib:sun", "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4", true),
+    ("lib:rocket", "M5 15c-1.5 1.3-2 5-2 5s3.7-.5 5-2c.7-.8.7-2.1-.1-2.9-.8-.8-2.1-.8-2.9-.1zM12 15l-3-3a22 22 0 0 1 2-4A13 13 0 0 1 22 2c0 2.7-.8 7.5-6 11a22 22 0 0 1-4 2zM9 12H4s.6-3 2-4c1.6-1.1 5 0 5 0M12 15v5s3-.6 4-2c1.1-1.6 0-5 0-5", true),
 ];
 /// Draws an icon, sharp at any scale.
 pub fn icon(p: &Painter, center: Pos2, size: f32, name: &str, c: Color32) {

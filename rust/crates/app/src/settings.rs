@@ -1,11 +1,14 @@
-//! Settings, the list of songs, the drum pad and the shortcuts.
-use crate::app::{App, Ask};
+//! The settings.
+use crate::app::App;
 use crate::audio::Pick;
 use crate::look::*;
 use crate::widgets::*;
-use crate::windows::Win;
 use eframe::egui::*;
 use musico_core::defs::defs;
+
+/// How often a song is saved by itself, in minutes.
+pub const EVERY: [f64; 5] = [0.0, 1.0, 2.0, 5.0, 10.0];
+pub fn every(m: f64) -> String { if m == 0.0 { "Only when I save".into() } else if m == 1.0 { "Every minute".into() } else { format!("Every {m} minutes") } }
 
 impl App {
     pub fn settings_ui(&mut self, ui: &mut Ui, body: Rect) {
@@ -86,75 +89,10 @@ impl App {
             let z = self.set.num("zoom").unwrap_or(1.0);
             if let Some(i) = row(ui, "Size", &format!("{:.0}%", z * 100.0), zs.iter().map(|z| format!("{:.0}%", z * 100.0)).collect()) { self.set.set("zoom", zs[i]); self.ctx.set_zoom_factor(zs[i] as f32); }
             title(ui, "Saving");
-            let every = [0.0, 1.0, 2.0, 5.0, 10.0];
-            let say = |m: f64| if m == 0.0 { "Only when I save".to_string() } else if m == 1.0 { "Every minute".into() } else { format!("Every {m} minutes") };
-            if let Some(i) = row(ui, "Save the song", &say(self.set.num("autosave").unwrap_or(0.0)), every.map(say).into()) { self.set.set("autosave", every[i]); }
+            if let Some(i) = row(ui, "Save the song", &every(self.set.num("autosave").unwrap_or(0.0)), EVERY.map(every).into()) { self.set.set("autosave", EVERY[i]); }
             title(ui, "Updates");
             self.update_ui(ui);
         });
         if w != self.want { self.want = w; self.reopen(); }
     }
-
-    pub fn songs_ui(&mut self, ui: &mut Ui, body: Rect) {
-        let t = th();
-        let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(12.0, 10.0))));
-        let list = std::mem::take(&mut self.songs);
-        let mut act = None;
-        c.horizontal(|ui| {
-            if ui.button("New song").clicked() { self.new_song(); self.wins.close(&Win::Songs); }
-            if ui.button("Open a .musico file…").clicked() { self.open_file(); }
-        });
-        c.add_space(6.0);
-        ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
-            ui.spacing_mut().item_spacing.y = 4.0;
-            for (i, s) in list.iter().enumerate() {
-                let (r, x) = ui.allocate_exact_size(vec2(ui.available_width() - 12.0, 46.0), Sense::click());
-                let here = s.folder == self.doc.folder;
-                ui.painter().rect_filled(r, 7, if x.hovered() || here { t.panel3 } else { t.panel });
-                ui.painter().rect_stroke(r, 7, Stroke::new(1.0, if here { t.accent } else { t.line }), StrokeKind::Inside);
-                put_in(ui.painter(), Rect::from_min_size(r.min + vec2(14.0, 5.0), vec2(r.width() - 150.0, 20.0)), Align::Min, &s.name, bold(13.0), t.text);
-                put(ui.painter(), r.min + vec2(14.0, 33.0), Align2::LEFT_CENTER, &format!("{} BPM · {} channels · {}", s.bpm, s.channels, ago(s.modified)), ui_font(11.0), t.muted);
-                if s.old { put(ui.painter(), pos2(r.right() - 14.0, r.center().y), Align2::RIGHT_CENTER, "installed Musi-Co", ui_font(11.0), t.amber); }
-                else if x.hovered() && !here {
-                    let b = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(26.0));
-                    if icon_btn(ui, b, ("del", i), "trash", false, "Move to the deleted songs").clicked() { act = Some((i, true)); }
-                }
-                if x.clicked() && !here { act = Some((i, false)); }
-            }
-            if list.is_empty() { ui.label("No songs yet."); }
-        });
-        if let Some((i, del)) = act {
-            let s = list[i].clone();
-            if del {
-                self.ask = Some(Ask::Sure(format!("Delete “{}”?", s.name), "It goes to the “deleted” folder, where you can still find it.".into(), Box::new(move |a| {
-                    let to = a.dirs.own.join("deleted");
-                    let r = std::fs::create_dir_all(&to).and_then(|()| std::fs::rename(&s.folder, to.join(s.folder.file_name().unwrap_or_default())));
-                    if let Err(e) = r { a.fail(e.to_string()); }
-                    a.library();
-                })));
-            } else { self.wins.close(&Win::Songs); self.open_song(s); }
-        }
-        if self.songs.is_empty() { self.songs = list; }
-    }
-
-    pub fn keys_ui(&mut self, ui: &mut Ui, body: Rect) {
-        let t = th();
-        let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(16.0, 10.0))));
-        ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| for (k, s) in [
-            ("Space", "Play and stop"), ("L", "Pattern or song"), ("F5 · F6 · F7 · F9", "Playlist, channel rack, piano roll, mixer"), ("F8", "Browser"), ("Shift+F8", "Sound library"), ("Shift+F9", "Mix and master"), ("F3 · Shift+F3", "Drum pad (its pads have keys of their own), Voice Live"), ("Shift+F2", "Looper"), ("1 to 5 · Q to T", "In the looper: record and play, stop (Shift: clear)"), ("A to F · Z to V", "In the looper: voice effects, loop effects"), ("F11", "Make music with AI"), ("F10", "Settings"), ("F4 · F2", "New pattern, rename it"),
-            ("Z to M, Q to O", "Play notes (Ctrl+T turns it on and off)"), ("Alt+↑ ↓", "Octave of those keys"), ("Ctrl+S · Ctrl+O · Ctrl+N", "Save, my songs, new song"), ("Ctrl+Shift+S · Ctrl+Shift+O", "Save or open a .musico file"), ("Ctrl+R", "Export WAV"),
-            ("Ctrl+Z · Ctrl+Y", "Undo, redo"), ("Ctrl+A · Ctrl+C · Ctrl+V · Delete", "Select all, copy, paste, delete"), ("Ctrl+B", "Repeat what is selected right after itself"), ("Ctrl+Q", "Quantize notes"), ("Arrow keys", "Move the selected notes or clips (Shift: an octave)"),
-            ("Ctrl+wheel · Shift+wheel", "Zoom, scroll sideways"), ("Ctrl+drag", "Select in a box"), ("Shift+drag", "Copy while moving"), ("Alt while dragging", "Ignore the grid"), ("Shift on a knob", "Finer; double-click puts it back"),
-        ] {
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 10.0, 21.0), Sense::hover());
-            put(ui.painter(), pos2(r.left(), r.center().y), Align2::LEFT_CENTER, k, bold(12.0), t.accent2);
-            put_in(ui.painter(), Rect::from_min_max(pos2(r.left() + 205.0, r.top()), r.max), Align::Min, s, ui_font(12.5), t.text);
-        });
-    }
-}
-
-fn ago(t: std::time::SystemTime) -> String {
-    let s = t.elapsed().map(|d| d.as_secs()).unwrap_or(0);
-    let n = |v: u64, w: &str| format!("{v} {w}{} ago", if v == 1 { "" } else { "s" });
-    match s { 0..60 => "just now".into(), 60..3600 => n(s / 60, "minute"), 3600..86400 => n(s / 3600, "hour"), _ => n(s / 86400, "day") }
 }

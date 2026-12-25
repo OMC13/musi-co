@@ -122,7 +122,7 @@ impl App {
         let bar = |d: f64| a["start_bar"].as_f64().filter(|b| b.is_finite()).map_or(d, |b| (b - 1.0).clamp(0.0, 5000.0));
         Some(match tool {
             "get_song" => Ok(ops::show(&self.song())),
-            "list_sounds" => { let p: Vec<_> = [true, false].into_iter().flat_map(|i| self.plugins(i)).map(|f| (f.name, f.vendor, f.inst)).collect(); ops::sounds(a, self.browser.packs(), &p) }
+            "list_sounds" => { let p: Vec<_> = [true, false].into_iter().flat_map(|i| self.plugins(i)).map(|f| (f.name, f.vendor, f.inst)).collect(); ops::sounds(a, &self.browser.packs(), &p) }
             "undo" => if self.doc.undo() { Ok(json!("undone")) } else { Err("There is nothing to undo.".into()) },
             "play" => {
                 if a["on"].as_bool() == Some(false) { self.send(Cmd::Stop); return Some(Ok(json!("stopped"))); }

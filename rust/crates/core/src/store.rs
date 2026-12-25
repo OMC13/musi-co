@@ -7,9 +7,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
-const WORK: &str = "project.work.json";
+pub(crate) const WORK: &str = "project.work.json";
 const UNDO: usize = 200;
 
 /// Where things are kept. `own` is this version's folder; `old` is the installed Python version's, which is only read.
@@ -42,25 +41,6 @@ fn parse(raw: &[u8]) -> Result<Song, String> {
     Ok(s)
 }
 
-#[derive(Clone, Debug)]
-pub struct Listed { pub folder: PathBuf, pub name: String, pub bpm: f64, pub channels: usize, pub modified: SystemTime, pub old: bool }
-
-/// Songs of this version and of the installed one, newest first.
-pub fn list(dirs: &Dirs) -> Vec<Listed> {
-    let mut out = vec![];
-    for (dir, old) in [(dirs.projects(), false), (dirs.old.join("projects"), true)] {
-        for f in fs::read_dir(dir).into_iter().flatten().flatten() {
-            let p = f.path().join("project.json");
-            let (Ok(raw), Ok(m)) = (fs::read(&p), fs::metadata(&p)) else { continue };
-            let Ok(v) = serde_json::from_slice::<Value>(&raw) else { continue };
-            if v["format"].as_u64() != Some(u64::from(FORMAT)) { continue; }
-            out.push(Listed { folder: f.path(), name: v["name"].as_str().unwrap_or("Untitled").into(), bpm: v["bpm"].as_f64().unwrap_or(0.0), channels: v["channels"].as_array().map_or(0, Vec::len), modified: m.modified().unwrap_or(SystemTime::UNIX_EPOCH), old });
-        }
-    }
-    out.sort_by(|a, b| b.modified.cmp(&a.modified));
-    out
-}
-
 /// The open song. Changes go to a working copy on disk; project.json changes only when you save.
 pub struct Doc { pub folder: PathBuf, song: Arc<Song>, undo: Vec<Arc<Song>>, redo: Vec<Arc<Song>>, pub rev: u64, saved: u64, worked: u64, pub recovery: bool, gesture: bool }
 
@@ -88,6 +68,7 @@ impl Doc {
         let song = parse(&fs::read(folder.join("project.json")).map_err(|e| e.to_string())?)?;
         let d = Doc::create(dirs, song)?;
         for s in ["media", "states"] { copy_dir(&folder.join(s), &d.folder.join(s)).map_err(|e| e.to_string())?; }
+        crate::library::copy_look(folder, &d.folder);
         Ok(d)
     }
 

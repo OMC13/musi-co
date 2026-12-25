@@ -3,6 +3,7 @@ pub mod defs;
 pub mod dsp;
 pub mod engine;
 pub mod fx;
+pub mod library;
 pub mod live;
 pub mod looper;
 pub mod loopfx;

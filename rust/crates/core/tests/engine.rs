@@ -3,7 +3,8 @@ use musico_core::engine::{Cmd, Engine, render};
 use musico_core::model::*;
 use musico_core::plan::Planner;
 use musico_core::sample::{Bank, Roots};
-use musico_core::store::{Dirs, Doc, list};
+use musico_core::library::list;
+use musico_core::store::{Dirs, Doc};
 use serde_json::json;
 
 const SR: f32 = 48000.0;

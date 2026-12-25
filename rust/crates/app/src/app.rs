@@ -10,7 +10,7 @@ use musico_core::packs;
 use musico_core::plan::Planner;
 use serde_json::{Map, Value};
 use musico_core::sample::Bank;
-use musico_core::store::{Dirs, Doc, Listed, Settings, list};
+use musico_core::store::{Dirs, Doc, Settings};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -43,7 +43,7 @@ pub struct App {
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
     pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub spot: Option<(Pos2, crate::menus::Spot, bool)>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
-    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub songs: Vec<Listed>, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads, pub shelf: crate::shelf::Shelf,
+    pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub projects: crate::projects::Projects, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads, pub shelf: crate::shelf::Shelf,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, pub shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, pub quitting: bool,
 }
 
@@ -82,12 +82,14 @@ impl App {
         let vst = { let c = ctx.clone(); let mut f = folders(&set); f.push(dirs.own.join("plugins")); crate::vst::Host::new(dirs.own.join("plugins.json"), f, move || c.request_repaint()) };
         let midi = { let c = ctx.clone(); crate::midi::Midi::start(set.get("looper_pads"), move || c.request_repaint()) };
         let agents = { let c = ctx.clone(); crate::mcp::Agents::start(&dirs, move || c.request_repaint()) };
+        let ctx2 = ctx.clone();
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
-            synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), changed: None, wins, browser: crate::browser::Browser::new(&dirs), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, songs: vec![], voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(),
+            synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), changed: None, wins, browser: crate::browser::Browser::new(&ctx2, &dirs, &set), roll: Default::default(), list: Default::default(), rack: Default::default(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, projects: Default::default(), voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
+        if a.shot.is_none() && a.ask.is_none() && !a.set.flag("library_hidden") { a.library(); }
         a
     }
 
@@ -127,9 +129,8 @@ impl App {
     }
     /// Does `f` now, or after asking what to do with unsaved changes.
     pub fn leave(&mut self, f: impl FnOnce(&mut App) + 'static) { if self.doc.dirty() { self.ask = Some(Ask::Unsaved(Box::new(f))); } else { f(self); } }
-    fn take(&mut self, d: Result<Doc, String>) { match d { Ok(d) => { self.doc = d; self.opened(); } Err(e) => self.fail(e) } }
-    pub fn new_song(&mut self) { self.leave(|a| { let d = Doc::create(&a.dirs, Song::new("Untitled", 130.0)); a.take(d); }); }
-    pub fn open_song(&mut self, l: Listed) { self.leave(move |a| { let d = if l.old { Doc::import_old(&a.dirs, &l.folder) } else { Doc::open(&l.folder) }; if l.old && d.is_ok() { a.say(format!("“{}” was copied here from the installed Musi-Co. The original was not changed.", l.name)); } a.take(d); }); }
+    pub fn take(&mut self, d: Result<Doc, String>) { match d { Ok(d) => { self.doc = d; self.opened(); self.projects.open = false; } Err(e) => self.fail(e) } }
+    pub fn open_song(&mut self, l: musico_core::library::Listed) { self.leave(move |a| { let d = if l.old { Doc::import_old(&a.dirs, &l.folder) } else { Doc::open(&l.folder) }; if l.old && d.is_ok() { a.say(format!("“{}” was copied here from the installed Musi-Co. The original was not changed.", l.name)); } a.take(d); }); }
     pub fn save(&mut self) { self.vst.save_now(); self.sync(); match self.doc.save() { Ok(()) => self.say("Saved"), Err(e) => self.fail(e) } }
     pub fn open_file(&mut self) { if let Some(f) = rfd::FileDialog::new().add_filter("Musi-Co song", &["musico"]).pick_file() { self.import(&f); } }
     pub fn import(&mut self, f: &Path) {
@@ -304,23 +305,28 @@ impl App {
             // the place of the key, so everything works on an Arabic or French layout too
             let k = physical_key.unwrap_or(*key);
             if !pressed { self.looper_key_up(k); self.pad_key_up(k); if let Some((_, p)) = self.held.remove(&k) { self.key_off(p); } continue; }
-            if writing || self.ask.is_some() { continue; }
+            // typing in its search box does not take these away from the library
+            let project = self.projects.open && m.command && matches!(k, Key::N | Key::O | Key::S);
+            if (writing && !project) || self.ask.is_some() || self.projects.dialog() { continue; }
             if m.command {
                 match k {
-                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_song(), Key::O if m.shift => self.open_file(), Key::O => self.library(), Key::R if m.shift => { self.open_assist(); self.master_wav(); } Key::R => self.export_wav(),
+                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_project(), Key::O if m.shift => self.open_file(), Key::O => if self.projects.open { self.projects.open = false; } else { self.library(); }, Key::R if m.shift => { self.open_assist(); self.master_wav(); } Key::R => self.export_wav(),
                     Key::Z if m.shift => { self.doc.redo(); } Key::Z => { if !self.doc.undo() { self.say("Nothing to undo"); } } Key::Y => { self.doc.redo(); }
                     Key::T => self.set_typing(!self.typing), Key::A => self.select_all(), Key::B => self.duplicate(), Key::Q => self.quantize(),
                     _ => {}
                 }
                 continue;
             }
+            // the library covers the song: its other keys rest
+            if self.projects.open && k != Key::Escape { continue; }
             if !m.alt && self.wins.top(&ctx) == Some(Win::Looper) { if *repeat || self.looper_key(k, m.shift) { continue; } }
             if !m.alt && self.wins.top(&ctx) == Some(Win::Pads) && self.pad_key(k, *repeat) { continue; }
             match k {
                 Key::Space if !repeat => self.toggle_play(),
                 Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 if m.shift => if self.wins.is_open(&Win::Looper) { self.wins.close(&Win::Looper); } else { self.open_looper(); }, Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 if m.shift => self.wins.toggle(&ctx, Win::Patterns), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
                 Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 if m.shift => if self.wins.is_open(&Win::Sounds) { self.wins.close(&Win::Sounds); } else { self.open_sounds(); }, Key::F8 if m.alt => self.browser.open ^= true, Key::F8 => if self.shelf.open { self.shelf.open = false; } else { self.open_shelf(); }, Key::F9 if m.shift => self.wins.toggle(&ctx, Win::Assist), Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F11 => self.wins.toggle(&ctx, Win::Cloud), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
-                Key::Delete | Key::Backspace => self.delete(), Key::Escape => if !self.roll.sel.is_empty() || !self.list.sel.is_empty() || !self.rack.sel.is_empty() { self.roll.sel.clear(); self.list.sel.clear(); self.rack.sel.clear(); } else if self.shelf.open { self.shelf.open = false; } else if let Some(w) = self.wins.top(&ctx) { self.wins.close(&w); },
+                Key::Delete | Key::Backspace => self.delete(), Key::Escape if Popup::is_any_open(&ctx) => {} Key::Escape if self.projects.open => self.projects.open = false,
+                Key::Escape => if !self.roll.sel.is_empty() || !self.list.sel.is_empty() || !self.rack.sel.is_empty() { self.roll.sel.clear(); self.list.sel.clear(); self.rack.sel.clear(); } else if self.shelf.open { self.shelf.open = false; } else if let Some(w) = self.wins.top(&ctx) { self.wins.close(&w); },
                 Key::ArrowUp | Key::ArrowDown => { let up = if k == Key::ArrowUp { 1 } else { -1 }; if m.alt && self.in_rack() { let id = self.ch.clone(); self.move_channel(&id, -i64::from(up)); } else if m.alt { self.octave = (self.octave + up).clamp(0, 8); } else { self.nudge(0.0, up * if m.shift { 12 } else { 1 }); } }
                 Key::ArrowLeft => self.nudge(-1.0, 0), Key::ArrowRight => self.nudge(1.0, 0),
                 Key::Plus | Key::Equals => self.step_pattern(1), Key::Minus => self.step_pattern(-1),
@@ -404,7 +410,6 @@ impl App {
         self.peaks.insert(src.into(), p.clone());
         Some(p)
     }
-    pub fn library(&mut self) { self.songs = list(&self.dirs); self.wins.open(&self.ctx, Win::Songs); }
 
     // ---- the selection: notes or clips, whichever window was used last ----
     fn in_rack(&self) -> bool { self.wins.top(&self.ctx) == Some(Win::Rack) }
@@ -530,7 +535,7 @@ impl App {
                     title(ui, t);
                     let r = ui.add(TextEdit::singleline(s).desired_width(f32::INFINITY).margin(vec2(8.0, 7.0)));
                     if r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) { done = Some(0); }
-                    else if ui.memory(|m| m.focused().is_none()) { r.request_focus(); }
+                    else if ui.memory(|m| m.focused().is_none()) { r.request_focus(); crate::widgets::mark_all(ui.ctx(), r.id, s); }
                     row(ui, &["OK", "Cancel"], &mut done);
                 }
                 Ask::Unsaved(_) => { title(ui, "Save the changes to this song?"); row(ui, &["Save", "Cancel", "Don't save"], &mut done); }
@@ -643,10 +648,12 @@ impl eframe::App for App {
         self.hint.clear();
         let all = ui.max_rect();
         let rest = self.top(ui, all);
+        let under = rest;
         let rest = self.browser_ui(ui, rest);
         if std::mem::take(&mut self.arrange) { self.wins.arrange(rest.size()); }
         self.workspace(ui, rest);
         self.shelf_ui(rest);
+        self.projects_ui(under);
         self.spot_ui();
         self.drag_label();
         self.show_hint(ui);
