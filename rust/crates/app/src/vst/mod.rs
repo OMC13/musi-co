@@ -434,7 +434,7 @@ mod tests {
         let (kars, eq) = { let s = hold(&h.scan); println!("found {:?}, bad {:?}", s.list.iter().map(|f| (&f.name, f.inst)).collect::<Vec<_>>(), s.bad); let f = |n: &str| s.list.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("{n} is not there")).clone(); (f("Kars"), f("3 Band EQ")) };
         assert!(kars.inst && !eq.inst);
 
-        let mut d = Song::new("plugins", 120.0);
+        let mut d = Song::starter("plugins", 120.0);
         d.channels.clear();
         for p in &mut d.patterns { p.data.clear(); }
         let id = d.add_channel("Kars", NewChannel::Plugin(&kars.path.to_string_lossy(), &kars.name));

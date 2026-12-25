@@ -101,7 +101,7 @@ mod tests {
     fn looks_covers_and_names() {
         let own = std::env::temp_dir().join(format!("musico-library-{}", std::process::id()));
         let dirs = Dirs { own: own.clone(), old: own.join("old") };
-        let d = Doc::create(&dirs, Song::new("First", 90.0)).unwrap();
+        let d = Doc::create(&dirs, Song::starter("First", 90.0)).unwrap();
         let one = || list(&dirs).remove(0);
         assert_eq!((one().icon.as_str(), one().cover.is_none(), one().unsaved), ("note", true, false));
         set_look(&d.folder, Some("#ff00aa"), Some("moon")).unwrap();

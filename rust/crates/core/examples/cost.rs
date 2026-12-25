@@ -3,7 +3,7 @@ use musico_core::{defs::defs, engine::render, model::*, sample::Bank};
 fn main() {
     let bank = Bank::new();
     let song = |f: &dyn Fn(&mut Song, &str)| {
-        let mut d = Song::new("t", 120.0);
+        let mut d = Song::starter("t", 120.0);
         d.channels.clear();
         d.cur_mut().data.clear();
         f(&mut d, "");

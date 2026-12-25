@@ -258,16 +258,16 @@ impl App {
         let Some(r) = &mut self.remote else { return };
         if now == self.synced || (self.doc.in_gesture() && self.sync_at.elapsed() < Duration::from_millis(25) && self.synced.0 != 0) { return; }
         if self.planner.plugs.is_none() { self.planner.plugs = Some(self.vst.table.clone()); }
-        let plan = match &self.shelf.trial {
-            // the instrument being tried plays along, after the song's own channels
-            Some(c) => { let mut s = (**self.doc.song()).clone(); s.channels.push(c.clone()); self.planner.plan(&Arc::new(s), &self.bank) }
-            None => self.planner.plan(self.doc.song(), &self.bank),
-        };
+        // after the song's own channels: the instrument being tried, and what the voice plays when the song has nothing for it
+        let more = || self.shelf.trial.iter().chain(&self.voice.own);
+        let plan = if more().next().is_some() { let mut s = (**self.doc.song()).clone(); s.channels.extend(more().cloned()); self.planner.plan(&Arc::new(s), &self.bank) } else { self.planner.plan(self.doc.song(), &self.bank) };
         if r.send(Cmd::Plan(Box::new(plan))) { self.synced = now; } else { self.planner = Planner::new(self.sr); }
         self.sync_at = Instant::now();
     }
 
     // ---- keys ----
+    /// The place of a channel in the engine, also of one that is not in the song.
+    pub fn place(&self, id: &str) -> Option<u32> { self.doc.song().channels.iter().chain(&self.shelf.trial).chain(&self.voice.own).position(|c| c.id == id).map(|i| i as u32) }
     /// The place of the instrument being tried, while its window is in front.
     fn trying(&self) -> Option<u32> { (self.shelf.trial.is_some() && self.wins.top(&self.ctx) == Some(Win::Try)).then(|| self.doc.song().channels.len() as u32) }
     pub fn key_on(&mut self, pitch: i32, vel: f32) {

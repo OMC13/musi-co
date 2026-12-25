@@ -218,7 +218,7 @@ mod tests {
     use super::*;
     #[test]
     fn pads_follow_the_song_and_hits_are_written() {
-        let mut s = Song::new("t", 120.0);
+        let mut s = Song::starter("t", 120.0);
         let v = pads(&s);
         assert_eq!((v.len(), v[0].key.as_str(), v[0].name.as_str()), (16, "Digit1", s.channels[0].name.as_str()));
         assert_eq!((code(Key::Q).as_deref(), code(Key::Num3).as_deref(), code(Key::Space)), (Some("KeyQ"), Some("Digit3"), None));

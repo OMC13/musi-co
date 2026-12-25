@@ -108,9 +108,7 @@ pub fn best_asio(names: &[String]) -> Option<&String> {
 }
 
 fn empty_engine(sr: f32) -> (Engine, Remote) {
-    let mut d = Song::new("", 120.0);
-    d.channels.clear(); d.patterns.truncate(1); d.patterns[0].data.clear();
-    Engine::new(sr, Planner::new(sr).plan(&d, &Bank::new()))
+    Engine::new(sr, Planner::new(sr).plan(&Song::new("", 120.0), &Bank::new()))
 }
 
 fn open(w: &Want, back: &Sender<Msg>) -> Result<(Running, Opened), String> {

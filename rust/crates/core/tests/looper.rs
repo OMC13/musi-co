@@ -155,7 +155,7 @@ fn effects_on_the_way_in_and_on_the_tracks() {
 #[test]
 fn another_sound_card_keeps_the_loops() {
     use musico_core::{engine::{Cmd, Engine}, looper::{Config, Do, Looper, State, Tape, Tell}, model::Song, plan::Planner, sample::Bank};
-    let (sr, bank, d) = (48000.0, Bank::new(), Song::new("t", 120.0));
+    let (sr, bank, d) = (48000.0, Bank::new(), Song::starter("t", 120.0));
     let go = |e: &mut Engine| { let mut top = 0f32; for _ in 0..400 { let mut o = [0f32; 256]; e.fill(&mut o, 2); top = o.iter().fold(top, |a, b| a.max(b.abs())); } top };
     let (mut e, mut r) = Engine::new(sr, Planner::new(sr).plan(&d, &bank));
     let (l, mut h) = Looper::new(sr, Config { bpm: 120.0, ..Config::default() });

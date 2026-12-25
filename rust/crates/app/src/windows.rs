@@ -29,7 +29,7 @@ impl Wins {
             let n = |i: usize| v["r"][i].as_f64().map(|x| x as f32);
             if let (Some(a), Some(b), Some(c), Some(d)) = (n(0), n(1), n(2), n(3)) {
                 w.fresh = false;
-                w.all.push(One { rect: Rect::from_min_size(pos2(a, b), vec2(c, d)), open: v["open"] == true, full: v["full"] == true, back: None, fit: false, win: k });
+                w.all.push(One { rect: Rect::from_min_size(pos2(a, b), vec2(c, d)), open: v["open"] == true && k != Win::Voice, full: v["full"] == true, back: None, fit: false, win: k });
             }
         }
         w

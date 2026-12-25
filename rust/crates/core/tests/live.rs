@@ -135,7 +135,7 @@ fn the_key_is_found() {
 fn the_voice_plays_the_song() {
     use musico_core::{engine::{Cmd, Engine}, model::{NewChannel, Song}, plan::{key, Planner}, sample::Bank};
     let bank = Bank::new();
-    let mut d = Song::new("t", 120.0);
+    let mut d = Song::starter("t", 120.0);
     d.channels.clear();
     let kick = d.add_channel("Kick", NewChannel::Sampler("pack:Musi Trap/Kick.wav"));
     let organ = d.add_channel("Organ", NewChannel::Synth("organ", ""));

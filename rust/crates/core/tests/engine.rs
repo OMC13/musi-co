@@ -12,7 +12,7 @@ fn rms(x: &[f32]) -> f32 { (x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1
 fn freq(x: &[f32]) -> f32 { x.windows(2).filter(|w| w[0] <= 0.0 && w[1] > 0.0).count() as f32 * SR / x.len() as f32 }
 /// A song with one instrument playing one note for two beats at 120 BPM (one second).
 fn one(synth: &str, preset: &str, pitch: i32) -> Song {
-    let mut d = Song::new("t", 120.0);
+    let mut d = Song::starter("t", 120.0);
     d.channels.clear();
     for p in &mut d.patterns { p.data.clear(); }
     let id = if synth == "sampler" { d.add_channel("s", NewChannel::Sampler("pack:Musi Tunisia/Zokra A.wav")) } else { d.add_channel("s", NewChannel::Synth(synth, preset)) };
@@ -61,7 +61,7 @@ fn notes_are_in_tune() {
 #[test]
 fn steps_land_on_the_sample() {
     let bank = Bank::new();
-    let mut d = Song::new("t", 120.0);
+    let mut d = Song::starter("t", 120.0);
     let hat = d.channels.iter().find(|c| c.name == "Hat").unwrap().id.clone();
     d.cur_mut().data.retain(|k, _| *k == hat);
     let (l, _) = render(&d, &bank, None, SR, 0.0, |_| true).unwrap();
@@ -112,7 +112,7 @@ fn the_ducker_follows_its_source() {
 #[test]
 fn playlist_clips_offsets_mutes_and_audio() {
     let bank = Bank::new();
-    let mut d = Song::new("t", 120.0);
+    let mut d = Song::starter("t", 120.0);
     d.mode = "song".into();
     let p = d.patterns[0].id.clone();
     d.place_pattern(&p, 4.0, 0);
@@ -158,7 +158,7 @@ fn live_engine_loops_and_takes_changes_while_playing() {
 #[test]
 fn microphone_is_heard_and_recorded() {
     let bank = Bank::new();
-    let d = Song::new("t", 120.0);
+    let d = Song::starter("t", 120.0);
     let (mut e, mut r) = Engine::new(SR, Planner::new(SR).plan(&d, &bank));
     let mut mic = r.mic.take().unwrap(); let mut rec = r.rec.take().unwrap();
     r.send(Cmd::Monitor(Some(3))); r.send(Cmd::Record(true));
@@ -178,7 +178,7 @@ fn songs_keep_everything_through_saving_undo_and_files() {
     let old = dirs.old.join("projects/Old_1");
     std::fs::create_dir_all(old.join("media")).unwrap();
     std::fs::write(old.join("media/take.wav"), b"RIFFx").unwrap();
-    let mut v = serde_json::to_value(Song::new("أغنية", 98.5)).unwrap();
+    let mut v = serde_json::to_value(Song::starter("أغنية", 98.5)).unwrap();
     v["master_pitch"] = json!(3); v["channels"][0]["fancy"] = json!({"a": [1, 2]});
     let ch = v["channels"][0]["id"].as_str().unwrap().to_string();
     v["patterns"][0]["data"][ch] = json!({"steps": [true, false, 90, null], "notes": [{"s": 0, "d": 1, "p": 60, "x": 1}]});
@@ -215,7 +215,7 @@ fn songs_keep_everything_through_saving_undo_and_files() {
 #[test]
 fn a_busy_song_renders_much_faster_than_it_plays() {
     let bank = Bank::new();
-    let mut d = Song::new("t", 140.0);
+    let mut d = Song::starter("t", 140.0);
     for (k, p) in [("supersaw", "Trance Lead"), ("strings", "Cinematic Strings"), ("osc3", "Saw Lead"), ("citra", "Cinematic Ensemble"), ("brass", "Brass Section")] {
         let id = d.add_channel(k, NewChannel::Synth(k, p));
         let ins = d.channel(&id).unwrap().insert.unwrap();
@@ -248,7 +248,7 @@ impl musico_core::plug::Plugs for Rack {
 #[test]
 fn slow_plugins_do_not_pull_the_song_apart() {
     let bank = Bank::new();
-    let clean = Song::new("t", 120.0);
+    let clean = Song::starter("t", 120.0);
     let vst = |mix: f32| serde_json::from_value::<Fx>(json!({"id": uid(), "type": "vst", "enabled": true, "mix": mix, "params": {}})).unwrap();
     let mut d = clean.clone();
     // one after another, half mixed in, and on the master
@@ -265,7 +265,7 @@ fn slow_plugins_do_not_pull_the_song_apart() {
 
 #[test]
 fn an_eye_sees_the_notes_of_a_channel() {
-    let mut s = Song::new("Eye", 120.0);
+    let mut s = Song::starter("Eye", 120.0);
     let id = s.add_channel("Lead", NewChannel::Synth("osc3", ""));
     let k = s.channels.iter().position(|c| c.id == id).unwrap() as u32;
     let plan = Planner::new(48000.0).plan(&std::sync::Arc::new(s), &Bank::new());

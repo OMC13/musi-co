@@ -238,7 +238,7 @@ mod tests {
     fn none(n: &str, _: bool) -> R<(String, String)> { Err(format!("no {n}")) }
     #[test]
     fn a_song_is_made() {
-        let mut d = Song::new("t", 120.0);
+        let mut d = Song::starter("t", 120.0);
         let mut go = |t: &str, a: Value| apply(&mut d, t, &a, &none);
         let c = go("add_channel", json!({"synth": "bass808", "name": "Bass"})).unwrap();
         go("add_pattern", json!({"name": "Verse"})).unwrap();

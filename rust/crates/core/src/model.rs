@@ -273,7 +273,7 @@ pub enum NewChannel<'a> {
 }
 
 impl Song {
-    /// A new song: a drum kit and four ready beats.
+    /// A new song: nothing in the rack, and one empty pattern.
     pub fn new(name: &str, bpm: f64) -> Song {
         let mut d = Song {
             format: FORMAT,
@@ -293,6 +293,13 @@ impl Song {
             current_pattern: String::new(),
             extra: Map::new(),
         };
+        d.current_pattern = d.add_pattern(None);
+        d
+    }
+    /// A song with a drum kit and four beats, for the tests.
+    pub fn starter(name: &str, bpm: f64) -> Song {
+        let mut d = Song::new(name, bpm);
+        d.patterns.clear();
         let mut ids = BTreeMap::new();
         for (n, s) in [("Kick", "Kick"), ("Clap", "Clap"), ("Hat", "Hat"), ("Snare", "Snare"), ("Open Hat", "Hat Open")] {
             ids.insert(n, d.add_channel(n, NewChannel::Sampler(&format!("pack:Musi Trap/{s}.wav"))));

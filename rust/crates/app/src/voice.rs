@@ -1,5 +1,6 @@
 //! Voice Live: the voice plays the instruments. Mouth sounds play drums, singing plays a melody, both at once.
 use crate::app::{App, Ask, Drag, sound_name};
+use crate::audio::Pick;
 use crate::look::*;
 use crate::recorder::level;
 use crate::widgets::*;
@@ -11,6 +12,7 @@ use musico_core::model::{Channel, NewChannel, Note, Song, Step};
 use musico_core::plan::key;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -20,19 +22,19 @@ const TRAIN: usize = 10;
 const KEEP: usize = 40;
 const TRAIL: usize = 400;
 
-struct About { kind: Kind, icon: &'static str, name: &'static str, hint: &'static str, color: &'static str, find: &'static [&'static str] }
+struct About { kind: Kind, icon: &'static str, name: &'static str, hint: &'static str, color: &'static str, find: &'static [&'static str], /** the pack sound it plays when the song has none */ own: &'static str }
 /// The channel of a sound is found by the first of these words that is in a channel's name.
 const KINDS: [About; 10] = [
-    About { kind: Kind::Kick, icon: "mouth:kick", name: "Kick", hint: "“b”, “bm”, “dum”", color: "#FF5A3C", find: &["kick", "doum", "808"] },
-    About { kind: Kind::Snare, icon: "mouth:snare", name: "Snare", hint: "“pf”, “k”, “psh”", color: "#2FD3B5", find: &["snare", "clap", "tek", "rim"] },
-    About { kind: Kind::Hat, icon: "mouth:hat", name: "Hat", hint: "“ts”, “t”", color: "#E8B04B", find: &["hat", "sak", "shaker"] },
-    About { kind: Kind::Ohat, icon: "mouth:ohat", name: "Open hat", hint: "“tssss”", color: "#C98BFF", find: &["open", "crash", "ride"] },
-    About { kind: Kind::Bass, icon: "mouth:bass", name: "Bass", hint: "“dmmm”, lip bass, throat bass", color: "#5B8CFF", find: &["bass", "808", "sub"] },
-    About { kind: Kind::Clap, icon: "mouth:clap", name: "Clap", hint: "“kch”, “pts”", color: "#F27BB0", find: &["clap", "snare"] },
-    About { kind: Kind::Rim, icon: "mouth:rim", name: "Rim", hint: "“tk”, a tongue click", color: "#9BD04A", find: &["rim", "stick", "click", "wood"] },
-    About { kind: Kind::Tom, icon: "mouth:tom", name: "Tom", hint: "“dun”, “bom”", color: "#FF8A3D", find: &["tom", "conga", "bongo", "darbuka"] },
-    About { kind: Kind::Crash, icon: "mouth:crash", name: "Crash", hint: "“kssshh”", color: "#4FC3F7", find: &["crash", "cymbal", "ride", "splash"] },
-    About { kind: Kind::Custom, icon: "mouth:custom", name: "My sound", hint: "any sound you like", color: "#A0A4AE", find: &[] },
+    About { kind: Kind::Kick, icon: "mouth:kick", name: "Kick", hint: "“b”, “bm”, “dum”", color: "#FF5A3C", find: &["kick", "doum", "808"], own: "Musi Trap/Kick" },
+    About { kind: Kind::Snare, icon: "mouth:snare", name: "Snare", hint: "“pf”, “k”, “psh”", color: "#2FD3B5", find: &["snare", "clap", "tek", "rim"], own: "Musi Trap/Snare" },
+    About { kind: Kind::Hat, icon: "mouth:hat", name: "Hat", hint: "“ts”, “t”", color: "#E8B04B", find: &["hat", "sak", "shaker"], own: "Musi Trap/Hat" },
+    About { kind: Kind::Ohat, icon: "mouth:ohat", name: "Open hat", hint: "“tssss”", color: "#C98BFF", find: &["open", "crash", "ride"], own: "Musi Trap/Hat Open" },
+    About { kind: Kind::Bass, icon: "mouth:bass", name: "Bass", hint: "“dmmm”, lip bass, throat bass", color: "#5B8CFF", find: &["bass", "808", "sub"], own: "Musi Trap/808 Short" },
+    About { kind: Kind::Clap, icon: "mouth:clap", name: "Clap", hint: "“kch”, “pts”", color: "#F27BB0", find: &["clap", "snare"], own: "Musi Trap/Clap" },
+    About { kind: Kind::Rim, icon: "mouth:rim", name: "Rim", hint: "“tk”, a tongue click", color: "#9BD04A", find: &["rim", "stick", "click", "wood"], own: "Musi Trap/Rim" },
+    About { kind: Kind::Tom, icon: "mouth:tom", name: "Tom", hint: "“dun”, “bom”", color: "#FF8A3D", find: &["tom", "conga", "bongo", "darbuka"], own: "Musi House/Tom" },
+    About { kind: Kind::Crash, icon: "mouth:crash", name: "Crash", hint: "“kssshh”", color: "#4FC3F7", find: &["crash", "cymbal", "ride", "splash"], own: "Musi Rock/Crash" },
+    About { kind: Kind::Custom, icon: "mouth:custom", name: "My sound", hint: "any sound you like", color: "#A0A4AE", find: &[], own: "Musi Trap/Perc" },
 ];
 fn about(k: Kind) -> &'static About { KINDS.iter().find(|a| a.kind == k).unwrap_or(&KINDS[9]) }
 
@@ -64,11 +66,15 @@ pub struct Voice {
     bars: [[f32; 2]; 2],
     /// A melody note being written: channel, start, notes, loudness.
     held: Option<(String, f64, Vec<i32>, f32)>,
+    /// Channels that are not in the song: they play for the sounds, and the melody, that it has nothing for.
+    pub own: Vec<Channel>,
+    /// Since when sound comes only from the other socket of the interface.
+    other: Option<Instant>,
 }
 impl Voice {
     pub fn load(path: PathBuf) -> Voice {
         let s: Saved = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        Voice { path, s: Saved { sounds: s.sounds.into_iter().take(MAX).collect(), ..s }, on: false, model: None, rev: 0, told: None, training: None, count: 0, flash: [None; MAX], last: String::new(), trail: VecDeque::new(), note: None, raw: None, hist: [0.0; 12], bars: [[0.0; 2]; 2], held: None }
+        Voice { path, s: Saved { sounds: s.sounds.into_iter().take(MAX).collect(), ..s }, on: false, model: None, rev: 0, told: None, training: None, count: 0, flash: [None; MAX], last: String::new(), trail: VecDeque::new(), note: None, raw: None, hist: [0.0; 12], bars: [[0.0; 2]; 2], held: None, own: vec![], other: None }
     }
     /// The sound card was opened again: its listener is gone.
     pub fn lost(&mut self) { self.told = None; }
@@ -90,17 +96,27 @@ impl Voice {
 
 /// What this song says about the voice: the channel of each sound, and the melody's.
 fn choice(s: &Song) -> Option<&Map<String, Value>> { s.extra.get("voicelive").and_then(Value::as_object) }
-fn pad_channel<'a>(s: &'a Song, x: &Sound) -> Option<&'a Channel> {
+/// A channel for a sound the song has nothing for. It is not in the song until something is recorded with it.
+fn own_pad(x: &Sound) -> Channel { let a = about(x.kind); Channel { id: format!("voice:{}", x.id), name: x.name.clone(), kind: "sampler".into(), sample: Some(format!("pack:{}.wav", a.own)), color: a.color.into(), vol: 0.78, root: 60, insert: Some(0), ..Default::default() } }
+fn own_melody() -> Channel { Channel { id: "voice:melody".into(), name: "Organ".into(), kind: "synth".into(), synth: Some("organ".into()), preset: Some(String::new()), color: "#FF5A3C".into(), vol: 0.78, root: 60, insert: Some(0), ..Default::default() } }
+/// The channel a mouth sound plays: the one chosen, or else one with its name, or else one of its own.
+fn pad_channel<'a>(s: &'a Song, x: &Sound) -> Option<Cow<'a, Channel>> {
     let chosen = choice(s).and_then(|v| v.get("pads")).and_then(|p| p.get(&x.id));
-    if let Some(v) = chosen { if v.is_null() { return None; } if let Some(c) = v.as_str().and_then(|id| s.channel(id)) { return Some(c); } }
+    if let Some(v) = chosen { if v.is_null() { return None; } if let Some(c) = v.as_str().and_then(|id| s.channel(id)) { return Some(Cow::Borrowed(c)); } }
     let find = |w: &str| s.channels.iter().find(|c| c.kind == "sampler" && { let n = c.name.to_lowercase(); n.contains(w) && !(x.kind == Kind::Hat && n.contains("open")) });
-    if x.kind == Kind::Custom { let n = x.name.trim().to_lowercase(); return if n.is_empty() { None } else { find(&n) }; }
-    about(x.kind).find.iter().find_map(|w| find(w))
+    let name = x.name.trim().to_lowercase();
+    let there = if x.kind == Kind::Custom { Some(name.as_str()).filter(|n| !n.is_empty()).and_then(find) } else { about(x.kind).find.iter().find_map(|w| find(w)) };
+    Some(there.map_or_else(|| Cow::Owned(own_pad(x)), Cow::Borrowed))
 }
-/// The one chosen, or else the selected channel, but rather an instrument than a drum.
-fn melody_channel<'a>(s: &'a Song, selected: &str) -> Option<&'a Channel> {
+/// The one chosen, or else the selected instrument, or else any: never a drum by itself. A song without one gets an organ.
+fn melody_channel<'a>(s: &'a Song, selected: &str) -> Cow<'a, Channel> {
     let tune = |c: &&Channel| c.kind != "audio" && c.kind != "sampler";
-    choice(s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id)).or_else(|| s.channel(selected).filter(tune)).or_else(|| s.channels.iter().find(tune)).or_else(|| s.channel(selected)).filter(|c| c.kind != "audio")
+    choice(s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id)).filter(|c| c.kind != "audio").or_else(|| s.channel(selected).filter(tune)).or_else(|| s.channels.iter().find(tune)).map_or_else(|| Cow::Owned(own_melody()), Cow::Borrowed)
+}
+/// The channel in the song. One of the voice's own becomes a real one now.
+fn settle(d: &mut Song, c: &Channel) -> String {
+    if d.channel(&c.id).is_some() { return c.id.clone(); }
+    match (&c.sample, &c.synth) { (Some(s), _) => d.add_channel(&c.name, NewChannel::Sampler(s)), (_, Some(s)) => d.add_channel(&c.name, NewChannel::Synth(s, "")), _ => c.id.clone() }
 }
 
 impl App {
@@ -108,13 +124,14 @@ impl App {
     fn voice_on(&mut self, on: bool) {
         if on == self.voice.on { return; }
         self.voice.on = on; self.voice.told = None; self.voice.training = None;
-        if on { if self.mic.is_none() { self.want.mic_on = true; self.reopen(); } } else { self.voice_note_end(None); self.send(Cmd::Live(None)); self.voice.note = None; self.voice.raw = None; self.voice.trail.clear(); }
+        if on { if self.mic.is_none() { self.want.mic_on = true; self.reopen(); } } else { self.voice_note_end(None); self.send(Cmd::Live(None)); self.voice.note = None; self.voice.raw = None; self.voice.trail.clear(); if !std::mem::take(&mut self.voice.own).is_empty() { self.force_sync(); } }
     }
-    fn assign(&mut self, pad: Option<&str>, ch: Option<String>) {
+    /// Which channel a sound, or the melody, plays. None: found by itself. Null: nothing.
+    fn assign(&mut self, pad: Option<&str>, ch: Option<Value>) {
         self.edit(|d| {
             let v = d.extra.entry("voicelive").or_insert_with(|| Value::Object(Map::new()));
             if !v.is_object() { *v = Value::Object(Map::new()); }
-            match pad { Some(p) => { if !v["pads"].is_object() { v["pads"] = Value::Object(Map::new()); } v["pads"][p] = ch.into(); } None => v["ch"] = ch.into() }
+            match pad { Some(p) => { if !v["pads"].is_object() { v["pads"] = Value::Object(Map::new()); } match ch { Some(c) => v["pads"][p] = c, None => { v["pads"].as_object_mut().map(|m| m.remove(p)); } } } None => v["ch"] = ch.unwrap_or(Value::Null) }
         });
     }
 
@@ -130,9 +147,15 @@ impl App {
             v.model = Some(Model::new(&k, &t, v.s.ms, true));
         }
         let mut pads = [None; MAX];
-        for (p, x) in pads.iter_mut().zip(&v.s.sounds) { *p = pad_channel(&s, x).map(|c| (key(&c.id), c.root)); }
+        let had = v.own.len();
+        // these only grow while listening: one that a real channel replaces may still sound
+        let mut plays = |c: Cow<Channel>| { let k = (key(&c.id), c.root); if let Cow::Owned(c) = c && !v.own.iter().any(|o| o.id == c.id) { v.own.push(c); } k };
+        for (p, x) in pads.iter_mut().zip(&v.s.sounds) { *p = pad_channel(&s, x).map(&mut plays); }
+        let melody = Some(plays(melody_channel(&s, &self.ch)).0);
+        if v.own.len() > had { self.force_sync(); }
+        let v = &mut self.voice;
         let (allowed, tones) = v.scales();
-        let told = Told { pads, melody: melody_channel(&s, &self.ch).map(|c| key(&c.id)), allowed, tones, nums: [v.s.sens, v.s.gate, v.s.steady], octave: v.s.octave, flags: [v.s.drums, v.s.pitch, v.s.both, v.training.is_some()], chord: CHORDS[v.s.chord.min(4)].1, model: v.rev };
+        let told = Told { pads, melody, allowed, tones, nums: [v.s.sens, v.s.gate, v.s.steady], octave: v.s.octave, flags: [v.s.drums, v.s.pitch, v.s.both, v.training.is_some()], chord: CHORDS[v.s.chord.min(4)].1, model: v.rev };
         if v.told.as_ref() == Some(&told) { return; }
         let set = Setup { model: v.model.clone().unwrap_or_default(), drums: v.s.drums, pitch: v.s.pitch, both: v.s.both, training: v.training.is_some(), sens: v.s.sens, gate: v.s.gate, steady: v.s.steady, octave: v.s.octave, allowed, chord: told.chord, tones, pads, melody: told.melody };
         let c = if v.told.is_none() { Cmd::Live(Some(Box::new(Listener::new(self.sr, set)))) } else { Cmd::LiveSet(Box::new(set)) };
@@ -170,7 +193,8 @@ impl App {
                     let len = (s.pattern_beats(s.cur()) * 4.0).round().max(1.0) as usize;
                     let at = (self.voice_beat(beat, f64::from(self.voice.s.ms)) * 4.0).round() as usize % len;
                     self.edit(|d| {
-                        let cell = d.cur_mut().data.entry(c.id.clone()).or_default();
+                        let id = settle(d, &c);
+                        let cell = d.cur_mut().data.entry(id).or_default();
                         if c.kind == "sampler" && cell.notes.is_empty() { if cell.steps.len() <= at { cell.steps.resize(at + 1, Step::OFF); } cell.steps[at] = Step::Vel(f64::from(vel)); }
                         else { cell.notes.push(Note { s: at as f64 / 4.0, d: 0.25, p: c.root, v: f64::from(vel) as _, ..Default::default() }); }
                     });
@@ -181,7 +205,7 @@ impl App {
                 self.voice.note = Some(pitch);
                 if !writing { return; }
                 let s = self.song();
-                let Some(c) = melody_channel(&s, &self.ch) else { return };
+                let c = melody_channel(&s, &self.ch);
                 let (n, k) = chord(pitch, &self.voice.scales().1, CHORDS[self.voice.s.chord.min(4)].1);
                 self.voice.held = Some((c.id.clone(), self.voice_beat(beat, 40.0), n[..k].to_vec(), vel));
             }
@@ -211,7 +235,8 @@ impl App {
         let on = |x: f64| if g > 0.0 { (x / g).round() * g } else { x };
         let (a, d) = (on(s), (on(e) - on(s)).max(if g > 0.0 { g } else { 0.06 }));
         let a = a.rem_euclid(len);
-        self.edit(|x| { let c = x.cur_mut().data.entry(ch).or_default(); for p in ps { c.notes.push(Note { s: a, d: d.min(len - a), p, v: f64::from(v) as _, ..Default::default() }); } });
+        let own = self.voice.own.iter().find(|c| c.id == ch).cloned();
+        self.edit(|x| { let ch = own.map_or(ch, |c| settle(x, &c)); let c = x.cur_mut().data.entry(ch).or_default(); for p in ps { c.notes.push(Note { s: a, d: d.min(len - a), p, v: f64::from(v) as _, ..Default::default() }); } });
     }
 
     pub fn voice_ui(&mut self, ui: &mut Ui, body: Rect) {
@@ -224,7 +249,9 @@ impl App {
         let label = if on && self.mic.is_none() { if self.opening { "Starting…" } else { "No mic" } } else if on { "Listening" } else { "Listen" };
         let r = Rect::from_min_size(top.min, vec2(118.0, 32.0));
         if pill(ui, r, "on", "lib:mic", label, on && self.mic.is_some(), t.accent).on_hover_text("Turn listening on or off").clicked() { if on && self.mic.is_none() && !self.opening { self.voice_on(false); } let x = !self.voice.on; self.voice_on(x); }
-        let loud = self.in_levels[0].max(self.in_levels[1]);
+        let (loud, other) = match self.want.pick { Pick::First => (self.in_levels[0], self.in_levels[1]), Pick::Second => (self.in_levels[1], self.in_levels[0]), Pick::Both => (self.in_levels[0].max(self.in_levels[1]), 0.0) };
+        // the cable is in the other socket: say so, instead of listening to silence
+        if loud > 0.02 || !on || self.want.pick == Pick::Both { self.voice.other = None; } else if other > 0.08 && self.voice.other.is_none() { self.voice.other = Some(Instant::now()); }
         level(ui.painter(), Rect::from_min_size(pos2(r.right() + 12.0, r.center().y - 6.0), vec2(130.0, 12.0)), if on { loud } else { 0.0 }, true);
         let ms = f64::from(self.buffer) * 2.0 / f64::from(self.sr) * 1000.0 + f64::from(self.voice.s.ms);
         let c = if ms > 60.0 { t.amber } else { t.pulse };
@@ -240,6 +267,10 @@ impl App {
         if pill(ui, hr, "hear", "lib:headphones", "Hear my mic", hear, t.pulse).on_hover_text("Your own voice in the headphones too. With loudspeakers it whistles.").clicked() { self.set.set("monitor", !hear); self.monitor(); }
         let say = Rect::from_min_max(pos2(d.right() + 12.0, top.top()), pos2(hr.left() - 10.0, top.bottom()));
         if let Some(e) = self.trouble.clone().filter(|_| on && self.mic.is_none() && !self.opening) { put_in(ui.painter(), say, Align::Min, &e, ui_font(12.0), t.amber); }
+        else if self.voice.other.is_some_and(|t| t.elapsed().as_secs_f32() > 1.0) {
+            let (n, to) = if self.want.pick == Pick::First { (2, Pick::Second) } else { (1, Pick::First) };
+            if btn(ui, say.shrink2(vec2(0.0, 3.0)), "other", &format!("Your mic is in input {n}: use it"), true).clicked() { self.voice.other = None; self.want.pick = to; self.reopen(); }
+        }
         else { put_in(ui.painter(), say, Align::Min, &self.voice.last, bold(12.5), t.text); }
 
         let rest = Rect::from_min_max(pos2(b.left(), top.bottom() + 12.0), b.max);
@@ -277,7 +308,7 @@ impl App {
         for i in 0..n {
             let x = &self.voice.s.sounds[i];
             let (name, id, takes, a) = (x.name.clone(), x.id.clone(), x.takes.len(), about(x.kind));
-            let ch = pad_channel(&s, x).map(|c| (c.id.clone(), c.name.clone(), c.root));
+            let ch = pad_channel(&s, x).map(|c| (c.id.clone(), if matches!(c, Cow::Owned(_)) { "Built-in sound".into() } else { c.name.clone() }, c.root));
             let (q, color) = (tile(i), hex(a.color));
             let lit = self.voice.flash[i].map_or(0.0, |f| (1.0 - f.elapsed().as_secs_f32() / 0.28).max(0.0));
             let training = self.voice.training == Some(i);
@@ -300,9 +331,9 @@ impl App {
             let sub = if training { "make the sound…".into() } else if takes == 0 { a.hint.to_string() } else { format!("{takes} takes · {}", a.hint) };
             put_in(p, Rect::from_min_max(pos2(tx.left(), tx.center().y), tx.max), Align::Min, &sub, ui_font(11.0), t.muted);
             let heard = resp.is_pointer_button_down_on() || resp.clicked();
-            if heard && ui.input(|i| i.pointer.primary_pressed()) && let Some((c, _, root)) = &ch && let Some(k) = s.channels.iter().position(|x| x.id == *c) {
+            if heard && ui.input(|i| i.pointer.primary_pressed()) && let Some((c, _, root)) = &ch && let Some(k) = self.place(c) {
                 self.voice.flash[i] = Some(Instant::now());
-                self.send(Cmd::On { ch: k as u32, pitch: *root, vel: 105.0 }); self.send(Cmd::Off { ch: k as u32, pitch: *root });
+                self.send(Cmd::On { ch: k, pitch: *root, vel: 105.0 }); self.send(Cmd::Off { ch: k, pitch: *root });
             }
             resp.context_menu(|ui| {
                 if ui.button("Rename…").clicked() { act = Some((i, 0)); ui.close(); }
@@ -365,8 +396,8 @@ impl App {
     fn sound_pick(&mut self, ui: &mut Ui, r: Rect, pad: Option<&str>, now: &str) {
         let s = self.song();
         let list: Vec<&Channel> = s.channels.iter().filter(|c| c.kind != "audio").collect();
-        let first = if pad.is_some() { "Plays nothing" } else { "Automatic: the selected instrument" };
-        if let Some(i) = pick(ui, r, ("to", pad), now, || std::iter::once(first.to_string()).chain(list.iter().map(|c| c.name.clone())).collect()) { self.assign(pad, if i == 0 { None } else { Some(list[i - 1].id.clone()) }); }
+        let first: &[&str] = if pad.is_some() { &["Automatic", "Plays nothing"] } else { &["Automatic: the selected instrument"] };
+        if let Some(i) = pick(ui, r, ("to", pad), now, || first.iter().map(|f| f.to_string()).chain(list.iter().map(|c| c.name.clone())).collect()) { self.assign(pad, if i == 0 { None } else if i < first.len() { Some(Value::Null) } else { Some(list[i - first.len()].id.clone().into()) }); }
         let x = ui.interact(r, ui.scope_id().with(("drop", pad)), Sense::hover());
         if x.dnd_hover_payload::<Drag>().is_some() { ui.painter().rect_stroke(r, 6, Stroke::new(1.5, th().accent), StrokeKind::Inside); }
         if let Some(d) = x.dnd_release_payload::<Drag>() {
@@ -375,7 +406,7 @@ impl App {
                 Drag::Inst(k, p) => { self.add_inst(k, p); self.wins.open(&self.ctx.clone(), Win::Voice); Some(self.ch.clone()) }
                 _ => None,
             };
-            if id.is_some() { self.assign(pad, id); }
+            if let Some(id) = id { self.assign(pad, Some(id.into())); }
         }
     }
 
@@ -389,7 +420,7 @@ impl App {
         put(ui.painter(), pos2(r.left() + 22.0, r.top() + 10.0), Align2::LEFT_CENTER, "Singing", bold(14.0), if on { t.text } else { t.dim });
         let s = self.song();
         let own = choice(&s).and_then(|v| v.get("ch")).and_then(Value::as_str).and_then(|id| s.channel(id));
-        let now = match (own, melody_channel(&s, &self.ch)) { (Some(c), _) => c.name.clone(), (_, Some(c)) => format!("{} (automatic)", c.name), _ => "Pick an instrument".into() };
+        let now = match (own, melody_channel(&s, &self.ch)) { (Some(c), _) => c.name.clone(), (_, Cow::Borrowed(c)) => format!("{} (automatic)", c.name), (_, Cow::Owned(c)) => format!("{} (built in)", c.name) };
         self.sound_pick(ui, Rect::from_min_max(pos2(r.left() + 92.0, r.top() - 2.0), pos2(r.right(), r.top() + 23.0)), None, &now);
 
         let bar = if self.voice.on && on { self.voice.bars[1] } else { [0.0; 2] };
@@ -477,7 +508,7 @@ impl App {
         if (resp.is_pointer_button_down_on() || resp.clicked()) && ui.input(|i| i.pointer.primary_pressed()) && let Some(at) = resp.interact_pointer_pos() {
             let n = (0..15).filter_map(black).find(|x| x.1.contains(at)).map_or_else(|| white((((at.x - r.left()) / w) as usize).min(14)), |x| x.0);
             let s = self.song();
-            if let Some(k) = melody_channel(&s, &self.ch).and_then(|c| s.channels.iter().position(|x| x.id == c.id)) { self.send(Cmd::On { ch: k as u32, pitch: n, vel: 100.0 }); self.send(Cmd::Off { ch: k as u32, pitch: n }); }
+            if let Some(k) = self.place(&melody_channel(&s, &self.ch).id) { self.send(Cmd::On { ch: k, pitch: n, vel: 100.0 }); self.send(Cmd::Off { ch: k, pitch: n }); }
         }
     }
 }
@@ -517,4 +548,42 @@ fn sense(ui: &mut Ui, r: Rect, id: &str, v: f32, def: f32, [now, need]: [f32; 2]
     if need > 0.0 { let x = m.left() + m.width() * k(need); p.vline(x, m.top() - 3.0..=m.bottom() + 3.0, Stroke::new(2.0, t.text)); }
     ui.interact(m.expand(4.0), ui.scope_id().with(("bar", id)), Sense::hover()).on_hover_text("What the microphone hears now. It works when it passes the white line.");
     new
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use musico_core::{engine::Engine, plan::Planner, sample::Bank};
+
+    /// A song with nothing in its rack: every mouth sound and the singing still play something, until told not to.
+    #[test]
+    fn an_empty_song_can_be_heard() {
+        let (bank, mut s) = (Bank::new(), Song::new("Empty", 120.0));
+        assert!(s.channels.is_empty() && s.patterns.len() == 1 && s.patterns[0].data.is_empty() && s.playlist.clips.is_empty());
+        let mut own = vec![own_melody()];
+        for a in &KINDS {
+            let x = Sound { id: a.name.into(), kind: a.kind, name: a.name.into(), takes: vec![] };
+            let Some(Cow::Owned(c)) = pad_channel(&s, &x) else { panic!("{} plays nothing", a.name) };
+            own.push(c);
+        }
+        assert_eq!(melody_channel(&s, "").id, own[0].id);
+        let mut all = s.clone();
+        all.channels.extend(own.iter().cloned());
+        for (i, c) in own.iter().enumerate() {
+            let (mut e, mut r) = Engine::new(48000.0, Planner::new(48000.0).plan_wait(&all, &bank));
+            assert!(r.send(Cmd::On { ch: i as u32, pitch: 60, vel: 100.0 }));
+            let mut out = vec![0f32; 48000];
+            e.fill(&mut out, 2);
+            assert!(out.iter().any(|v| v.abs() > 0.02), "{} is silent", c.name);
+        }
+        // what is recorded puts the sound in the rack, once, and it is found there from then on
+        let id = settle(&mut s, &own[1]);
+        let kick = Sound { id: "Kick".into(), kind: Kind::Kick, name: "Kick".into(), takes: vec![] };
+        assert_eq!(pad_channel(&s, &kick).unwrap().id, id);
+        settle(&mut s, &own[0]);
+        assert!(matches!(melody_channel(&s, &id), Cow::Borrowed(c) if c.name == "Organ"));
+        assert_eq!(s.channels.len(), 2);
+        s.extra.insert("voicelive".into(), serde_json::json!({"pads": {"Kick": null}}));
+        assert!(pad_channel(&s, &kick).is_none());
+    }
 }

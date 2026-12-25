@@ -365,7 +365,7 @@ mod tests {
         let v: Vec<f32> = (0..384_000).map(|i| { let t = i as f32 / SR; let w = if t % 1.0 < 0.6 { if (t as i32) % 2 == 0 { 0.08 } else { 0.015 } } else { 0.0 }; (1..12).map(|h| (t * 180.0 * h as f32 * 6.283).sin() / h as f32).sum::<f32>() * w + (t * 50.0 * 6.283).sin() * 0.05 }).collect();
         crate::sample::write_wav(&dir.join("media/v.wav"), &v, None, 48000).unwrap();
         crate::sample::write_wav(&dir.join("media/m.wav"), &music(8.0), None, 48000).unwrap();
-        let mut d = Song::new("t", 120.0);
+        let mut d = Song::starter("t", 120.0);
         d.add_audio("media:m.wav", "Trap beat", 0.0, 8.0, None, None);
         d.add_audio("media:v.wav", "Vocal", 0.0, 8.0, None, None);
         d.mode = "song".into();
