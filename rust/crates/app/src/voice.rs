@@ -181,7 +181,7 @@ impl App {
                 let s = self.song();
                 let Some(c) = melody_channel(&s, &self.ch) else { return };
                 let (n, k) = chord(pitch, &self.voice.scales().1, CHORDS[self.voice.s.chord.min(4)].1);
-                self.voice.held = Some((c.id.clone(), self.voice_beat(beat, 20.0), n[..k].to_vec(), vel));
+                self.voice.held = Some((c.id.clone(), self.voice_beat(beat, 40.0), n[..k].to_vec(), vel));
             }
             News::Off { beat, .. } => { self.voice_note_end(Some(beat)); self.voice.note = None; }
             News::Heard { m, note, .. } => {

@@ -207,7 +207,7 @@ impl Model {
         if d > self.rej {
             // far from every sound alone, but it may be two of them
             if both && let Some((a, b)) = self.two(&f.bands) { return Hit { to: [Some(a as u8), Some(b as u8)], class: Some(c as u8), how: How::Trained, sure, d }; }
-            one(Some(c), How::Ignored, sure, d);
+            return one(Some(c), How::Ignored, sure, d);
         }
         let mut h = one(Some(c), How::Trained, sure, d);
         if both && let Some((a, b)) = self.two(&f.bands) { h.to = [Some(a as u8), Some(b as u8)]; }
@@ -286,39 +286,47 @@ pub struct Reading { pub f: f32, pub conf: f32, pub rms: f32, pub dt: f32 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ev { On(i32, f32), Off(i32) }
 
-/// From pitch readings to notes. A note starts once the pitch is clear for a few readings, and changes when the voice has
-/// settled past the middle between two notes: a slide plays nothing in between, and vibrato does not flicker.
+/// From pitch readings to notes. A note starts, or changes to another, only where the voice has arrived: a singer slides
+/// into a note, out of it and between two of them, and none of that is meant as notes. So the slope of the pitch decides,
+/// not only how far it is from the last note.
 pub struct Tracker {
     steady: f32, octave: i32, al: Allowed,
-    pub note: Option<i32>, sung: i32, pub raw: Option<f32>, cand: Option<Cand>, unv: f32, since: f32, hold: f32, hold_max: f32, hold_min: Option<f32>,
-    recent: [(f32, f32); 32], n: usize, oct: f32, pk: f32, dip: Option<f32>, re: bool,
+    pub note: Option<i32>, sung: i32, pub raw: Option<f32>, unv: f32, since: f32, hold: f32, hold_max: f32, hold_min: Option<f32>,
+    /// The last readings of an unbroken voice, newest last: note, sureness, loudness.
+    past: [(f32, f32, f32); PAST], n: usize, new: f32, away: f32, oct: f32, pk: f32, dip: Option<f32>, re: bool,
 }
-#[derive(Clone, Copy)]
-struct Cand { m: f32, n: u32, ms: f32, rms: f32, sure: bool, xs: [f32; 4], k: usize }
-impl Cand {
-    fn new(m: f32, dt: f32, rms: f32, sure: bool) -> Cand { Cand { m, n: 1, ms: dt, rms, sure, xs: [m; 4], k: 1 } }
-    fn width(&self) -> f32 { let s = &self.xs[..self.k.min(4)]; s.iter().copied().fold(f32::MIN, f32::max) - s.iter().copied().fold(f32::MAX, f32::min) }
-}
+const PAST: usize = 64;
 fn midi(f: f32) -> f32 { 69.0 + 12.0 * (f / 440.0).log2() }
 fn loud(rms: f32) -> f32 { let db = 20.0 * rms.max(1e-5).log10(); (35.0 + (db + 48.0) / 40.0 * 92.0).round().clamp(30.0, 127.0) }
 
+/// A straight line through the last readings.
+struct Line { mean: f32, /** half tones a second */ slope: f32, /** the farthest reading from the line */ off: f32, sure: f32 }
+
 impl Tracker {
-    fn new() -> Tracker { Tracker { steady: 0.5, octave: 0, al: [true; 12], note: None, sung: 0, raw: None, cand: None, unv: 0.0, since: 0.0, hold: 0.0, hold_max: 0.0, hold_min: None, recent: [(0.0, 0.0); 32], n: 0, oct: 0.0, pk: 0.0, dip: None, re: false } }
+    fn new() -> Tracker { Tracker { steady: 0.5, octave: 0, al: [true; 12], note: None, sung: 0, raw: None, unv: 0.0, since: 0.0, hold: 0.0, hold_max: 0.0, hold_min: None, past: [(0.0, 0.0, 0.0); PAST], n: 0, new: 0.0, away: 0.0, oct: 0.0, pk: 0.0, dip: None, re: false } }
     /// No new note for a moment: a drum hit just fired, and its burst, or its fading low tail, is not a sung note.
-    fn hold_off(&mut self, ms: f32) { self.hold = self.hold.max(ms); self.hold_max = 250.0; self.hold_min = None; self.cand = None; }
+    fn hold_off(&mut self, ms: f32) { self.hold = self.hold.max(ms); self.hold_max = 250.0; self.hold_min = None; self.fresh(); }
+    fn fresh(&mut self) { self.n = 0; self.new = 0.0; self.away = 0.0; }
     fn begin(&mut self, m: f32, rms: f32, ev: &mut impl FnMut(Ev)) {
         if let Some(p) = self.note { ev(Ev::Off(p)); }
         self.sung = snap(m, &self.al);
         let p = self.sung + 12 * self.octave;
-        (self.note, self.since, self.n, self.oct, self.re, self.pk, self.dip, self.cand) = (Some(p), 0.0, 0, 0.0, false, rms, None, None);
+        (self.note, self.since, self.away, self.oct, self.re, self.pk, self.dip) = (Some(p), 0.0, 0.0, 0.0, false, rms, None);
         ev(Ev::On(p, loud(rms)));
     }
-    /// The widest gap among the last `n` readings, and the least sure of them.
-    fn window(&self, n: usize) -> (f32, f32) { let s = &self.recent[self.n - n..self.n]; (s.iter().map(|x| x.0).fold(f32::MIN, f32::max) - s.iter().map(|x| x.0).fold(f32::MAX, f32::min), s.iter().map(|x| x.1).fold(1.0, f32::min)) }
+    fn line(&self, ms: f32, dt: f32) -> Option<Line> {
+        let k = ((ms / dt).round() as usize + 1).clamp(3, PAST);
+        if self.n < k { return None; }
+        let s = &self.past[self.n - k..self.n];
+        let (mid, mean) = ((k - 1) as f32 / 2.0, s.iter().map(|x| x.0).sum::<f32>() / k as f32);
+        let (mut xy, mut xx) = (0.0, 0.0);
+        for (i, x) in s.iter().enumerate() { let i = i as f32 - mid; xy += i * (x.0 - mean); xx += i * i; }
+        let b = xy / xx;
+        Some(Line { mean, slope: b * 1000.0 / dt, off: s.iter().enumerate().map(|(i, x)| (x.0 - mean - b * (i as f32 - mid)).abs()).fold(0.0, f32::max), sure: s.iter().map(|x| x.1).fold(1.0, f32::min) })
+    }
 
     pub fn feed(&mut self, r: Reading, ev: &mut impl FnMut(Ev)) {
         let (s, dt, rms) = (self.steady.clamp(0.0, 1.0), r.dt, r.rms);
-        let (on_ms, spread, min_note) = (7.5 + 7.5 * s, 0.4 - 0.12 * s, 25.0 + 65.0 * s);
         const SURE: f32 = 0.88;
         if self.hold > 0.0 { self.hold -= dt; }
         if self.hold_max > 0.0 {
@@ -329,7 +337,7 @@ impl Tracker {
         }
         if !(r.f > 60.0 && r.f < 1400.0 && r.conf >= 0.7 + 0.12 * s) {
             // silence ends a note quickly; a moment of unclear pitch inside one does not
-            self.cand = None; self.n = 0;
+            self.fresh();
             if let Some(p) = self.note {
                 self.unv += if r.f == 0.0 && r.conf == 0.0 { 2.0 * dt } else { dt };
                 if self.unv >= 7.5 { self.re = true; }
@@ -342,41 +350,48 @@ impl Tracker {
         // a moment exactly an octave away is a mistake of the pitch reader; an octave leap that holds is real
         if self.note.is_some() && ((m - self.sung as f32).abs() - 12.0).abs() < 0.7 { self.oct += dt; if self.oct < 50.0 + 50.0 * s { m += if m > self.sung as f32 { -12.0 } else { 12.0 }; } } else { self.oct = 0.0; }
         self.raw = Some(m);
-        if self.note.is_none() || self.re {
-            if self.hold > 0.0 { return; }
-            match &mut self.cand {
-                Some(c) if (m - c.m).abs() < 0.6 => { c.n += 1; c.ms += dt; c.m += (m - c.m) * 0.35; c.rms = c.rms.max(rms); c.sure &= r.conf >= SURE; c.xs[c.k % 4] = m; c.k += 1; }
-                c => *c = Some(Cand::new(m, dt, rms, r.conf >= SURE)),
-            }
-            if let Some(c) = self.cand && ((c.sure && c.n >= 3) || c.ms >= on_ms) && (c.width() <= spread || c.ms >= 3.0 * on_ms) { self.begin(m * 0.6 + c.m * 0.4, c.rms, ev); }
+        // a leap between two readings is not a slide: what came before says nothing about where the voice goes now
+        if self.n > 0 && (m - self.past[self.n - 1].0).abs() > 2.0 { self.n = 0; self.new = 0.0; }
+        if self.n == PAST { self.past.copy_within(PAST / 2.., 0); self.n = PAST / 2; }
+        self.past[self.n] = (m, r.conf, rms); self.n += 1; self.new += dt;
+        let start = self.note.is_none() || self.re;
+        if !start { self.since += dt; }
+        if self.hold > 0.0 { self.fresh(); return; }
+        if start {
+            // perhaps an octave leap: the next moments tell
+            if self.oct > 0.0 && self.oct < 50.0 + 50.0 * s { return; }
+            // clear and still: play now. A voice that slides into the note is waited for, but not for ever.
+            let Some(l) = self.line(ON_MS + 5.0 * s, dt) else { return };
+            let still = l.slope.abs() < ON_SLOPE && l.off < 0.3 && (l.sure >= SURE || self.new >= 15.0 + 10.0 * s);
+            // a slide that slows down is about to arrive: a little further on
+            let was = self.n >= 9 && { let q = &self.past[self.n - 9..self.n]; (q[4].0 - q[0].0) / (l.slope + 1e-6) > 1.3 * 4.0 * dt / 1000.0 };
+            let to = if was { m + l.slope * ON_AHEAD } else { m };
+            if still || self.new >= 130.0 { let k = self.past[..self.n].iter().rev().take(8).map(|x| x.2).fold(0.0, f32::max); self.begin(to, k, ev); }
             return;
         }
-        self.since += dt;
-        if self.hold > 0.0 { self.n = 0; return; }
         // a new attack inside a note: the voice dips (a consonant) and comes back
         self.pk = rms.max(self.pk * 0.5f32.powf(dt / 300.0));
+        let least = 25.0 + 65.0 * s;
         if rms < (0.55 - 0.1 * s) * self.pk { self.dip = Some(self.dip.map_or(rms, |d| d.min(rms))); }
-        else if self.dip.is_some_and(|d| rms > 1.7 * d) && rms > 0.62 * self.pk && self.since >= min_note * 0.6 { self.dip = None; self.re = true; self.cand = Some(Cand::new(m, dt, rms, r.conf >= SURE)); return; }
+        else if self.dip.is_some_and(|d| rms > 1.7 * d) && rms > 0.62 * self.pk && self.since >= least * 0.6 { self.dip = None; self.re = true; self.n = 1; self.past[0] = (m, r.conf, rms); self.new = dt; return; }
         else if rms > 0.7 * self.pk { self.dip = None; }
-        let k = (((4.0 + 9.0 * s) / dt).round() as usize + 1).clamp(2, 16);
-        if self.n >= 2 * k { let from = self.n + 1 - 2 * k; self.recent.copy_within(from..self.n, 0); self.n = 2 * k - 1; }
-        self.recent[self.n] = (m, r.conf); self.n += 1;
-        if self.n < k || self.since < min_note { return; }
-        let (w, sure) = self.window(k);
-        if w > spread { return; }
-        let mut n = k;
-        if sure < SURE - 0.02 { if self.n < 2 * k { return; } n = 2 * k; if self.window(n).0 > spread { return; } }
-        let mut xs = [0f32; 32];
-        for (a, b) in xs.iter_mut().zip(&self.recent[self.n - n..self.n]) { *a = b.0; }
-        xs[..n].sort_unstable_by(f32::total_cmp);
-        let med = xs[n / 2];
-        // still sliding, and about to pass this note too: wait for where it goes
-        let drift = self.recent[self.n - 1].0 - self.recent[self.n - k].0;
-        if drift.abs() > 0.12 && snap(med + drift * 1.5, &self.al) != snap(med, &self.al) { return; }
-        if snap(med, &self.al) == self.sung || (med - self.sung as f32).abs() < 0.65 + 0.25 * s { return; }
-        self.begin(med, rms, ev);
+        // another note: the voice is well past the middle between the two, and has come to rest there
+        let far = |x: f32| (x - self.sung as f32).abs() >= 0.65 + 0.25 * s;
+        if far(m) { self.away += dt; } else { self.away = 0.0; }
+        if self.away < STAY || self.since < least { return; }
+        let Some(l) = self.line(STAY + 8.0 * s, dt) else { return };
+        if l.slope.abs() < SLOPE && l.off < 0.35 && far(l.mean) && (l.sure >= SURE - 0.02 || self.away >= 2.0 * STAY) { if snap(m, &self.al) != self.sung { self.begin(m, rms, ev); } return; }
+        // a wide vibrato around another note is never at rest: its middle counts
+        if self.away >= 150.0 && let Some(l) = self.line(150.0, dt) && l.slope.abs() < 6.0 && far(l.mean) && snap(l.mean, &self.al) != self.sung { self.begin(l.mean, rms, ev); }
     }
 }
+/// How long the pitch is watched before a note starts, and before it changes (ms); how fast it may still move then (half
+/// tones a second); and how far ahead of a slowing slide its end is guessed (seconds).
+const ON_MS: f32 = 10.0;
+const STAY: f32 = 16.0;
+const ON_SLOPE: f32 = 12.0;
+const SLOPE: f32 = 10.0;
+const ON_AHEAD: f32 = 0.03;
 
 // ---- the listener ----
 /// What the window decides.

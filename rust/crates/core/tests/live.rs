@@ -164,3 +164,94 @@ fn the_voice_plays_the_song() {
     let max = |a: f32, b: f32| o[(a * SR) as usize..(b * SR) as usize].iter().copied().fold(0.0, f32::max);
     assert!(max(0.0, 0.19) < 1e-4 && max(0.4, 0.9) > 0.02 && max(1.8, 2.1) < 1e-3, "{} {} {}", max(0.0, 0.19), max(0.4, 0.9), max(1.8, 2.1));
 }
+
+/// How a voice goes from one note to the next.
+#[derive(Clone, Copy, Debug)]
+enum Way {
+    /// "ta ta": the voice stops, a consonant, and the next note is reached from below or above while it already sounds
+    Ta,
+    /// "da da": the voice gets softer but never stops, and the pitch slides across
+    Da,
+    /// one breath: a slide from note to note, this many ms
+    Slide(f32),
+}
+/// A more lifelike voice than `sing`: a pulse from the throat through three resonances of the mouth, breath noise, a
+/// pitch that is never quite still, notes that are reached by a scoop and let go with a fall, in a room that echoes.
+fn voice(notes: &[f32], secs: f32, way: Way, seed: u32) -> (Vec<f32>, Vec<usize>) {
+    let mut r = Rng(seed);
+    let (mut pitch, mut amp, mut burst, mut starts) = (vec![notes[0]; 9600], vec![0f32; 9600], vec![0f32; 9600], vec![]);
+    for (k, &p) in notes.iter().enumerate() {
+        let n = (secs * SR) as usize;
+        let from = if k > 0 { notes[k - 1] } else { p };
+        let (scoop, tc) = (if p >= from { -1.5 - 2.5 * r.n().abs() } else { 1.0 + 2.0 * r.n().abs() }, 0.018 + 0.025 * r.n().abs());
+        let fall = -2.0 - 3.0 * r.n().abs();
+        starts.push(pitch.len());
+        for i in 0..n {
+            let (t, left) = (i as f32 / SR, (n - i) as f32 / SR);
+            let last = k + 1 == notes.len();
+            match way {
+                Way::Ta => {
+                    // 60 ms closed, 12 ms of "t", then the vowel
+                    let on = ((t - 0.0) / 0.02).clamp(0.0, 1.0) * (left - 0.07).clamp(0.0, 0.05) / 0.05;
+                    pitch.push(p + scoop * (-t / tc).exp() + fall * (1.0 - (left - 0.06) / 0.08).clamp(0.0, 1.0).powi(2)); amp.push(on);
+                    burst.push(if left < 0.014 && !last { 0.12 } else { 0.0 });
+                }
+                Way::Da => { let g = if k > 0 { (t / 0.07).min(1.0) } else { 1.0 }; let g = 0.5 - 0.5 * (g * std::f32::consts::PI).cos(); pitch.push(from + (p - from) * g); amp.push((if k > 0 { 0.35 + 0.65 * (t / 0.05).min(1.0) } else { (t / 0.03).min(1.0) }) * (0.35 + 0.65 * (left / 0.05).min(1.0))); burst.push(0.0); }
+                Way::Slide(ms) => { let g = if k > 0 { (t / (ms / 1000.0)).min(1.0) } else { 1.0 }; let g = 0.5 - 0.5 * (g * std::f32::consts::PI).cos(); pitch.push(from + (p - from) * g); amp.push(if last { (left / 0.05).min(1.0) } else { 1.0 }); burst.push(0.0); }
+            }
+        }
+    }
+    let end = *pitch.last().unwrap(); pitch.extend(vec![end; 9600]); amp.extend(vec![0.0; 9600]); burst.extend(vec![0.0; 9600]);
+    let (mut ph, mut wob, mut slow, mut g1, mut x) = (0f32, 0f32, 0f32, 0f32, vec![]);
+    let mut res = [[0f32; 2]; 3];
+    for i in 0..pitch.len() {
+        wob += (r.n() - wob) * 0.002; slow += (r.n() - slow) * 0.0002;
+        let f = 440.0 * 2f32.powf((pitch[i] + 2.0 * wob + 4.0 * slow - 69.0) / 12.0);
+        ph += f / SR;
+        if ph >= 1.0 { ph -= 1.0; }
+        // the throat opens slowly and shuts fast
+        let flow = if ph < 0.6 { (std::f32::consts::PI * ph / 0.6).sin().powi(2) } else { 0.0 };
+        let d = flow - g1; g1 = flow;
+        let e = d * amp[i] * 6.0 + r.n() * 0.004 * amp[i] + r.n() * burst[i];
+        let mut y = 0.0;
+        for (q, (fr, bw, g)) in res.iter_mut().zip([(700.0, 90.0, 1.0), (1200.0, 110.0, 0.6), (2600.0, 160.0, 0.3)]) {
+            let (a, w) = ((-std::f32::consts::PI * bw / SR).exp(), std::f32::consts::TAU * fr / SR);
+            let v = e * (1.0 - a) * 4.0 + 2.0 * a * w.cos() * q[0] - a * a * q[1];
+            q[1] = q[0]; q[0] = v; y += g * v;
+        }
+        x.push(y);
+    }
+    // the room: a few echoes
+    let dry = x.clone();
+    for (d, g) in [(0.011, 0.12), (0.019, 0.09), (0.031, 0.06), (0.047, 0.04)] { let d = (d * SR) as usize; for i in d..x.len() { x[i] += g * dry[i - d]; } }
+    let pk = x.iter().fold(0f32, |a, b| a.max(b.abs()));
+    for v in &mut x { *v *= 0.35 / pk; }
+    (x, starts)
+}
+/// Notes sung one by one: how many extra ones play, how many are missed, and how late the right ones are (ms).
+fn count(way: Way, secs: f32, steady: f32) -> (usize, usize, usize, Vec<f32>) {
+    let (mut extra, mut miss, mut all, mut late) = (0, 0, 0, vec![]);
+    for (k, tune) in [[45.0, 59.0, 45.0, 57.0], [50.0, 57.0, 62.0, 55.0], [60.0, 64.0, 67.0, 60.0], [57.0, 69.0, 64.0, 71.0], [48.0, 50.0, 52.0, 53.0]].iter().enumerate() { for seed in 0..6 {
+        let (x, starts) = voice(tune, secs, way, 77 + seed * 13 + k as u32);
+        let (on, _) = sung(&x, |s| s.steady = steady);
+        let mut good = [false; 4];
+        for (t, p) in &on {
+            let i = starts.iter().rposition(|s| *t + 480 >= *s).unwrap_or(0);
+            if *p == tune[i] as i32 && !good[i] { good[i] = true; late.push((*t as f32 - starts[i] as f32) / SR * 1000.0); } else { extra += 1; }
+        }
+        miss += good.iter().filter(|g| !**g).count(); all += 4;
+    } }
+    late.sort_by(f32::total_cmp);
+    (extra, miss, all, late)
+}
+#[test]
+fn separate_notes_play_only_themselves() {
+    // of 120 notes sung each way: the most that may play besides them, and the most that may be missed
+    for (way, secs, most, lost) in [(Way::Ta, 0.4, 3, 0), (Way::Ta, 0.22, 6, 5), (Way::Da, 0.35, 2, 0), (Way::Da, 0.18, 2, 0), (Way::Slide(60.0), 0.35, 2, 0), (Way::Slide(120.0), 0.4, 2, 0), (Way::Slide(250.0), 0.6, 12, 0)] {
+        for steady in [0.2, 0.5, 0.8] {
+            let (extra, miss, all, late) = count(way, secs, steady);
+            println!("{way:?} {secs} s, steadiness {steady}: {extra} extra, {miss} missed of {all}, late {:.0} ms (middle), {:.0} ms (9 of 10)", late[late.len() / 2], late[late.len() * 9 / 10]);
+            if steady == 0.5 { assert!(extra <= most && miss <= lost); }
+        }
+    }
+}
