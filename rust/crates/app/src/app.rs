@@ -61,6 +61,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, dirs: Dirs) -> App {
         let ctx = cc.egui_ctx.clone();
         look::fonts(&ctx);
+        ctx.add_plugin(crate::bidi::Bidi);
         let set = Settings::load(&dirs);
         look::set_theme(&ctx, if set.get("theme").is_empty() { "musico" } else { set.get("theme") });
         ctx.options_mut(|o| { o.zoom_with_keyboard = false; });

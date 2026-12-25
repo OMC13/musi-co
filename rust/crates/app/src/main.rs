@@ -3,6 +3,7 @@
 mod app;
 mod assist;
 mod audio;
+mod bidi;
 mod browser;
 mod cloud;
 mod device;
