@@ -120,7 +120,7 @@ impl App {
                     self.note_began(p, vel, 0.0);
                 } else { self.note_began(p, vel, pos) },
                 Ev::Off { p, pos } => self.note_ended(p, pos),
-                Ev::Pad(code, on) => if let Some(&i) = self.midi.pads.get(&code) { if on { self.looper_key(BUTTONS[i].1, false); } else { self.looper_key_up(BUTTONS[i].1); } },
+                Ev::Pad(code, on) => if let Some(&i) = self.midi.pads.get(&code) { self.looper_button(i, on) },
                 Ev::Learned(code) => if let Some(i) = self.midi.learn.take() { self.midi.pads.retain(|_, x| *x != i); self.midi.pads.insert(code, i); self.keep_pads(); },
             }
         }
@@ -129,6 +129,11 @@ impl App {
         lock(&self.midi.port).pads = self.midi.pads.keys().cloned().collect();
         self.set.set("looper_pads", serde_json::to_string(&self.midi.pads).unwrap_or_default());
     }
+    pub fn pad_of(&self, i: usize) -> Option<String> { self.midi.pads.iter().find(|x| *x.1 == i).map(|x| label(x.0)) }
+    pub fn pad_waits(&self) -> Option<usize> { self.midi.learn }
+    /// The next pad or pedal hit belongs to this button; None stops waiting.
+    pub fn learn_pad(&mut self, i: Option<usize>) { self.midi.learn = i; lock(&self.midi.port).learn = i.is_some(); }
+    pub fn drop_pad(&mut self, i: Option<usize>) { self.midi.pads.retain(|_, x| i.is_some_and(|i| *x != i)); self.keep_pads(); }
     /// The part of the settings window about MIDI.
     pub fn midi_ui(&mut self, ui: &mut Ui) {
         let t = th();

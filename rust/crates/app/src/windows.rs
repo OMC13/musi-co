@@ -12,7 +12,7 @@ impl Win {
     fn save_name(&self) -> Option<&'static str> { Some(match self { Win::Playlist => "playlist", Win::Rack => "rack", Win::Mixer => "mixer", Win::Piano => "piano", Win::Settings => "settings", Win::Pads => "pads", Win::Keys => "keys", Win::Recorder => "recorder", Win::Voice => "voice", Win::Looper => "looper", Win::Sounds => "sounds", Win::Agents => "agents", Win::Copilot => "copilot", Win::Patterns => "patterns", Win::Beats => "beats", Win::Icons => "icons", Win::Support => "support", Win::About => "about", _ => return None }) }
     fn id(&self) -> Id { Id::unique(("win", format!("{self:?}"))) }
     fn layer(&self) -> LayerId { LayerId::new(Order::Middle, self.id()) }
-    fn min(&self) -> Vec2 { match self { Win::Try => vec2(560.0, 220.0), Win::Inst(_) => vec2(520.0, 220.0), Win::Fx(_) => vec2(300.0, 140.0), Win::Mixer => vec2(480.0, 280.0), Win::Voice => vec2(700.0, 480.0), Win::Looper => vec2(900.0, 480.0), Win::Sounds => vec2(560.0, 300.0), _ => vec2(380.0, 200.0) } }
+    fn min(&self) -> Vec2 { match self { Win::Try => vec2(560.0, 220.0), Win::Inst(_) => vec2(520.0, 220.0), Win::Fx(_) => vec2(300.0, 140.0), Win::Mixer => vec2(480.0, 280.0), Win::Voice => vec2(700.0, 480.0), Win::Looper => vec2(920.0, 560.0), Win::Sounds => vec2(560.0, 300.0), _ => vec2(380.0, 200.0) } }
 }
 
 /// Places are kept relative to the workspace.
@@ -49,7 +49,7 @@ impl Wins {
     }
     fn place(&self, w: &Win) -> Rect {
         let n = self.all.iter().filter(|o| o.open && matches!(o.win, Win::Inst(_) | Win::Fx(_))).count() as f32 % 6.0 * 26.0;
-        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Settings => (pos2(160.0, 30.0), vec2(860.0, 620.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Copilot => (pos2(560.0, 24.0), vec2(540.0, 640.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(110.0, 20.0), vec2(1020.0, 590.0)), Win::Voice => (pos2(150.0, 24.0), vec2(860.0, 580.0)), Win::Patterns => (pos2(60.0, 60.0), vec2(580.0, 360.0)), Win::Beats => (pos2(120.0, 40.0), vec2(900.0, 600.0)), Win::Icons => (pos2(270.0, 60.0), vec2(560.0, 520.0)), Win::Support | Win::About => (pos2(300.0, 50.0), vec2(560.0, 470.0)), Win::Try => (pos2(240.0, 60.0), vec2(740.0, 250.0)), Win::Pads => (pos2(200.0, 40.0), vec2(620.0, 520.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
+        let (p, s) = match w { Win::Piano => (pos2(24.0, 24.0), vec2(1180.0, 600.0)), Win::Settings => (pos2(160.0, 30.0), vec2(860.0, 620.0)), Win::Recorder => (pos2(380.0, 40.0), vec2(500.0, 520.0)), Win::Agents => (pos2(300.0, 40.0), vec2(580.0, 560.0)), Win::Copilot => (pos2(560.0, 24.0), vec2(540.0, 640.0)), Win::Sounds => (pos2(180.0, 30.0), vec2(960.0, 600.0)), Win::Looper => (pos2(70.0, 14.0), vec2(1110.0, 660.0)), Win::Voice => (pos2(150.0, 24.0), vec2(860.0, 580.0)), Win::Patterns => (pos2(60.0, 60.0), vec2(580.0, 360.0)), Win::Beats => (pos2(120.0, 40.0), vec2(900.0, 600.0)), Win::Icons => (pos2(270.0, 60.0), vec2(560.0, 520.0)), Win::Support | Win::About => (pos2(300.0, 50.0), vec2(560.0, 470.0)), Win::Try => (pos2(240.0, 60.0), vec2(740.0, 250.0)), Win::Pads => (pos2(200.0, 40.0), vec2(620.0, 520.0)), Win::Keys => (pos2(180.0, 50.0), vec2(520.0, 520.0)),
             Win::Inst(_) => (pos2(90.0 + n, 40.0 + n), vec2(760.0, 470.0)), Win::Fx(_) => (pos2(260.0 + n, 70.0 + n), vec2(470.0, 250.0)), _ => (pos2(40.0, 40.0), vec2(800.0, 420.0)) };
         Rect::from_min_size(p, s)
     }
