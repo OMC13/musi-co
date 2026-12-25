@@ -413,6 +413,8 @@ pub enum News {
     On { pitch: i32, vel: f32, beat: f64 }, Off { pitch: i32, beat: f64 },
     /// What is heard now, for the picture: the note (when clear) and how loud.
     Heard { m: Option<f32>, note: Option<i32>, rms: f32 },
+    /// The loudest moment of the last 30 ms with what a mouth sound has to pass, and the same for singing.
+    Level { hit: [f32; 2], sung: [f32; 2] },
 }
 /// What to play, at which sample of the block.
 #[derive(Clone, Copy, Debug)]
@@ -426,6 +428,8 @@ pub struct Listener {
     fast: f32, slow: f32, noise: f32, armed: bool, peak: f32, last: Option<usize>, pend: Option<Pend>, rel: f32, att: f32, up: f32, down: f32,
     specs: [Spec; 2], dct: Vec<[f32; 24]>, time: Vec<f32>, freq: Vec<Complex32>, scratch: Vec<Complex32>, pw: Vec<f32>, back: Vec<f32>, xs: Vec<f32>,
     pub trk: Tracker, lp: Biquad, dec: usize, dc: usize, dsr: f32, dring: Vec<f32>, dn: usize, hop: usize, since: usize, tmax: usize, w: usize, d: Vec<f32>, frame: Vec<f32>, pnoise: f32, tau: f32, shown: u32, playing: ([i32; 4], usize),
+    /// Loudest and what has to be passed, for the mouth and for the voice; samples since they were told.
+    bar: [[f32; 2]; 2], told: usize,
 }
 
 impl Listener {
@@ -456,7 +460,7 @@ impl Listener {
             dct: (1..=12).map(|k| std::array::from_fn(|i| (std::f32::consts::PI * k as f32 * (i as f32 + 0.5) / 24.0).cos() * (2f32 / 24.0).sqrt())).collect(),
             time: vec![0.0; 1024], freq: vec![Complex32::default(); 513], pw: vec![0.0; 512], back: vec![0.0; 512], xs: vec![0.0; 256],
             trk: Tracker::new(), lp: Biquad::with(Coef::new(Shape::Low, (0.45 * dsr).min(4000.0), -3.01, 0.0, sr)), dec, dc: 0, dsr, dring: vec![0.0; 2048], dn: 0, hop: (dsr * 0.0025).round() as usize, since: 0, tmax, w,
-            d: vec![1.0; tmax + 2], frame: vec![0.0; w + tmax + 2], pnoise: 0.001, tau: 0.0, shown: 0, playing: ([0; 4], 0),
+            d: vec![1.0; tmax + 2], frame: vec![0.0; w + tmax + 2], pnoise: 0.001, tau: 0.0, shown: 0, playing: ([0; 4], 0), bar: [[0.0; 2]; 2], told: 0,
         }
     }
     /// The melody's notes that sound now.
@@ -531,6 +535,8 @@ impl Listener {
         if self.set.drums || self.set.training { self.beat(x, beat, act, news); }
         if self.set.pitch && !self.set.training { self.pitch(x, beat, act, news); } else { self.quiet(act); }
         self.total += x.len();
+        self.told += x.len();
+        if self.told as f32 > self.sr * 0.03 { self.told = 0; news(News::Level { hit: std::mem::take(&mut self.bar[0]), sung: std::mem::take(&mut self.bar[1]) }); }
     }
     fn quiet(&mut self, act: &mut dyn FnMut(usize, Do)) { self.trk.note = None; for p in &self.playing.0[..std::mem::take(&mut self.playing.1)] { act(0, Do::Off(*p)); } }
 
@@ -547,6 +553,7 @@ impl Listener {
             self.ring[n % RING] = v;
             self.fast = v.abs().max(self.fast * self.rel);
             self.slow += (self.fast - self.slow) * self.att;
+            self.bar[0] = [self.bar[0][0].max(self.fast), floor];
             let since = self.last.map_or(usize::MAX, |l| n - l);
             if self.armed && self.pend.is_none() && since > (0.3 * sr) as usize { self.noise += (self.fast - self.noise) * if self.fast < self.noise { self.down } else { self.up }; }
             if !self.armed { self.peak = self.peak.max(self.fast); if self.fast < 0.55 * self.peak || since > (0.6 * sr) as usize { self.armed = true; } }
@@ -613,6 +620,7 @@ impl Listener {
         let rms = (now.iter().map(|x| x * x).sum::<f32>() / w as f32).sqrt();
         // a fixed level from the slider, and always clearly above the room's own noise
         let gate = (0.03 * 0.06f32.powf(self.set.gate)).max(self.pnoise * (5.0 - 2.5 * self.set.gate));
+        self.bar[1] = [self.bar[1][0].max(rms), gate];
         if rms < gate { self.pnoise += (rms - self.pnoise) * if rms < self.pnoise { 0.1 } else { 0.002 }; self.tau = 0.0; return Reading { f: 0.0, conf: 0.0, rms, dt }; }
         let mut run = 0.0;
         let d = &mut self.d;
