@@ -41,7 +41,7 @@ pub struct App {
     pub vst: crate::vst::Host, pub shown: HashSet<String>, pub remote: Option<Remote>, pub planner: Planner, pub sr: f32, pub device: String, pub buffer: u32, pub mic: Option<String>, pub trouble: Option<String>,
     synced: (u64, u64), sync_at: Instant, kept: Instant, changed: Option<Instant>,
     pub wins: Wins, pub browser: crate::browser::Browser, pub roll: crate::piano::Roll, pub list: crate::playlist::List, pub rack: crate::rack::Rack,
-    pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool,
+    pub ch: String, pub ins: usize, pub tool: Tool, pub snap: usize, pub typing: bool, pub octave: i32, pub metro: bool, pub copilot: usize, pub pane: &'static str, pub mic_check: Option<Instant>,
     pub held: HashMap<Key, (u32, i32)>, pub hint: String, pub hint_at: Option<Rect>, pub spot: Option<(Pos2, crate::menus::Spot, bool)>, pub arrange: bool, pub toasts: Vec<(String, bool, Instant)>, pub ask: Option<Ask>,
     pub rec: Option<Recorder>, pub recording: bool, rec_mic: bool, pub rec_since: Option<Instant>, pub opening: bool, inputs: Option<Arc<[AtomicU32; 2]>>, pub in_levels: [f32; 2], pub in_peaks: [f32; 2], rec_notes: HashMap<i32, (String, f64, f32)>, pub export: Option<Export>, pub projects: crate::projects::Projects, pub voice: crate::voice::Voice, pub deck: crate::looper::Deck, pub sounds: crate::sounds::Sounds, pub agents: crate::mcp::Agents, pub assist: crate::assist::Assist, pub update: crate::update::Update, pub midi: crate::midi::Midi, pub cloud: crate::cloud::Cloud, pub pads: crate::pads::Pads, pub shelf: crate::shelf::Shelf, pub eyes: crate::viz::Eyes,
     pub peaks: HashMap<String, Arc<Vec<f32>>>, pub levels: Vec<[f32; 2]>, pub ch_levels: Vec<f32>, pub shot: Option<(PathBuf, u32)>, shot_done: Arc<AtomicBool>, cost: Vec<f32>, pub quitting: bool,
@@ -63,7 +63,7 @@ impl App {
         look::fonts(&ctx);
         ctx.add_plugin(crate::bidi::Bidi);
         let set = Settings::load(&dirs);
-        look::set_theme(&ctx, if set.get("theme").is_empty() { "musico" } else { set.get("theme") });
+        look::set_theme(&ctx, if set.get("theme").is_empty() { "musico" } else { set.get("theme") }, Color32::from_hex(set.get("accent")).ok());
         ctx.options_mut(|o| { o.zoom_with_keyboard = false; });
         if let Some(z) = set.num("zoom") { ctx.set_zoom_factor(z as f32); }
         let last = Path::new(set.get("last")).to_path_buf();
@@ -86,7 +86,7 @@ impl App {
         let ctx2 = ctx.clone();
         let mut a = App { vst, shown: HashSet::new(), ctx, bank: Bank::new(), audio, want, lists: Lists::default(), remote: None, planner: Planner::new(48000.0), sr: 48000.0, device: "Starting…".into(), buffer: 0, mic: None, trouble: None,
             synced: (0, 0), sync_at: Instant::now(), kept: Instant::now(), changed: None, wins, browser: crate::browser::Browser::new(&ctx2, &dirs, &set), roll: Default::default(), list: Default::default(), rack: Default::default(),
-            ch: String::new(), ins: 1, tool: Tool::Draw, snap: 3, typing: !set.flag("typing_off"), octave: 4, metro: false, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, projects: Default::default(), voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(), eyes: Default::default(),
+            ch: String::new(), ins: 1, tool: Tool::Draw, snap: set.num("snap").map_or(3, |x| (x as usize).min(SNAPS.len() - 1)), typing: !set.flag("typing_off"), octave: set.num("octave").map_or(4, |x| (x as i32).clamp(0, 8)), metro: set.flag("metronome"), copilot: 0, pane: "General", mic_check: None, held: HashMap::new(), hint: String::new(), hint_at: None, spot: None, arrange: false, toasts, ask: None, rec: None, recording: false, rec_mic: false, rec_since: None, opening: true, inputs: None, in_levels: [0.0; 2], in_peaks: [0.0; 2], rec_notes: HashMap::new(), export: None, projects: Default::default(), voice: crate::voice::Voice::load(dirs.own.join("voicelive.json")), deck: crate::looper::Deck::load(&dirs.own), sounds: crate::sounds::Sounds::new(), agents, assist: Default::default(), update: Default::default(), midi, cloud: Default::default(), pads: Default::default(), shelf: Default::default(), eyes: Default::default(),
             shot_done: Default::default(), cost: vec![], peaks: HashMap::new(), levels: vec![[0.0; 2]; 128], ch_levels: vec![0.0; 128], shot, quitting: false, dirs, set, doc };
         a.bank.set_fetch(Arc::new(|u: &str, p: &Path| crate::net::file(u, p, |_, _| {})));
         a.opened();
@@ -227,6 +227,7 @@ impl App {
         self.say(how);
     }
     fn recorded(&mut self, path: &Path, secs: f64, peak: f32) {
+        if path == self.check_file() { return self.checked(path, peak); }
         if secs < 0.05 { return; }
         let file = format!("media:{}", path.file_name().unwrap_or_default().to_string_lossy());
         let start = self.remote.as_ref().map_or(0.0, |r| r.shared.rec_at());
@@ -311,7 +312,7 @@ impl App {
             if (writing && !project) || self.ask.is_some() || self.projects.dialog() { continue; }
             if m.command {
                 match k {
-                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_project(), Key::O if m.shift => self.open_file(), Key::O => if self.projects.open { self.projects.open = false; } else { self.library(); }, Key::R if m.shift => { self.open_assist(); self.master_wav(); } Key::R => self.export_wav(),
+                    Key::S if m.shift => self.save_file(), Key::S => self.save(), Key::N => self.new_project(), Key::O if m.shift => self.open_file(), Key::O => if self.projects.open { self.projects.open = false; } else { self.library(); }, Key::R if m.shift => { self.open_copilot(2); self.master_wav(); } Key::R => self.export_wav(),
                     Key::Z if m.shift => { self.doc.redo(); } Key::Z => { if !self.doc.undo() { self.say("Nothing to undo"); } } Key::Y => { self.doc.redo(); }
                     Key::T => self.set_typing(!self.typing), Key::A => self.select_all(), Key::B => self.duplicate(), Key::Q => self.quantize(),
                     _ => {}
@@ -325,7 +326,7 @@ impl App {
             match k {
                 Key::Space if !repeat => self.toggle_play(),
                 Key::F1 => self.wins.toggle(&ctx, Win::Keys), Key::F2 if m.shift => if self.wins.is_open(&Win::Looper) { self.wins.close(&Win::Looper); } else { self.open_looper(); }, Key::F2 => self.rename_pattern(), Key::F3 if m.shift => if self.wins.is_open(&Win::Voice) { self.wins.close(&Win::Voice); } else { self.open_voice(); }, Key::F3 => self.wins.toggle(&ctx, Win::Pads), Key::F4 if m.shift => self.wins.toggle(&ctx, Win::Patterns), Key::F4 => self.new_pattern(), Key::F5 => self.wins.toggle(&ctx, Win::Playlist), Key::F6 => self.wins.toggle(&ctx, Win::Rack),
-                Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 if m.shift => if self.wins.is_open(&Win::Sounds) { self.wins.close(&Win::Sounds); } else { self.open_sounds(); }, Key::F8 if m.alt => self.browser.open ^= true, Key::F8 => if self.shelf.open { self.shelf.open = false; } else { self.open_shelf(); }, Key::F9 if m.shift => self.wins.toggle(&ctx, Win::Assist), Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F11 => self.wins.toggle(&ctx, Win::Cloud), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
+                Key::F7 => self.wins.toggle(&ctx, Win::Piano), Key::F8 if m.shift => if self.wins.is_open(&Win::Sounds) { self.wins.close(&Win::Sounds); } else { self.open_sounds(); }, Key::F8 if m.alt => self.browser.open ^= true, Key::F8 => if self.shelf.open { self.shelf.open = false; } else { self.open_shelf(); }, Key::F9 if m.shift => self.open_copilot(1), Key::F9 => self.wins.toggle(&ctx, Win::Mixer), Key::F11 => self.wins.toggle(&ctx, Win::Copilot), Key::F10 => self.wins.toggle(&ctx, Win::Settings),
                 Key::Delete | Key::Backspace => self.delete(), Key::Escape if Popup::is_any_open(&ctx) || self.spot.is_some() => {} Key::Escape if self.projects.open => self.projects.open = false,
                 Key::Escape => if !self.roll.sel.is_empty() || !self.list.sel.is_empty() || !self.rack.sel.is_empty() { self.roll.sel.clear(); self.list.sel.clear(); self.rack.sel.clear(); } else if self.shelf.open { self.shelf.open = false; } else if let Some(w) = self.wins.top(&ctx) { self.wins.close(&w); },
                 Key::ArrowUp | Key::ArrowDown => { let up = if k == Key::ArrowUp { 1 } else { -1 }; if m.alt && self.in_rack() { let id = self.ch.clone(); self.move_channel(&id, -i64::from(up)); } else if m.alt { self.octave = (self.octave + up).clamp(0, 8); } else { self.nudge(0.0, up * if m.shift { 12 } else { 1 }); } }
@@ -487,7 +488,7 @@ impl App {
                     let rec = o.remote.rec.take().map(|c| Recorder::new(c, move || ctx.request_repaint()));
                     if let Some(old) = std::mem::replace(&mut self.rec, rec) { while let Ok(Ok((p, s, k))) = old.done.recv_timeout(Duration::from_millis(200)) { self.recorded(&p, s, k); } }
                     (self.sr, self.device, self.buffer, self.mic, self.trouble) = (o.sr, o.device, o.buffer, o.mic, o.trouble);
-                    (self.opening, self.inputs, self.in_peaks) = (false, Some(o.inputs), [0.0; 2]);
+                    self.mic_check = None; (self.opening, self.inputs, self.in_peaks) = (false, Some(o.inputs), [0.0; 2]);
                     let mut was = self.remote.replace(o.remote);
                     if let Some(r) = &mut self.remote { self.midi.wire(r); }
                     self.looper_moves(was.as_mut());
@@ -503,10 +504,30 @@ impl App {
                 }
             }
         }
+        if self.mic_check.is_some_and(|t| t.elapsed().as_secs_f32() > 3.0) && self.remote.as_ref().is_some_and(|r| r.shared.recording.load(Ordering::Relaxed)) { self.send(Cmd::Record(false)); if let Some(r) = &self.rec { r.stop(); } }
         while let Some(d) = self.rec.as_ref().and_then(|r| r.done.try_recv().ok()) { match d { Ok((p, s, k)) => self.recorded(&p, s, k), Err(e) => self.fail(e) } }
         if let Some(r) = self.export.as_ref().and_then(|e| e.rx.try_recv().ok()) { self.export = None; match r { Ok((f, w, m)) => { if let Some(m) = m { self.assist.made = Some((f.clone(), m)); } self.say(format!("Exported to {}", f.display())); if !w.is_empty() { self.fail(format!("Exported without some sounds of {}: not everything could be loaded.", w.join(", "))); } } Err(e) if e == "stopped" => self.say("Export stopped"), Err(e) => self.fail(e) } }
     }
     pub fn monitor(&mut self) { let m = (self.set.flag("monitor") && self.mic.is_some()).then_some(self.rec_track()); self.send(Cmd::Monitor(m)); let g = self.set.num("mic_gain").unwrap_or(0.0); self.send(Cmd::InputGain(10f32.powf(g as f32 / 20.0))); }
+
+    /// The theme and the accent that were chosen.
+    pub fn dress(&self) { look::set_theme(&self.ctx, if self.set.get("theme").is_empty() { "musico" } else { self.set.get("theme") }, Color32::from_hex(self.set.get("accent")).ok()); }
+    /// Plays a sound that is not part of the song.
+    pub fn hear(&mut self, s: Arc<musico_core::sample::Sample>) { self.assist.keep(s.clone()); self.send(Cmd::Preview(Some(s))); }
+    fn check_file(&self) -> PathBuf { self.dirs.own.join("mic check.wav") }
+    /// Records three seconds, then plays them.
+    pub fn check_mic(&mut self) {
+        let Some(r) = self.rec.as_ref().filter(|_| self.mic.is_some() && !self.recording && self.mic_check.is_none()) else { return };
+        r.start(self.check_file(), self.sr as u32, self.want.pick == Pick::Both);
+        self.mic_check = Some(Instant::now());
+        self.send(Cmd::Record(true));
+    }
+    fn checked(&mut self, f: &Path, peak: f32) {
+        self.mic_check = None;
+        match musico_core::sample::decode(f) { Ok(s) => self.hear(Arc::new(s)), Err(e) => self.fail(e) }
+        let _ = std::fs::remove_file(f);
+        if peak < crate::recorder::QUIET { self.fail("Nothing came from the microphone. Try the other input, and look at the gain on your interface."); } else { self.say("This is how your microphone sounds"); }
+    }
 
     /// Opens the sound card again with what is chosen now.
     pub fn reopen(&mut self) {

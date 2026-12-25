@@ -207,7 +207,7 @@ impl App {
             Leaf::Drag(Drag::Pattern(_)) | Leaf::Do(_) => { header(ui, &row.name); if ui.button("Open").clicked() && let Leaf::Do(k) = leaf { self.browser_do(*k); } }
         }
     }
-    fn browser_do(&mut self, k: u8) { match k { 0 => self.open_sounds(), 1 => self.add_sound_folder(), 2 => { let d = self.doc.folder.join("exports"); self.show_folder(&d); } 3 => self.open_cloud(), 4 => self.open_assist(), _ => self.open_agents() } }
+    fn browser_do(&mut self, k: u8) { match k { 0 => self.open_sounds(), 1 => self.add_sound_folder(), 2 => { let d = self.doc.folder.join("exports"); self.show_folder(&d); } 3 => self.open_cloud(), 4 => self.open_copilot(1), _ => self.open_agents() } }
 
     pub fn browser_ui(&mut self, ui: &mut Ui, area: Rect) -> Rect {
         if !self.browser.open { return area; }

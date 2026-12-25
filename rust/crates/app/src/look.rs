@@ -60,11 +60,19 @@ pub fn skin(kind: &str) -> Option<&'static Skin> {
     }).collect()).get(kind)
 }
 
-pub fn set_theme(ctx: &Context, name: &str) {
+/// The colours of a theme as they are, for its picture in the settings.
+pub fn theme_of(v: &serde_json::Value) -> Theme { Theme::read(v) }
+
+pub fn set_theme(ctx: &Context, name: &str, accent: Option<Color32>) {
     let all = &defs().themes;
     let v = all.get(name).or_else(|| all.values().next()).expect("defs.json has themes");
     // a handful of small themes for the life of the app
-    let t: &'static Theme = Box::leak(Box::new(Theme::read(v)));
+    let mut t = Theme::read(v);
+    if let Some(c) = accent {
+        let bright = 0.299 * f32::from(c.r()) + 0.587 * f32::from(c.g()) + 0.114 * f32::from(c.b());
+        (t.accent, t.accent2, t.ink) = (c, mix(c, Color32::WHITE, 0.2), if bright > 110.0 { hex("#14110D") } else { Color32::WHITE });
+    }
+    let t: &'static Theme = Box::leak(Box::new(t));
     NOW.set(Some(t));
     ctx.set_theme(if t.dark { egui::Theme::Dark } else { egui::Theme::Light });
     ctx.all_styles_mut(|s| {
@@ -138,6 +146,8 @@ pub fn raised(p: &Painter, r: Rect, radius: u8, hot: bool) {
     p.rect_stroke(r, radius, Stroke::new(1.0, t.line), StrokeKind::Outside);
     p.hline(r.left() + f32::from(radius) * 0.6..=r.right() - f32::from(radius) * 0.6, r.top() + 0.5, Stroke::new(1.0, alpha(t.text, 0.09)));
 }
+/// The light around something that is on.
+pub fn glow(p: &Painter, r: Rect, radius: u8, c: Color32) { p.add(Shadow { offset: [0, 0], blur: 10, spread: 1, color: alpha(c, 0.32) }.as_shape(r, radius)); }
 pub fn sunken(p: &Painter, r: Rect, radius: u8) {
     let t = th();
     shade(p, r, radius, t.sink1, t.sink2);
@@ -146,9 +156,19 @@ pub fn sunken(p: &Painter, r: Rect, radius: u8) {
 
 fn raster(name: &str, px: u32) -> Option<ColorImage> {
     use tiny_skia as sk;
-    let g = EXTRA.iter().find(|x| x.0 == name).map(|x| (x.1, x.2)).or_else(|| defs().glyphs.get(name).map(|g| (g.d.as_str(), g.s)))?;
+    let mut pm = sk::Pixmap::new(px, px)?;
+    if let Some(p) = crate::art::PARTS.iter().find(|x| x.0 == name) { for (d, w, a) in p.1 { trace(&mut pm, d, *w, *a)?; } }
+    else {
+        let g = EXTRA.iter().find(|x| x.0 == name).map(|x| (x.1, x.2)).or_else(|| defs().glyphs.get(name).map(|g| (g.d.as_str(), g.s)))?;
+        trace(&mut pm, g.0, if g.1 { 1.9 } else { 0.0 }, 1.0)?;
+    }
+    Some(ColorImage::new([px as usize; 2], pm.pixels().iter().map(|c| Color32::from_white_alpha(c.alpha())).collect()))
+}
+/// Adds one path to an icon: a line of width `w`, or filled when that is 0. A strength below zero cuts it out.
+fn trace(pm: &mut tiny_skia::Pixmap, d: &str, w: f32, strength: f32) -> Option<()> {
+    use tiny_skia as sk;
     let mut b = sk::PathBuilder::new();
-    for s in svgtypes::SimplifyingPathParser::from(g.0).flatten() {
+    for s in svgtypes::SimplifyingPathParser::from(d).flatten() {
         use svgtypes::SimplePathSegment::*;
         match s {
             MoveTo { x, y } => b.move_to(x as f32, y as f32),
@@ -159,13 +179,14 @@ fn raster(name: &str, px: u32) -> Option<ColorImage> {
         }
     }
     let path = b.finish()?;
-    let mut pm = sk::Pixmap::new(px, px)?;
+    let px = pm.width();
     let k = sk::Transform::from_scale(px as f32 / 24.0, px as f32 / 24.0);
     let mut paint = sk::Paint { anti_alias: true, ..Default::default() };
-    paint.set_color(sk::Color::WHITE);
-    if g.1 { pm.stroke_path(&path, &paint, &sk::Stroke { width: 1.9, line_cap: sk::LineCap::Round, line_join: sk::LineJoin::Round, ..Default::default() }, k, None); }
+    paint.set_color(sk::Color::from_rgba(1.0, 1.0, 1.0, strength.abs())?);
+    if strength < 0.0 { paint.blend_mode = sk::BlendMode::DestinationOut; }
+    if w > 0.0 { pm.stroke_path(&path, &paint, &sk::Stroke { width: w, line_cap: sk::LineCap::Round, line_join: sk::LineJoin::Round, ..Default::default() }, k, None); }
     else { pm.fill_path(&path, &paint, sk::FillRule::EvenOdd, k, None); }
-    Some(ColorImage::new([px as usize; 2], pm.pixels().iter().map(|c| Color32::from_white_alpha(c.alpha())).collect()))
+    Some(())
 }
 /// Icons the old interface drew with its own markup.
 const EXTRA: &[(&str, &str, bool)] = &[

@@ -17,12 +17,20 @@ use std::time::Duration;
 pub struct Finish { pub lufs: f64, pub like: Option<PathBuf> }
 pub struct Assist { job: Option<(mpsc::Receiver<Option<Report>>, Arc<AtomicU32>)>, pub report: Option<Report>, lufs: f64, like: Option<PathBuf>, pub made: Option<(PathBuf, mix::Mastered)>, /** kept here, so that the audio thread is never the one to throw a whole song away */ heard: Vec<Arc<musico_core::sample::Sample>> }
 impl Default for Assist { fn default() -> Assist { Assist { job: None, report: None, lufs: -14.0, like: None, made: None, heard: vec![] } } }
+impl Assist { pub fn keep(&mut self, s: Arc<musico_core::sample::Sample>) { self.heard.push(s); if self.heard.len() > 3 { self.heard.remove(0); } } }
 pub fn told(r: &Report) -> Value {
     json!({"mix_lufs": r.lufs, "mix_peak_db": r.peak_db, "tracks": r.tracks.iter().map(|t| json!({"track": t.0, "name": t.1, "lufs": t.2, "peak_db": t.3, "voice": t.4})).collect::<Vec<_>>(), "suggestions": r.advice.iter().map(|a| json!({"id": a.id, "title": a.title, "why": a.why})).collect::<Vec<_>>()})
 }
 
 impl App {
-    pub fn open_assist(&mut self) { self.wins.open(&self.ctx.clone(), Win::Assist); }
+    pub fn open_copilot(&mut self, tab: usize) { self.copilot = tab; self.wins.open(&self.ctx.clone(), Win::Copilot); }
+    /// Three pages: make music, help with the mix, and the master.
+    pub fn copilot_ui(&mut self, ui: &mut Ui, body: Rect) {
+        let r = Rect::from_min_size(body.min + vec2(12.0, 10.0), vec2(body.width() - 24.0, 34.0));
+        if let Some(i) = tabs(ui, r, "copilot", &["Generate", "Mix", "Master"], self.copilot) { self.copilot = i; }
+        let rest = Rect::from_min_max(pos2(body.left(), r.bottom() + 2.0), body.max);
+        match self.copilot { 0 => self.cloud_ui(ui, rest), 1 => self.mix_ui(ui, rest), _ => self.master_ui(ui, rest) }
+    }
     pub fn analyze(&mut self, tell: Option<Reply>) {
         if self.assist.job.is_some() { if let Some(t) = tell { let _ = t.send(Err("The mix is being listened to already.".into())); } return; }
         let mut s = (*self.song()).clone();
@@ -63,7 +71,7 @@ impl App {
         self.export_to(f, None, Some(how));
     }
 
-    pub fn assist_ui(&mut self, ui: &mut Ui, body: Rect) {
+    fn mix_ui(&mut self, ui: &mut Ui, body: Rect) {
         let t = th();
         let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(18.0, 12.0))));
         ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
@@ -98,7 +106,15 @@ impl App {
                 if rep.advice.len() > 1 && ui.button("Apply all").clicked() { self.follow_advice(None); self.say("Applied. Ctrl+Z takes it back."); }
                 if !rep.tracks.is_empty() { ui.collapsing("Loudness of each track", |ui| Grid::new("lufs").num_columns(3).spacing(vec2(22.0, 5.0)).show(ui, |ui| for (i, n, l, p, v) in &rep.tracks { ui.label(format!("{i} · {n}{}", if *v { " (voice)" } else { "" })); ui.label(format!("{l:.1} LUFS")); ui.label(RichText::new(format!("peak {p:.1} dB")).color(t.muted)); ui.end_row(); })); }
             }
-            ui.separator();
+        });
+    }
+    fn master_ui(&mut self, ui: &mut Ui, body: Rect) {
+        let t = th();
+        let mut c = ui.new_child(UiBuilder::new().max_rect(body.shrink2(vec2(18.0, 12.0))));
+        ScrollArea::vertical().auto_shrink(false).show(&mut c, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            let w = ui.available_width() - 12.0;
+            let note = |ui: &mut Ui, s: &str| { ui.label(RichText::new(s).size(12.0).color(t.muted)); };
             ui.label(RichText::new("Master").font(bold(15.0)));
             note(ui, "The last step: the whole song at the loudness of released music, with no peak over -1 dB.");
             ui.horizontal(|ui| { ui.label("Loudness"); ui.add(Slider::new(&mut self.assist.lufs, -20.0..=-6.0).step_by(0.5).suffix(" LUFS")); note(ui, "-14 suits YouTube and Spotify"); });
@@ -114,7 +130,7 @@ impl App {
                 let (f, m) = (f.clone(), (m.before, m.after, m.peak_db));
                 ui.label(RichText::new(format!("{}: from {:.1} to {:.1} LUFS, peak {:.1} dB", f.file_name().unwrap_or_default().to_string_lossy(), m.0, m.1, m.2)).color(t.pulse));
                 ui.horizontal(|ui| {
-                    if ui.button("Listen").clicked() { match musico_core::sample::decode(&f) { Ok(s) => { let s = Arc::new(s); self.assist.heard.push(s.clone()); if self.assist.heard.len() > 3 { self.assist.heard.remove(0); } self.send(musico_core::engine::Cmd::Preview(Some(s))); } Err(e) => self.fail(e) } }
+                    if ui.button("Listen").clicked() { match musico_core::sample::decode(&f) { Ok(s) => { self.hear(Arc::new(s)); } Err(e) => self.fail(e) } }
                     if ui.button("Stop").clicked() { self.send(musico_core::engine::Cmd::Preview(None)); }
                     if cfg!(windows) && ui.button("Show the file").clicked() { let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", f.display())).spawn(); }
                 });

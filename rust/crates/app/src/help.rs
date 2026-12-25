@@ -98,6 +98,7 @@ impl App {
         if let Some(o) = v.as_object_mut() { match look { Some((g, c)) => { o.insert(key.into(), json!({"g": g, "c": format!("#{:02X}{:02X}{:02X}", c.r(), c.g(), c.b())})); } None => { o.remove(key); } } }
         self.set.set("icons", v);
     }
+    pub fn reset_icons(&mut self) { self.set.set("icons", json!({})); self.say("Icons reset"); }
     pub fn icons_ui(&mut self, ui: &mut Ui, body: Rect) {
         let t = th();
         let all = self.browser_folders();

@@ -202,21 +202,26 @@ impl App {
                     note(ui, "Free VST3 plugins from their makers.");
                     if ui.add_enabled(!busy, Button::new(if busy { "Looking…" } else { "Look again" })).on_hover_text("After installing a plugin yourself").clicked() { self.scan_plugins(); }
                 });
-                ScrollArea::vertical().id_salt("plug").auto_shrink(false).show(&mut c, |ui| for p in plugins() {
-                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 12.0, 48.0), Sense::hover());
-                    ui.painter().rect_filled(r, 7, t.panel);
-                    ui.painter().rect_stroke(r, 7, Stroke::new(1.0, t.line), StrokeKind::Inside);
-                    put(ui.painter(), r.min + vec2(12.0, 16.0), Align2::LEFT_CENTER, &p.name, bold(13.0), t.text);
-                    put_in(ui.painter(), Rect::from_min_size(r.min + vec2(12.0, 25.0), vec2(r.width() - 130.0, 17.0)), Align::Min, &format!("{} · {} · {}", p.kind, p.license, p.about), ui_font(11.5), t.muted);
-                    let q = Rect::from_min_size(pos2(r.right() - 100.0, r.top() + 11.0), vec2(90.0, 26.0));
-                    let job = self.sounds.job(&format!("plugin {}", p.key));
-                    if let Some(x) = job { bar(ui.painter(), q, x); }
-                    else if self.sounds.installed.contains(&p.key) { put(ui.painter(), q.center(), Align2::CENTER_CENTER, "Installed", ui_font(12.0), t.pulse); }
-                    else if btn(ui, q, ("get", &p.key), if p.repo.is_some() { "Install" } else { "Its page" }, false).clicked() {
-                        let dir = self.plugin_dir();
-                        self.work(format!("plugin {}", p.key), move |on| Msg::Plugin(p.key.clone(), install(p, &dir, on)));
-                    }
-                });
+                ScrollArea::vertical().id_salt("plug").auto_shrink(false).show(&mut c, |ui| self.free_list(ui));
+            }
+        }
+    }
+    /// The free plugins, each with its button.
+    pub fn free_list(&mut self, ui: &mut Ui) {
+        let t = th();
+        for p in plugins() {
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width() - 12.0, 48.0), Sense::hover());
+            ui.painter().rect_filled(r, 7, t.panel);
+            ui.painter().rect_stroke(r, 7, Stroke::new(1.0, t.line), StrokeKind::Inside);
+            put(ui.painter(), r.min + vec2(12.0, 16.0), Align2::LEFT_CENTER, &p.name, bold(13.0), t.text);
+            put_in(ui.painter(), Rect::from_min_size(r.min + vec2(12.0, 25.0), vec2(r.width() - 130.0, 17.0)), Align::Min, &format!("{} · {} · {}", p.kind, p.license, p.about), ui_font(11.5), t.muted);
+            let q = Rect::from_min_size(pos2(r.right() - 100.0, r.top() + 11.0), vec2(90.0, 26.0));
+            let job = self.sounds.job(&format!("plugin {}", p.key));
+            if let Some(x) = job { bar(ui.painter(), q, x); }
+            else if self.sounds.installed.contains(&p.key) { put(ui.painter(), q.center(), Align2::CENTER_CENTER, "Installed", ui_font(12.0), t.pulse); }
+            else if btn(ui, q, ("get", &p.key), if p.repo.is_some() { "Install" } else { "Its page" }, false).clicked() {
+                let dir = self.plugin_dir();
+                self.work(format!("plugin {}", p.key), move |on| Msg::Plugin(p.key.clone(), install(p, &dir, on)));
             }
         }
     }

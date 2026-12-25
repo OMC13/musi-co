@@ -133,8 +133,6 @@ impl App {
                 look = ui.button("Look for a newer version").clicked();
             }
         }
-        let mut auto = !self.set.flag("no_update_check");
-        if ui.checkbox(&mut auto, "Look for a newer version each time Musi-Co starts").changed() { self.set.set("no_update_check", !auto); }
         if look { self.look_for_update(true); }
         if let Some(n) = get { self.get_update(n); }
         if again { self.leave(|a| { AGAIN.store(true, Ordering::Relaxed); a.quitting = true; a.ctx.send_viewport_cmd(ViewportCommand::Close); }); }

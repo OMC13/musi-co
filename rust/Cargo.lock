@@ -1841,6 +1841,7 @@ dependencies = [
  "libc",
  "midir",
  "musico-core",
+ "raw-window-handle",
  "rfd",
  "rtrb 0.4.1",
  "serde",

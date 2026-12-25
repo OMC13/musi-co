@@ -243,7 +243,7 @@ impl Work {
 }
 
 impl App {
-    pub fn open_cloud(&mut self) { self.wins.open(&self.ctx.clone(), crate::windows::Win::Cloud); }
+    pub fn open_cloud(&mut self) { self.open_copilot(0); }
     fn cloud_go(&mut self, s: &'static Service) {
         let mut ask = self.cloud.ask.clone();
         let list = if ask.voice { s.voice } else { s.music };

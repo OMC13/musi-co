@@ -70,6 +70,8 @@ pub type Reply = mpsc::Sender<Result<Value, String>>;
 struct Ask { who: String, tool: String, args: Value, to: Reply }
 pub struct Agents { rx: mpsc::Receiver<Ask>, file: PathBuf, port: u16, trouble: String, log: Vec<(Instant, String, String, bool)> }
 impl Agents {
+    /// An agent asked for something in the last minutes.
+    pub fn busy(&self) -> bool { self.log.last().is_some_and(|x| x.0.elapsed().as_secs() < 300) }
     pub fn start(dirs: &Dirs, wake: impl Fn() + Clone + Send + 'static) -> Agents {
         let (tx, rx) = mpsc::channel();
         let mut a = Agents { rx, file: door(dirs), port: 0, trouble: String::new(), log: vec![] };

@@ -169,7 +169,7 @@ fn face(ui: &mut Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug, on: bo
     let t = th();
     let resp = ui.interact(r, ui.scope_id().with(("btn", id)), Sense::click());
     let p = ui.painter();
-    if on { shade(p, r, 6, t.accent2, t.accent); p.rect_stroke(r, 6, Stroke::new(1.0, t.line), StrokeKind::Outside); }
+    if on { glow(p, r, 6, t.accent); shade(p, r, 6, t.accent2, t.accent); p.rect_stroke(r, 6, Stroke::new(1.0, t.line), StrokeKind::Outside); }
     else { raised(p, if resp.is_pointer_button_down_on() { r.translate(vec2(0.0, 1.0)) } else { r }, 6, resp.hovered()); }
     draw(p, if on { t.ink } else { t.text });
     resp
@@ -199,4 +199,20 @@ pub fn mark_all(ctx: &Context, id: Id, s: &str) {
     let mut st = text_edit::TextEditState::load(ctx, id).unwrap_or_default();
     st.cursor.set_char_range(Some(text::CCursorRange::two(text::CCursor::new(0), text::CCursor::new(s.chars().count()))));
     st.store(ctx, id);
+}
+
+/// Pages side by side in one sunken bar; returns the one pressed.
+pub fn tabs(ui: &mut Ui, r: Rect, id: impl std::hash::Hash + std::fmt::Debug + Copy, names: &[&str], now: usize) -> Option<usize> {
+    let t = th();
+    sunken(ui.painter(), r, 9);
+    let w = (r.width() - 6.0) / names.len() as f32;
+    let mut hit = None;
+    for (i, n) in names.iter().enumerate() {
+        let q = Rect::from_min_size(pos2(r.left() + 3.0 + w * i as f32, r.top() + 3.0), vec2(w, r.height() - 6.0));
+        let x = ui.interact(q, ui.scope_id().with(("tab", id, i)), Sense::click());
+        if i == now { raised(ui.painter(), q, 7, false); ui.painter().hline(q.left() + 5.0..=q.right() - 5.0, q.bottom() - 1.0, Stroke::new(2.0, t.accent)); }
+        put_in(ui.painter(), q, Align::Center, n, bold(12.0), if i == now || x.hovered() { t.text } else { t.muted });
+        if x.clicked() && i != now { hit = Some(i); }
+    }
+    hit
 }
